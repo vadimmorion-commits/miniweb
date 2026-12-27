@@ -1,0 +1,1 @@
+Тестовые страницы взяты из https://github.com/Hansolox80/gunwale (benchmarks/pages), лицензия MIT, см. LICENSE.

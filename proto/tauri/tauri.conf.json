@@ -1,0 +1,8 @@
+{
+  "identifier": "local.proto.tauri",
+  "productName": "proto-tauri",
+  "version": "0.1.0",
+  "build": { "frontendDist": "ui" },
+  "app": { "windows": [] },
+  "bundle": { "icon": ["icon.ico"] }
+}

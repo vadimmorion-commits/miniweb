@@ -1,0 +1,210 @@
+﻿Замеры miniweb, этап 0
+Windows сборка 26300
+Процессор: 11th Gen Intel(R) Core(TM) i7-1185G7 @ 3.00GHz
+Память: 15.7 ГБ, занято перед замером 77%
+WebView2: 159.0.4402.78
+
+Запуск до загруженной локальной страницы (медиана из 3, новый профиль):
+  Tauri                  1121 мс
+  WebView2 напрямую      1136 мс
+  Edge                   3075 мс
+  Chrome                 3477 мс
+
+===== Локальные страницы из замера Gunwale, вкладок: 5 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего     226 МБ (оболочка     3, движок     222), commit     326, CPU  0.0%, процессов 11
+  спят все, кроме одной  всего     199 МБ (оболочка     3, движок     196), commit     331, CPU  0.7%, процессов 11
+  выгружены              всего     124 МБ (оболочка     3, движок     121), commit     184, CPU  0.1%, процессов 7
+  переключение 36 мс, пробуждение 83 мс, восстановление выгруженной 910 мс, уснуло 4 из 4
+
+Tauri, блокировщик вкл:
+  живые                  всего     238 МБ (оболочка    11, движок     227), commit     343, CPU  0.1%, процессов 11
+  спят все, кроме одной  всего     206 МБ (оболочка    11, движок     195), commit     341, CPU  0.7%, процессов 11
+  выгружены              всего     128 МБ (оболочка    11, движок     117), commit     191, CPU  0.1%, процессов 7
+  переключение 53 мс, пробуждение 51 мс, восстановление выгруженной 604 мс, уснуло 4 из 4
+  блокировщик: запросов 196, заблокировано 0, на запрос 84 мкс, загрузка списков 315 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего     226 МБ (оболочка     2, движок     224), commit     326, CPU  0.1%, процессов 11
+  спят все, кроме одной  всего     195 МБ (оболочка     3, движок     192), commit     325, CPU  0.6%, процессов 11
+  выгружены              всего     118 МБ (оболочка     3, движок     115), commit     177, CPU  0.0%, процессов 7
+  переключение 61 мс, пробуждение 70 мс, восстановление выгруженной 505 мс, уснуло 4 из 4
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего     233 МБ (оболочка    10, движок     223), commit     329, CPU  0.1%, процессов 11
+  спят все, кроме одной  всего     207 МБ (оболочка    10, движок     197), commit     334, CPU  0.7%, процессов 11
+  выгружены              всего     128 МБ (оболочка    10, движок     118), commit     188, CPU  0.1%, процессов 7
+  переключение 51 мс, пробуждение 67 мс, восстановление выгруженной 316 мс, уснуло 4 из 4
+  блокировщик: запросов 196, заблокировано 0, на запрос 67 мкс, загрузка списков 385 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего     343 МБ, commit     507, CPU  0.4%, процессов 15, загружено 5 из 5
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего     375 МБ, commit     556, CPU  3.1%, процессов 22, загружено 5 из 5
+
+===== Локальные страницы из замера Gunwale, вкладок: 10 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего     369 МБ (оболочка     4, движок     365), commit     519, CPU  0.2%, процессов 16
+  спят все, кроме одной  всего     299 МБ (оболочка     4, движок     295), commit     518, CPU  0.7%, процессов 16
+  выгружены              всего     129 МБ (оболочка     4, движок     125), commit     189, CPU  0.1%, процессов 7
+  переключение 34 мс, пробуждение 61 мс, восстановление выгруженной 816 мс, уснуло 9 из 9
+
+Tauri, блокировщик вкл:
+  живые                  всего     382 МБ (оболочка    11, движок     371), commit     532, CPU  0.1%, процессов 16
+  спят все, кроме одной  всего     308 МБ (оболочка    11, движок     297), commit     524, CPU  0.5%, процессов 16
+  выгружены              всего     141 МБ (оболочка    11, движок     129), commit     201, CPU  0.0%, процессов 7
+  переключение 38 мс, пробуждение 66 мс, восстановление выгруженной 487 мс, уснуло 9 из 9
+  блокировщик: запросов 361, заблокировано 0, на запрос 94 мкс, загрузка списков 467 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего     363 МБ (оболочка     3, движок     360), commit     510, CPU  0.2%, процессов 16
+  спят все, кроме одной  всего     301 МБ (оболочка     3, движок     299), commit     512, CPU  0.9%, процессов 16
+  выгружены              всего     125 МБ (оболочка     3, движок     122), commit     187, CPU  0.1%, процессов 7
+  переключение 51 мс, пробуждение 67 мс, восстановление выгруженной 384 мс, уснуло 9 из 9
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего     380 МБ (оболочка    10, движок     369), commit     530, CPU  0.4%, процессов 16
+  спят все, кроме одной  всего     310 МБ (оболочка    10, движок     300), commit     528, CPU  0.6%, процессов 16
+  выгружены              всего     134 МБ (оболочка    10, движок     123), commit     194, CPU  0.0%, процессов 7
+  переключение 34 мс, пробуждение 64 мс, восстановление выгруженной 535 мс, уснуло 9 из 9
+  блокировщик: запросов 361, заблокировано 0, на запрос 52 мкс, загрузка списков 325 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего     529 МБ, commit     738, CPU  0.5%, процессов 20, загружено 10 из 10
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего     559 МБ, commit     774, CPU  5.7%, процессов 26, загружено 10 из 10
+
+===== Настоящие сайты, вкладок: 1 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего     136 МБ (оболочка     3, движок     133), commit     197, CPU  0.1%, процессов 7
+
+Tauri, блокировщик вкл:
+  живые                  всего     137 МБ (оболочка    11, движок     126), commit     197, CPU  0.0%, процессов 7
+  блокировщик: запросов 32, заблокировано 0, на запрос 3892 мкс, загрузка списков 498 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего     127 МБ (оболочка     2, движок     125), commit     187, CPU  0.1%, процессов 7
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего     143 МБ (оболочка    10, движок     133), commit     204, CPU  0.0%, процессов 7
+  блокировщик: запросов 32, заблокировано 0, на запрос 512 мкс, загрузка списков 365 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего     253 МБ, commit     378, CPU  0.2%, процессов 11, загружено 1 из 1
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего     260 МБ, commit     382, CPU  0.3%, процессов 16, загружено 1 из 1
+
+===== Настоящие сайты, вкладок: 5 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего    1022 МБ (оболочка     4, движок    1018), commit    1259, CPU 10.5%, процессов 19
+  спят все, кроме одной  всего     337 МБ (оболочка     3, движок     333), commit     958, CPU  1.2%, процессов 19
+  выгружены              всего     198 МБ (оболочка     4, движок     195), commit     261, CPU  0.2%, процессов 7
+  переключение 142 мс, пробуждение 342 мс, восстановление выгруженной 2181 мс, уснуло 4 из 4
+
+Tauri, блокировщик вкл:
+  живые                  всего     664 МБ (оболочка    12, движок     652), commit     796, CPU  1.5%, процессов 12
+  спят все, кроме одной  всего     244 МБ (оболочка    12, движок     232), commit     698, CPU  0.2%, процессов 12
+  выгружены              всего     190 МБ (оболочка    12, движок     179), commit     253, CPU  0.3%, процессов 7
+  переключение 50 мс, пробуждение 156 мс, восстановление выгруженной 650 мс, уснуло 4 из 4
+  блокировщик: запросов 470, заблокировано 51, на запрос 143 мкс, загрузка списков 269 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего     866 МБ (оболочка     3, движок     863), commit    1069, CPU  2.4%, процессов 18
+  спят все, кроме одной  всего     429 МБ (оболочка     3, движок     426), commit     986, CPU  1.3%, процессов 18
+  выгружены              всего     183 МБ (оболочка     2, движок     181), commit     263, CPU  0.0%, процессов 7
+  переключение 69 мс, пробуждение 133 мс, восстановление выгруженной 1429 мс, уснуло 4 из 4
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего     659 МБ (оболочка    11, движок     648), commit     792, CPU  1.9%, процессов 12
+  спят все, кроме одной  всего     224 МБ (оболочка    11, движок     213), commit     688, CPU  0.3%, процессов 12
+  выгружены              всего     191 МБ (оболочка    11, движок     180), commit     253, CPU  0.1%, процессов 7
+  переключение 66 мс, пробуждение 164 мс, восстановление выгруженной 586 мс, уснуло 4 из 4
+  блокировщик: запросов 473, заблокировано 52, на запрос 161 мкс, загрузка списков 206 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего    1013 МБ, commit    1267, CPU  3.7%, процессов 22, загружено 5 из 5
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего    1177 МБ, commit    1494, CPU 14.4%, процессов 27, загружено 5 из 5
+
+===== Настоящие сайты, вкладок: 10 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего    1391 МБ (оболочка     4, движок    1387), commit    1757, CPU  3.1%, процессов 33
+  спят все, кроме одной  всего     682 МБ (оболочка     4, движок     678), commit    1628, CPU  0.4%, процессов 33
+  выгружены              всего     276 МБ (оболочка     4, движок     272), commit     453, CPU  0.3%, процессов 8
+  переключение 98 мс, пробуждение 192 мс, восстановление выгруженной 2665 мс, уснуло 9 из 9
+
+Tauri, блокировщик вкл:
+  живые                  всего    1100 МБ (оболочка    13, движок    1087), commit    1360, CPU 10.7%, процессов 18
+  спят все, кроме одной  всего     566 МБ (оболочка    11, движок     555), commit    1018, CPU  0.8%, процессов 18
+  выгружены              всего     177 МБ (оболочка    11, движок     166), commit     281, CPU  1.7%, процессов 7
+  переключение 64 мс, пробуждение 122 мс, восстановление выгруженной 687 мс, уснуло 9 из 9
+  блокировщик: запросов 815, заблокировано 62, на запрос 319 мкс, загрузка списков 419 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего    1422 МБ (оболочка     3, движок    1419), commit    1813, CPU  5.9%, процессов 34 !не все процессы прочитаны
+  спят все, кроме одной  всего     360 МБ (оболочка     3, движок     356), commit    1622, CPU  0.6%, процессов 33
+  выгружены              всего     365 МБ (оболочка     3, движок     362), commit     433, CPU  0.2%, процессов 8
+  переключение 76 мс, пробуждение 158 мс, восстановление выгруженной 2971 мс, уснуло 9 из 9
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего     871 МБ (оболочка    11, движок     860), commit    1106, CPU  0.8%, процессов 21 !окно было свёрнуто !не все процессы прочитаны
+  спят все, кроме одной  всего     544 МБ (оболочка    11, движок     533), commit    1033, CPU  2.3%, процессов 20 !окно было свёрнуто !не все процессы прочитаны
+  выгружены              всего     319 МБ (оболочка    11, движок     308), commit     408, CPU  0.1%, процессов 8 !окно было свёрнуто
+  переключение 788 мс, пробуждение 115 мс, восстановление выгруженной 641 мс, уснуло 9 из 9
+  блокировщик: запросов 531, заблокировано 27, на запрос 219 мкс, загрузка списков 508 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего    1375 МБ, commit    1780, CPU  4.9%, процессов 33, загружено 10 из 10
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего    1465 МБ, commit    1871, CPU  1.5%, процессов 40, загружено 10 из 10
+
+===== Настоящие сайты, вкладок: 20 =====
+
+Tauri, блокировщик выкл:
+  живые                  всего    2358 МБ (оболочка     5, движок    2353), commit    2844, CPU 10.1%, процессов 42 !не все процессы прочитаны
+  спят все, кроме одной  всего    1366 МБ (оболочка     5, движок    1361), commit    2558, CPU 30.0%, процессов 39 !не все процессы прочитаны
+  выгружены              всего     367 МБ (оболочка     4, движок     362), commit     581, CPU  0.4%, процессов 11
+  переключение 96 мс, пробуждение 200 мс, восстановление выгруженной 2352 мс, уснуло 19 из 19
+
+Tauri, блокировщик вкл:
+  живые                  всего    1612 МБ (оболочка    14, движок    1598), commit    1948, CPU  2.3%, процессов 28
+  спят все, кроме одной  всего     630 МБ (оболочка    13, движок     617), commit    1781, CPU  1.3%, процессов 28
+  выгружены              всего     220 МБ (оболочка    12, движок     208), commit     301, CPU  0.0%, процессов 7
+  переключение 58 мс, пробуждение 117 мс, восстановление выгруженной 791 мс, уснуло 19 из 19
+  блокировщик: запросов 1602, заблокировано 129, на запрос 133 мкс, загрузка списков 443 мс
+
+WebView2 напрямую, блокировщик выкл:
+  живые                  всего    2330 МБ (оболочка     4, движок    2326), commit    2811, CPU  6.1%, процессов 43
+  спят все, кроме одной  всего    1525 МБ (оболочка     4, движок    1521), commit    2637, CPU  0.2%, процессов 43
+  выгружены              всего     417 МБ (оболочка     3, движок     414), commit     485, CPU  0.2%, процессов 7
+  переключение 139 мс, пробуждение 196 мс, восстановление выгруженной 2208 мс, уснуло 19 из 19
+
+WebView2 напрямую, блокировщик вкл:
+  живые                  всего    1566 МБ (оболочка    13, движок    1553), commit    1889, CPU  2.5%, процессов 28 !окно было свёрнуто
+  спят все, кроме одной  всего     783 МБ (оболочка    13, движок     771), commit    1757, CPU  0.3%, процессов 28 !окно было свёрнуто
+  выгружены              всего     248 МБ (оболочка    12, движок     237), commit     453, CPU  0.3%, процессов 8 !окно было свёрнуто
+  переключение 152 мс, пробуждение 134 мс, восстановление выгруженной 688 мс, уснуло 19 из 19
+  блокировщик: запросов 1602, заблокировано 142, на запрос 147 мкс, загрузка списков 461 мс
+
+Edge (новый профиль, без блокировщика):
+  живые                  всего    2527 МБ, commit    3130, CPU  3.8%, процессов 51, загружено 20 из 20
+
+Chrome (новый профиль, без блокировщика):
+  живые                  всего    2430 МБ, commit    3117, CPU 22.2%, процессов 65, загружено 20 из 20
+
+===== Меню поверх страницы =====
+Tauri: отдельный WebView 191 мс (повторно 32), всплывающее окно 385 мс (повторно 64), оба добавили 27 МБ, снимок страницы 58 мс
+WebView2 напрямую: отдельный WebView 172 мс (повторно 33), всплывающее окно 217 мс (повторно 33), оба добавили 26 МБ, снимок страницы 79 мс
+
+--- подробные данные ---
+{"Chrome-1":{"commit_mb":382.2890625,"cpu_percent":0.2734375,"minimized":false,"processes":16,"shell_mb":259.50390625,"total_mb":259.50390625,"unread":0,"web_mb":0.0},"Chrome-10":{"commit_mb":1870.9140625,"cpu_percent":1.5234375,"minimized":false,"processes":40,"shell_mb":1465.3984375,"total_mb":1465.3984375,"unread":0,"web_mb":0.0},"Chrome-20":{"commit_mb":3116.7265625,"cpu_percent":22.1875,"minimized":false,"processes":65,"shell_mb":2429.7421875,"total_mb":2429.7421875,"unread":1,"web_mb":0.0},"Chrome-5":{"commit_mb":1493.5078125,"cpu_percent":14.4140625,"minimized":false,"processes":27,"shell_mb":1177.203125,"total_mb":1177.203125,"unread":0,"web_mb":0.0},"Edge-1":{"commit_mb":378.02734375,"cpu_percent":0.15625,"minimized":false,"processes":11,"shell_mb":252.796875,"total_mb":252.796875,"unread":0,"web_mb":0.0},"Edge-10":{"commit_mb":1780.08984375,"cpu_percent":4.8828125,"minimized":false,"processes":33,"shell_mb":1374.828125,"total_mb":1374.828125,"unread":0,"web_mb":0.0},"Edge-20":{"commit_mb":3130.03125,"cpu_percent":3.8281250000000004,"minimized":false,"processes":51,"shell_mb":2526.73828125,"total_mb":2526.73828125,"unread":0,"web_mb":0.0},"Edge-5":{"commit_mb":1266.5859375,"cpu_percent":3.7109375,"minimized":false,"processes":22,"shell_mb":1012.83984375,"total_mb":1012.83984375,"unread":0,"web_mb":0.0},"local-Chrome-10":{"commit_mb":773.75,"cpu_percent":5.7421875,"minimized":false,"processes":26,"shell_mb":558.640625,"total_mb":558.640625,"unread":0,"web_mb":0.0},"local-Chrome-5":{"commit_mb":555.7265625,"cpu_percent":3.0859375,"minimized":false,"processes":22,"shell_mb":375.48046875,"total_mb":375.48046875,"unread":0,"web_mb":0.0},"local-Edge-10":{"commit_mb":738.4296875,"cpu_percent":0.46875,"minimized":false,"processes":20,"shell_mb":528.96484375,"total_mb":528.96484375,"unread":0,"web_mb":0.0},"local-Edge-5":{"commit_mb":506.95703125,"cpu_percent":0.390625,"minimized":false,"processes":15,"shell_mb":342.8671875,"total_mb":342.8671875,"unread":0,"web_mb":0.0},"local-raw-10-0":{"discarded":{"commit_mb":186.7578125,"cpu_percent":0.1171875,"minimized":false,"processes":7,"shell_mb":2.671875,"total_mb":125.0,"unread":0,"web_mb":122.328125},"errors":[],"live":{"commit_mb":509.61328125,"cpu_percent":0.15625,"minimized":false,"processes":16,"shell_mb":2.60546875,"total_mb":362.76953125,"unread":0,"web_mb":360.1640625},"restore_ms":383.9834,"suspended":{"commit_mb":512.1015625,"cpu_percent":0.9375,"minimized":false,"processes":16,"shell_mb":2.65625,"total_mb":301.48828125,"unread":0,"web_mb":298.83203125},"suspended_ok":9,"switch_ms":51.0488,"wake_ms":66.91229999999999},"local-raw-10-1":{"blocker":{"avg_us":51.91939058171746,"blocked":0,"build_ms":325.32640000000004,"requests":361},"discarded":{"commit_mb":193.82421875,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":10.21484375,"total_mb":133.6484375,"unread":0,"web_mb":123.43359375},"errors":[],"live":{"commit_mb":530.03515625,"cpu_percent":0.3515625,"minimized":false,"processes":16,"shell_mb":10.25390625,"total_mb":379.60546875,"unread":0,"web_mb":369.3515625},"restore_ms":535.1224,"suspended":{"commit_mb":527.9765625,"cpu_percent":0.625,"minimized":false,"processes":16,"shell_mb":10.234375,"total_mb":310.21875,"unread":0,"web_mb":299.984375},"suspended_ok":9,"switch_ms":33.8575,"wake_ms":63.7255},"local-raw-5-0":{"discarded":{"commit_mb":176.66015625,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":2.515625,"total_mb":117.91015625,"unread":0,"web_mb":115.39453125},"errors":[],"live":{"commit_mb":325.765625,"cpu_percent":0.078125,"minimized":false,"processes":11,"shell_mb":2.4765625,"total_mb":226.01171875,"unread":0,"web_mb":223.53515625},"restore_ms":504.8602,"suspended":{"commit_mb":324.66015625,"cpu_percent":0.5859375,"minimized":false,"processes":11,"shell_mb":2.515625,"total_mb":194.69921875,"unread":0,"web_mb":192.18359375},"suspended_ok":4,"switch_ms":60.9126,"wake_ms":69.5472},"local-raw-5-1":{"blocker":{"avg_us":66.87040816326531,"blocked":0,"build_ms":384.6179,"requests":196},"discarded":{"commit_mb":188.0,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":10.109375,"total_mb":128.25,"unread":0,"web_mb":118.140625},"errors":[],"live":{"commit_mb":329.41015625,"cpu_percent":0.1171875,"minimized":false,"processes":11,"shell_mb":10.140625,"total_mb":232.8671875,"unread":0,"web_mb":222.7265625},"restore_ms":316.1638,"suspended":{"commit_mb":333.953125,"cpu_percent":0.703125,"minimized":false,"processes":11,"shell_mb":10.12890625,"total_mb":206.82421875,"unread":0,"web_mb":196.6953125},"suspended_ok":4,"switch_ms":51.081599999999995,"wake_ms":66.72500000000001},"local-tauri-10-0":{"discarded":{"commit_mb":189.453125,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":3.8046875,"total_mb":128.5703125,"unread":0,"web_mb":124.765625},"errors":[],"live":{"commit_mb":519.34375,"cpu_percent":0.15625,"minimized":false,"processes":16,"shell_mb":3.77734375,"total_mb":368.65234375,"unread":0,"web_mb":364.875},"restore_ms":816.4858,"suspended":{"commit_mb":517.89453125,"cpu_percent":0.703125,"minimized":false,"processes":16,"shell_mb":3.7734375,"total_mb":298.78125,"unread":0,"web_mb":295.0078125},"suspended_ok":9,"switch_ms":34.49229999999999,"wake_ms":61.339200000000005},"local-tauri-10-1":{"blocker":{"avg_us":94.31108033241,"blocked":0,"build_ms":467.4358,"requests":361},"discarded":{"commit_mb":201.12890625,"cpu_percent":0.0,"minimized":false,"processes":7,"shell_mb":11.1484375,"total_mb":140.625,"unread":0,"web_mb":129.4765625},"errors":[],"live":{"commit_mb":531.8203125,"cpu_percent":0.078125,"minimized":false,"processes":16,"shell_mb":11.17578125,"total_mb":382.1953125,"unread":0,"web_mb":371.01953125},"restore_ms":486.9388,"suspended":{"commit_mb":523.6171875,"cpu_percent":0.546875,"minimized":false,"processes":16,"shell_mb":11.09375,"total_mb":307.87890625,"unread":0,"web_mb":296.78515625},"suspended_ok":9,"switch_ms":38.1315,"wake_ms":66.2633},"local-tauri-5-0":{"discarded":{"commit_mb":184.33203125,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":3.37109375,"total_mb":124.3984375,"unread":0,"web_mb":121.02734375},"errors":[],"live":{"commit_mb":325.8046875,"cpu_percent":0.0,"minimized":false,"processes":11,"shell_mb":3.3828125,"total_mb":225.875,"unread":0,"web_mb":222.4921875},"restore_ms":909.5411,"suspended":{"commit_mb":331.328125,"cpu_percent":0.703125,"minimized":false,"processes":11,"shell_mb":3.375,"total_mb":199.21484375,"unread":0,"web_mb":195.83984375},"suspended_ok":4,"switch_ms":36.181900000000006,"wake_ms":83.0949},"local-tauri-5-1":{"blocker":{"avg_us":83.50408163265305,"blocked":0,"build_ms":314.683,"requests":196},"discarded":{"commit_mb":190.83984375,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":10.8203125,"total_mb":127.78125,"unread":0,"web_mb":116.9609375},"errors":[],"live":{"commit_mb":342.66796875,"cpu_percent":0.078125,"minimized":false,"processes":11,"shell_mb":11.17578125,"total_mb":238.1796875,"unread":0,"web_mb":227.00390625},"restore_ms":603.9085,"suspended":{"commit_mb":340.60546875,"cpu_percent":0.703125,"minimized":false,"processes":11,"shell_mb":10.78125,"total_mb":206.08984375,"unread":0,"web_mb":195.30859375},"suspended_ok":4,"switch_ms":52.9753,"wake_ms":50.6002},"raw-1-0":{"errors":[],"live":{"commit_mb":187.078125,"cpu_percent":0.1171875,"minimized":false,"processes":7,"shell_mb":2.3828125,"total_mb":127.41796875,"unread":0,"web_mb":125.03515625},"switch_ms":null,"wake_ms":null},"raw-1-1":{"blocker":{"avg_us":511.959375,"blocked":0,"build_ms":364.5884,"requests":32},"errors":[],"live":{"commit_mb":204.38671875,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":10.0390625,"total_mb":143.05859375,"unread":0,"web_mb":133.01953125},"switch_ms":null,"wake_ms":null},"raw-10-0":{"discarded":{"commit_mb":432.90234375,"cpu_percent":0.234375,"minimized":false,"processes":8,"shell_mb":2.95703125,"total_mb":364.7578125,"unread":0,"web_mb":361.80078125},"errors":[],"live":{"commit_mb":1812.5234375,"cpu_percent":5.9375,"minimized":false,"processes":34,"shell_mb":3.3671875,"total_mb":1422.3046875,"unread":1,"web_mb":1418.9375},"restore_ms":2970.857,"suspended":{"commit_mb":1621.69140625,"cpu_percent":0.625,"minimized":false,"processes":33,"shell_mb":3.3828125,"total_mb":359.671875,"unread":0,"web_mb":356.2890625},"suspended_ok":9,"switch_ms":76.27000000000001,"wake_ms":157.8912},"raw-10-1":{"blocker":{"avg_us":219.0190207156309,"blocked":27,"build_ms":508.35509999999994,"requests":531},"discarded":{"commit_mb":408.33203125,"cpu_percent":0.078125,"minimized":true,"processes":8,"shell_mb":11.00390625,"total_mb":318.52734375,"unread":0,"web_mb":307.5234375},"errors":[],"live":{"commit_mb":1105.78125,"cpu_percent":0.8203125,"minimized":true,"processes":21,"shell_mb":11.34375,"total_mb":871.24609375,"unread":1,"web_mb":859.90234375},"restore_ms":640.6488999999999,"suspended":{"commit_mb":1033.0078125,"cpu_percent":2.3046875,"minimized":true,"processes":20,"shell_mb":11.3984375,"total_mb":544.203125,"unread":1,"web_mb":532.8046875},"suspended_ok":9,"switch_ms":787.7682,"wake_ms":115.4494},"raw-20-0":{"discarded":{"commit_mb":485.3671875,"cpu_percent":0.15625,"minimized":false,"processes":7,"shell_mb":3.34375,"total_mb":417.3828125,"unread":0,"web_mb":414.0390625},"errors":[],"live":{"commit_mb":2811.38671875,"cpu_percent":6.0546875,"minimized":false,"processes":43,"shell_mb":4.078125,"total_mb":2330.38671875,"unread":0,"web_mb":2326.30859375},"restore_ms":2207.9981,"suspended":{"commit_mb":2636.765625,"cpu_percent":0.15625,"minimized":false,"processes":43,"shell_mb":4.10546875,"total_mb":1525.23046875,"unread":0,"web_mb":1521.125},"suspended_ok":19,"switch_ms":138.64290000000005,"wake_ms":196.3907},"raw-20-1":{"blocker":{"avg_us":146.6287141073658,"blocked":142,"build_ms":460.7492,"requests":1602},"discarded":{"commit_mb":452.5078125,"cpu_percent":0.2734375,"minimized":true,"processes":8,"shell_mb":11.70703125,"total_mb":248.2421875,"unread":0,"web_mb":236.53515625},"errors":[],"live":{"commit_mb":1889.2265625,"cpu_percent":2.4609375,"minimized":true,"processes":28,"shell_mb":12.54296875,"total_mb":1565.86328125,"unread":0,"web_mb":1553.3203125},"restore_ms":687.9896,"suspended":{"commit_mb":1757.1953125,"cpu_percent":0.2734375,"minimized":true,"processes":28,"shell_mb":12.578125,"total_mb":783.46484375,"unread":0,"web_mb":770.88671875},"suspended_ok":19,"switch_ms":151.7028,"wake_ms":134.1676},"raw-5-0":{"discarded":{"commit_mb":262.6875,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":2.17578125,"total_mb":183.21484375,"unread":0,"web_mb":181.0390625},"errors":[],"live":{"commit_mb":1068.5390625,"cpu_percent":2.421875,"minimized":false,"processes":18,"shell_mb":2.95703125,"total_mb":866.22265625,"unread":0,"web_mb":863.265625},"restore_ms":1429.0027,"suspended":{"commit_mb":985.87109375,"cpu_percent":1.2890625,"minimized":false,"processes":18,"shell_mb":2.9765625,"total_mb":429.20703125,"unread":0,"web_mb":426.23046875},"suspended_ok":4,"switch_ms":69.397,"wake_ms":132.7291},"raw-5-1":{"blocker":{"avg_us":161.16807610993658,"blocked":52,"build_ms":205.9065,"requests":473},"discarded":{"commit_mb":252.90625,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":10.6484375,"total_mb":190.8671875,"unread":0,"web_mb":180.21875},"errors":[],"live":{"commit_mb":792.12109375,"cpu_percent":1.9140625,"minimized":false,"processes":12,"shell_mb":10.875,"total_mb":659.28515625,"unread":0,"web_mb":648.41015625},"restore_ms":585.96,"suspended":{"commit_mb":687.609375,"cpu_percent":0.2734375,"minimized":false,"processes":12,"shell_mb":10.828125,"total_mb":223.96484375,"unread":0,"web_mb":213.13671875},"suspended_ok":4,"switch_ms":66.1312,"wake_ms":164.0928},"raw-menu":{"before":{"commit_mb":200.9296875,"cpu_percent":0.390625,"minimized":false,"processes":7,"shell_mb":2.3828125,"total_mb":139.8125,"unread":0,"web_mb":137.4296875},"errors":[],"overlay_again_ms":33.0267,"overlay_first_ms":171.7194,"popup_again_ms":33.2085,"popup_first_ms":216.6925,"snapshot_kb":192,"snapshot_ms":78.83189999999999,"with_menus":{"commit_mb":244.90234375,"cpu_percent":0.5859375,"minimized":false,"processes":9,"shell_mb":2.5,"total_mb":165.7734375,"unread":0,"web_mb":163.2734375}},"tauri-1-0":{"errors":[],"live":{"commit_mb":196.59765625,"cpu_percent":0.078125,"minimized":false,"processes":7,"shell_mb":3.10546875,"total_mb":136.0859375,"unread":0,"web_mb":132.98046875},"switch_ms":null,"wake_ms":null},"tauri-1-1":{"blocker":{"avg_us":3891.80625,"blocked":0,"build_ms":497.9612,"requests":32},"errors":[],"live":{"commit_mb":197.48828125,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":10.66796875,"total_mb":136.6875,"unread":0,"web_mb":126.01953125},"switch_ms":null,"wake_ms":null},"tauri-10-0":{"discarded":{"commit_mb":452.9375,"cpu_percent":0.3125,"minimized":false,"processes":8,"shell_mb":4.04296875,"total_mb":275.58984375,"unread":0,"web_mb":271.546875},"errors":[],"live":{"commit_mb":1757.26953125,"cpu_percent":3.0859375,"minimized":false,"processes":33,"shell_mb":4.4453125,"total_mb":1391.26953125,"unread":0,"web_mb":1386.82421875},"restore_ms":2665.4387,"suspended":{"commit_mb":1628.40625,"cpu_percent":0.390625,"minimized":false,"processes":33,"shell_mb":4.42578125,"total_mb":682.21875,"unread":0,"web_mb":677.79296875},"suspended_ok":9,"switch_ms":98.1407,"wake_ms":191.5936},"tauri-10-1":{"blocker":{"avg_us":319.3126380368098,"blocked":62,"build_ms":419.1043,"requests":815},"discarded":{"commit_mb":281.05859375,"cpu_percent":1.6796875,"minimized":false,"processes":7,"shell_mb":10.94921875,"total_mb":177.08203125,"unread":0,"web_mb":166.1328125},"errors":[],"live":{"commit_mb":1360.484375,"cpu_percent":10.7421875,"minimized":false,"processes":18,"shell_mb":12.62890625,"total_mb":1099.54296875,"unread":0,"web_mb":1086.9140625},"restore_ms":687.206,"suspended":{"commit_mb":1018.1796875,"cpu_percent":0.8203125,"minimized":false,"processes":18,"shell_mb":11.390625,"total_mb":566.390625,"unread":0,"web_mb":555.0},"suspended_ok":9,"switch_ms":63.772099999999995,"wake_ms":121.7809},"tauri-20-0":{"discarded":{"commit_mb":580.59375,"cpu_percent":0.390625,"minimized":false,"processes":11,"shell_mb":4.48828125,"total_mb":366.71484375,"unread":0,"web_mb":362.2265625},"errors":[],"live":{"commit_mb":2844.4296875,"cpu_percent":10.078125,"minimized":false,"processes":42,"shell_mb":5.1015625,"total_mb":2358.23828125,"unread":3,"web_mb":2353.13671875},"restore_ms":2351.7939,"suspended":{"commit_mb":2558.44140625,"cpu_percent":29.9609375,"minimized":false,"processes":39,"shell_mb":5.09375,"total_mb":1365.73828125,"unread":1,"web_mb":1360.64453125},"suspended_ok":19,"switch_ms":96.0011,"wake_ms":199.5243},"tauri-20-1":{"blocker":{"avg_us":133.39687890137327,"blocked":129,"build_ms":443.4387,"requests":1602},"discarded":{"commit_mb":301.2109375,"cpu_percent":0.0390625,"minimized":false,"processes":7,"shell_mb":12.38671875,"total_mb":220.05078125,"unread":0,"web_mb":207.6640625},"errors":[],"live":{"commit_mb":1947.80859375,"cpu_percent":2.34375,"minimized":false,"processes":28,"shell_mb":13.89453125,"total_mb":1611.55859375,"unread":0,"web_mb":1597.6640625},"restore_ms":791.0015000000001,"suspended":{"commit_mb":1780.7421875,"cpu_percent":1.328125,"minimized":false,"processes":28,"shell_mb":12.6953125,"total_mb":630.1015625,"unread":0,"web_mb":617.40625},"suspended_ok":19,"switch_ms":57.5156,"wake_ms":116.8392},"tauri-5-0":{"discarded":{"commit_mb":260.9140625,"cpu_percent":0.15625,"minimized":false,"processes":7,"shell_mb":3.5078125,"total_mb":198.41796875,"unread":0,"web_mb":194.91015625},"errors":[],"live":{"commit_mb":1258.55078125,"cpu_percent":10.46875,"minimized":false,"processes":19,"shell_mb":3.53125,"total_mb":1021.7109375,"unread":0,"web_mb":1018.1796875},"restore_ms":2180.6899999999996,"suspended":{"commit_mb":957.94140625,"cpu_percent":1.171875,"minimized":false,"processes":19,"shell_mb":3.46484375,"total_mb":336.83203125,"unread":0,"web_mb":333.3671875},"suspended_ok":4,"switch_ms":142.22799999999998,"wake_ms":342.0639},"tauri-5-1":{"blocker":{"avg_us":142.60212765957448,"blocked":51,"build_ms":269.18789999999996,"requests":470},"discarded":{"commit_mb":253.40234375,"cpu_percent":0.2734375,"minimized":false,"processes":7,"shell_mb":11.5546875,"total_mb":190.0625,"unread":0,"web_mb":178.5078125},"errors":[],"live":{"commit_mb":795.76953125,"cpu_percent":1.484375,"minimized":false,"processes":12,"shell_mb":11.9765625,"total_mb":663.6875,"unread":0,"web_mb":651.7109375},"restore_ms":649.5678,"suspended":{"commit_mb":697.51953125,"cpu_percent":0.1953125,"minimized":false,"processes":12,"shell_mb":11.7109375,"total_mb":243.8203125,"unread":0,"web_mb":232.109375},"suspended_ok":4,"switch_ms":50.049499999999995,"wake_ms":156.3743},"tauri-menu":{"before":{"commit_mb":205.10546875,"cpu_percent":0.390625,"minimized":false,"processes":7,"shell_mb":3.1015625,"total_mb":140.9453125,"unread":0,"web_mb":137.84375},"errors":[],"overlay_again_ms":32.27,"overlay_first_ms":191.0456,"popup_again_ms":64.13430000000001,"popup_first_ms":385.0472,"snapshot_kb":192,"snapshot_ms":57.8701,"with_menus":{"commit_mb":251.27734375,"cpu_percent":0.9765625,"minimized":false,"processes":9,"shell_mb":3.796875,"total_mb":168.0546875,"unread":0,"web_mb":164.2578125}}}
