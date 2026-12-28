@@ -82,9 +82,33 @@ pub fn parse_csv(text: &str) -> Option<(Vec<Imported>, usize)> {
     Some((list, skipped))
 }
 
+/// Одна и та же учётная запись под разными именами: у Google входят и как `name`, и как `name@gmail.com`.
+pub fn same_account(origin: &str, a: &str, b: &str) -> bool {
+    let short = |name: &str| {
+        let name = name.trim().to_lowercase();
+        match name.strip_suffix("@gmail.com") {
+            Some(n) => n.to_string(),
+            None => name,
+        }
+    };
+    if origin == "https://accounts.google.com" {
+        short(a) == short(b)
+    } else {
+        a == b
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn google_name_with_and_without_domain_is_one_account() {
+        let google = "https://accounts.google.com";
+        assert!(same_account(google, "Name", "name@gmail.com"));
+        assert!(!same_account(google, "name@work.com", "name"));
+        assert!(!same_account("https://a.com", "name", "name@gmail.com"));
+    }
 
     #[test]
     fn origin_is_exact() {
