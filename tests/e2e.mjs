@@ -166,7 +166,7 @@ try {
 
   await send('navigate', { text: `${base}/b` })
   await until(async () => (await activeTitle()) === 'B')
-  await sleep(1500)
+  await sleep(2500)
   await kill()
 
   await start()
@@ -209,6 +209,24 @@ try {
   check('печать внутри настроек', await until(() => inSide(`!!document.querySelector('[title="Ctrl+P"]')`)))
   await clickSide('fieldset:nth-of-type(2) label:nth-of-type(2) input')
   check('вкладки слева без перезапуска', await until(async () => inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`)))
+  const columnWidth = () => inUi(`Math.round(document.querySelector('.tabs.column').getBoundingClientRect().width)`)
+  const visible = (css) => inUi(`getComputedStyle(document.querySelector('${css}')).display !== 'none'`)
+  check('боковые вкладки по умолчанию значками', (await columnWidth()) === 44 && !(await visible('.tab .name span:last-child')) && !(await visible('.tab .x')))
+  check('название есть в подсказке', (await inUi(`document.querySelector('.tab.active .name').title`)) === (await activeTitle()))
+  const narrow = (await size())[0]
+  // Тянем край колонки мышью.
+  const drag = (to) => inUi(`(() => { const g = document.querySelector('.grip'); g.setPointerCapture = () => {};
+    const fire = (type, x) => g.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, pointerId: 1 }));
+    fire('pointerdown', 46); fire('pointermove', ${to}); fire('pointerup', ${to}) })()`)
+  await drag(250)
+  check('край тянется, страница уступает', await until(async () => (await columnWidth()) === 250 && (await size())[0] < narrow - 150), `${await columnWidth()} ${await size()}`)
+  check('в широкой колонке есть названия и крестики', (await visible('.tab .name span:last-child')) && (await visible('.tab .x')))
+  await drag(900)
+  check('шире предела не тянется', await until(async () => (await columnWidth()) === 400), `${await columnWidth()}`)
+  await drag(20)
+  check('до конца влево: снова значки', await until(async () => (await columnWidth()) === 44 && (await size())[0] === narrow), `${await columnWidth()}`)
+  await drag(180)
+  await until(async () => (await columnWidth()) === 180)
   await clickSide('fieldset:nth-of-type(1) label:nth-of-type(3) input')
   check('тёмная тема доходит до сайта', await until(async () => (await dark()) === true))
   await gear()
@@ -234,6 +252,7 @@ try {
   await start()
   await until(async () => !!(await site('/b')))
   const restoredTabs = await until(() => inUi(`!!document.querySelector('.tabs.column')`))
+  check('ширина вкладок запомнена', await until(() => inUi(`document.querySelector('.tabs.column')?.getBoundingClientRect().width === 180`)))
   const restoredTheme = await until(async () => (await dark()) === true)
   check('вид переживает перезапуск', restoredTabs && restoredTheme, `вкладки ${restoredTabs}, тема ${restoredTheme}`)
   await quit()

@@ -16,9 +16,10 @@
     panel: 'settings' | 'blocker' | null
     frame: 'tabs' | 'system'
     maximized: boolean
+    tabsWidth: number
   }
 
-  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsAt: 'top', theme: 'system', panel: null })
+  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -47,6 +48,33 @@
     matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', report)
     return () => observer.disconnect()
   })
+  // Боковые вкладки: значки или ширина, выбранная мышью.
+  const ICONS = 44
+  let dragged: number | null = $state(null)
+  let width = $derived(dragged ?? s.tabsWidth)
+  let icons = $derived(s.tabsAt !== 'top' && width <= ICONS)
+  const fit = (w: number) => (w < 90 ? ICONS : Math.min(400, Math.max(120, Math.round(w))))
+
+  function grab(e: PointerEvent) {
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    dragged = s.tabsWidth
+  }
+
+  function pull(e: PointerEvent) {
+    if (dragged === null) return
+    const side = s.panel ? 264 : 0
+    dragged = fit(s.tabsAt === 'left' ? e.clientX : innerWidth - e.clientX - side)
+  }
+
+  function drop() {
+    if (dragged === null) return
+    s.tabsWidth = dragged
+    send('set', { key: 'tabs_width', value: String(dragged) })
+    dragged = null
+  }
+
+  const toggle = () => send('set', { key: 'tabs_width', value: String(s.tabsWidth > ICONS ? ICONS : 220) })
+
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа).
   $effect(() => {
     void [s.tabsAt, s.panel]
@@ -88,11 +116,11 @@
 {/snippet}
 
 {#snippet tabStrip()}
-<div class="tabs" class:column={s.tabsAt !== 'top'}>
+<div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
     <div class="tab" class:active={t.id === s.active} class:idle={t.state !== 'live'}>
       <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
-        {#if t.loading}<span class="dot">…</span>{:else if t.icon}<img src={t.icon} alt="" />{/if}
+        {#if t.loading}<span class="dot">…</span>{:else if t.icon}<img src={t.icon} alt="" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
       <button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>
@@ -101,6 +129,11 @@
   <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}>+</button>
   {#if s.frame === 'tabs' && s.tabsAt === 'top'}{@render windowButtons()}{/if}
 </div>
+{/snippet}
+
+{#snippet grip()}
+  <!-- Край колонки: тянуть, двойной щелчок сворачивает в значки и обратно. -->
+  <div class="grip" role="separator" title="Ширина вкладок" onpointerdown={grab} onpointermove={pull} onpointerup={drop} onlostpointercapture={drop} ondblclick={toggle}></div>
 {/snippet}
 
 {#if s.tabsAt === 'top'}{@render tabStrip()}{/if}
@@ -139,9 +172,9 @@
 </div>
 
 <div class="middle">
-  {#if s.tabsAt === 'left'}{@render tabStrip()}{/if}
+  {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
   <div class="page" bind:this={hole}></div>
-  {#if s.tabsAt === 'right'}{@render tabStrip()}{/if}
+  {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
   {#if s.panel}<div class="side"></div>{/if}
 </div>
 
@@ -200,10 +233,10 @@
   }
   .tabs.column {
     flex-direction: column;
-    width: 220px;
+    box-sizing: border-box;
     height: auto;
     padding: 6px;
-    overflow-y: auto;
+    overflow: hidden auto;
     scrollbar-width: thin;
   }
   .column .tab {
@@ -214,6 +247,48 @@
   .column .new {
     width: auto;
     height: 30px;
+  }
+  .grip {
+    flex: none;
+    width: 4px;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--surface);
+  }
+  .grip:hover,
+  .grip:active {
+    background: var(--border);
+  }
+  /* Только значки: название в подсказке, крестик в углу при наведении. */
+  .icons .tab {
+    position: relative;
+  }
+  .icons .name {
+    justify-content: center;
+    padding: 0;
+  }
+  .icons .name span:not(.dot) {
+    display: none;
+  }
+  .icons .x {
+    display: none;
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 14px;
+    height: 14px;
+    margin: 0;
+    padding: 0;
+    line-height: 12px;
+    border-radius: 7px;
+    background: var(--border);
+  }
+  .icons .tab:hover .x {
+    display: block;
+  }
+  .icons .x:hover {
+    background: #c42b1c;
+    color: #fff;
   }
   .tab.idle .name {
     opacity: 0.6;

@@ -994,6 +994,7 @@ impl App {
             "theme": self.settings.theme.name(),
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
+            "tabsWidth": self.settings.tabs_width.0,
             "panel": self.panel.map(PanelKind::name),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());

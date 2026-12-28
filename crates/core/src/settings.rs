@@ -29,6 +29,27 @@ choice!(Switch { On = "on", Off = "off" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });
 
+/// Ширина боковых вкладок: узкая колонка значков или от `TABS_MIN` до `TABS_MAX`.
+pub const TABS_ICONS: u32 = 44;
+pub const TABS_MIN: u32 = 120;
+pub const TABS_MAX: u32 = 400;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TabsWidth(pub u32);
+
+impl Default for TabsWidth {
+    fn default() -> Self {
+        Self(TABS_ICONS)
+    }
+}
+
+impl TabsWidth {
+    fn parse(s: &str) -> Option<Self> {
+        let w: u32 = s.parse().ok()?;
+        Some(Self(if w < TABS_MIN { TABS_ICONS } else { w.min(TABS_MAX) }))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
@@ -38,13 +59,14 @@ pub struct Settings {
     pub lists: [Switch; LISTS.len()],
     pub auto_update: Switch,
     pub frame: Frame,
+    pub tabs_width: TabsWidth,
 }
 
 impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "tabs_width"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)) {
             if let Some(value) = storage.setting(key)? {
                 s.apply(key, &value);
@@ -63,6 +85,7 @@ impl Settings {
             "level" => put(&mut self.level, Level::parse(value)),
             "auto_update" => put(&mut self.auto_update, Switch::parse(value)),
             "frame" => put(&mut self.frame, Frame::parse(value)),
+            "tabs_width" => put(&mut self.tabs_width, TabsWidth::parse(value)),
             _ => match LISTS.iter().position(|l| l.id == key) {
                 Some(i) => put(&mut self.lists[i], Switch::parse(value)),
                 None => false,
@@ -74,7 +97,9 @@ impl Settings {
     pub fn set(&mut self, storage: &Storage, key: &str, value: &str) -> rusqlite::Result<bool> {
         let known = self.apply(key, value);
         if known {
-            storage.set_setting(key, value)?;
+            // Ширину сохраняем уже подогнанной под пределы.
+            let fitted = self.tabs_width.0.to_string();
+            storage.set_setting(key, if key == "tabs_width" { &fitted } else { value })?;
         }
         Ok(known)
     }
@@ -83,6 +108,17 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tabs_width_is_limited() {
+        let db = Storage::in_memory().unwrap();
+        let mut s = Settings::load(&db).unwrap();
+        for (given, got) in [("250", 250), ("80", TABS_ICONS), ("9999", TABS_MAX)] {
+            assert!(s.set(&db, "tabs_width", given).unwrap());
+            assert_eq!((s.tabs_width.0, Settings::load(&db).unwrap().tabs_width.0), (got, got));
+        }
+        assert!(!s.set(&db, "tabs_width", "широко").unwrap());
+    }
 
     #[test]
     fn saved_and_checked() {
