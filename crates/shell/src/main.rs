@@ -53,6 +53,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_MOVE => post(Msg::Moved),
         WM_SETFOCUS => post(Msg::Focused),
         WM_TIMER => post(Msg::Tick),
+        WM_SETTINGCHANGE => {
+            post(Msg::SystemTheme);
+            return DefWindowProcW(hwnd, msg, w, l);
+        }
         WM_CLOSE => post(Msg::Quit),
         WM_DESTROY => PostQuitMessage(0),
         WM_DPICHANGED => {

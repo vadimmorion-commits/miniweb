@@ -57,6 +57,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         VK_PRIOR => Step(-1),
         VK_L => FocusAddress,
         VK_J => Downloads,
+        VK_OEM_COMMA => Settings,
         VK_R if in_ui => Reload,
         VK_P if in_ui => Print,
         _ if (0x31..=0x39).contains(&vk.0) => Nth((vk.0 - 0x31) as usize),

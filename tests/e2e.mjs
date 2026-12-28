@@ -64,7 +64,7 @@ const send = (cmd, args = {}) => inUi(`chrome.webview.postMessage(${JSON.stringi
 const state = () =>
   inUi(`({
     tabs: [...document.querySelectorAll('.tab')].map(t => ({ title: t.querySelector('.name span:last-child').textContent, idle: t.classList.contains('idle'), active: t.classList.contains('active') })),
-    address: document.querySelector('input').value,
+    address: document.querySelector('form input').value,
     shield: document.querySelector('.shield')?.textContent.trim() ?? '',
     notice: document.querySelector('.notice')?.textContent ?? '',
   })`)
@@ -106,6 +106,9 @@ try {
 
   await evaluate(await site('/opener'), `window.chrome?.webview?.postMessage({cmd:'new'})`)
   await sleep(500)
+  const windows = execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'zorder.ps1'), String(proc.pid)]).toString().trim().split(/\r?\n/)
+  check('панель лежит под страницами', windows.length === 3 && windows.at(-1) === 'Static', windows.join(' | '))
+
   check('страница не может командовать браузером', (await state()).tabs.length === 2)
 
   await evaluate(await site('/opener'), `open('${base}/popup'); 1`)
@@ -139,6 +142,29 @@ try {
   check('второй запуск отдаёт адрес первому', await until(async () => (await state()).tabs.length === 3 && (await activeTitle()) === 'A'), await titles())
   await send('close', { id: 3 })
   check('закрытие вкладки', await until(async () => (await state()).tabs.length === 2))
+  const size = async () => evaluate(await site('/b'), '[innerWidth, innerHeight]')
+  const dark = async () => evaluate(await site('/b'), "matchMedia('(prefers-color-scheme: dark)').matches")
+  const click = (selector) => inUi(`document.querySelector(${JSON.stringify(selector)}).click()`)
+  await send('activate', { id: 2 })
+  await until(async () => !!(await site('/b')))
+  check('кнопки печати на панели нет', (await inUi(`!!document.querySelector('.bar [title^="Печать"]')`)) === false)
+  const full = await size()
+  await click('[title^="Настройки"]')
+  check('настройки открываются, страница уступает место', await until(async () => (await size())[0] < full[0] - 150), `${full} ${await size()}`)
+  check('печать внутри настроек', await inUi(`!!document.querySelector('aside [title="Ctrl+P"]')`))
+  await click('aside fieldset:nth-of-type(2) label:nth-of-type(2) input')
+  check('вкладки слева без перезапуска', await until(async () => (await inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`))))
+  await click('aside fieldset:nth-of-type(1) label:nth-of-type(3) input')
+  check('тёмная тема доходит до сайта', await until(async () => (await dark()) === true))
+  await click('[title^="Настройки"]')
+  check('страница справа от вкладок', await until(async () => {
+    const [w, h] = await size()
+    return w < full[0] - 150 && h > full[1]
+  }), `${full} ${await size()}`)
+  await quit()
+  await start()
+  await until(async () => !!(await site('/b')))
+  check('вид переживает перезапуск', (await until(async () => inUi(`!!document.querySelector('.tabs.column')`))) && (await until(async () => (await dark()) === true)))
   await quit()
 
   // Сроки в секундах вместо минут.

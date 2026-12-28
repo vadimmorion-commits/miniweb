@@ -5,6 +5,7 @@ use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
 use miniweb_core::blocker::Blocker;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
+use miniweb_core::settings::{Settings, Theme};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -16,13 +17,15 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const UI_HTML: &str = include_str!("../../../ui/dist/index.html");
-/// Высота нашей панели при масштабе 100%.
-const UI_HEIGHT: i32 = 72;
+/// Место под верхней панелью, пока интерфейс не сообщил свои размеры (CSS-пиксели).
+const DEFAULT_TOP: f64 = 72.0;
 // SmartScreen не выключаем: это защита от опасных сайтов.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
@@ -37,6 +40,7 @@ pub enum Command {
     Reload,
     Print,
     Downloads,
+    Settings,
 }
 
 pub enum PageEvent {
@@ -71,6 +75,7 @@ pub enum Msg {
     Layout,
     Moved,
     Focused,
+    SystemTheme,
     Tick,
     EngineDied,
     Quit,
@@ -103,7 +108,13 @@ pub struct App {
     /// Когда вкладку последний раз видели.
     seen: HashMap<TabId, Instant>,
     env: Option<ICoreWebView2Environment>,
+    /// Окно панели: лежит под страницами и занимает всё окно.
+    ui_host: HWND,
     ui: Option<ICoreWebView2Controller>,
+    /// Сколько панель занимает слева, сверху, справа и снизу, в пикселях экрана.
+    insets: Option<[i32; 4]>,
+    settings: Settings,
+    settings_open: bool,
     ui_ready: bool,
     blocker: Option<Rc<Blocker>>,
     loading_blocker: Option<std::thread::JoinHandle<Blocker>>,
@@ -135,6 +146,7 @@ impl App {
         let crashed = storage.setting("clean_exit").map_err(db)?.as_deref() == Some("0");
         storage.set_setting("clean_exit", "0").map_err(db)?;
         let exceptions = storage.exceptions().map_err(db)?;
+        let settings = Settings::load(&storage).map_err(db)?;
         let mut hold = crashed && tabs.get(tabs.active()).is_some_and(|t| !t.url.is_empty());
         let mut session_changed = false;
         if let Some(url) = url.and_then(|u| address::resolve(&u, address::DEFAULT_SEARCH)) {
@@ -160,7 +172,11 @@ impl App {
             views: HashMap::new(),
             seen: HashMap::new(),
             env: None,
+            ui_host: HWND::default(),
             ui: None,
+            insets: None,
+            settings,
+            settings_open: false,
             ui_ready: false,
             blocker: None,
             loading_blocker: Some(loading_blocker),
@@ -178,6 +194,15 @@ impl App {
 
     pub fn start(&mut self) {
         self.restore_window();
+        self.apply_title_bar();
+        // Окно панели должно лежать под всеми страницами: см. keep_ui_below.
+        unsafe {
+            let style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+            match CreateWindowExW(Default::default(), w!("STATIC"), None, style, 0, 0, 0, 0, Some(self.main), None, None, None) {
+                Ok(host) => self.ui_host = host,
+                Err(_) => return self.fail("Не удалось создать панель"),
+            }
+        }
         let options = CoreWebView2EnvironmentOptions::default();
         unsafe { options.set_additional_browser_arguments(BROWSER_ARGS.into()) };
         let profile = HSTRING::from(self.data_dir.join("webview").as_os_str());
@@ -209,7 +234,7 @@ impl App {
                     post(Msg::UiReady(code.ok().and(ctrl)));
                     Ok(())
                 }));
-                if unsafe { env.CreateCoreWebView2Controller(self.main, &handler) }.is_err() {
+                if unsafe { env.CreateCoreWebView2Controller(self.ui_host, &handler) }.is_err() {
                     self.fail("Не удалось создать панель");
                 }
             }
@@ -219,6 +244,7 @@ impl App {
                     return self.fail("Не удалось создать панель");
                 }
                 self.ui = Some(ctrl);
+                self.apply_theme();
                 self.layout();
                 if !self.hold {
                     self.show_active();
@@ -262,6 +288,7 @@ impl App {
                 }
             }
             Msg::Focused => self.focus_page(),
+            Msg::SystemTheme => self.apply_title_bar(),
             Msg::Tick => self.tick(),
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
             Msg::Quit => {
@@ -328,23 +355,34 @@ impl App {
         core.NavigateToString(&HSTRING::from(UI_HTML))
     }
 
+    /// Где панель и где страница. Страница занимает то, что интерфейс оставил свободным.
     fn areas(&self) -> (RECT, RECT) {
         let mut r = RECT::default();
         unsafe {
             let _ = GetClientRect(self.main, &mut r);
         }
-        let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
-        let split = (UI_HEIGHT * dpi / 96).min(r.bottom);
-        (RECT { bottom: split, ..r }, RECT { top: split, ..r })
+        let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as f64;
+        let [left, top, right, bottom] = self.insets.unwrap_or([0, (DEFAULT_TOP * dpi / 96.0).round() as i32, 0, 0]);
+        let page = RECT {
+            left: left.min(r.right),
+            top: top.min(r.bottom),
+            right: (r.right - right).max(left.min(r.right)),
+            bottom: (r.bottom - bottom).max(top.min(r.bottom)),
+        };
+        (r, page)
     }
 
     fn layout(&mut self) {
-        // Свёрнутое окно размеры не меняет.
         // В свёрнутом виде ничего не рисуем: WebView2 тогда тратит меньше.
         let shown = !unsafe { IsIconic(self.main) }.as_bool();
-        let (top, rest) = self.areas();
+        let (all, rest) = self.areas();
+        if shown {
+            unsafe {
+                let _ = SetWindowPos(self.ui_host, None, 0, 0, all.right, all.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
-        for (ctrl, area) in [(self.ui.as_ref(), top), (page, rest)] {
+        for (ctrl, area) in [(self.ui.as_ref(), all), (page, rest)] {
             let Some(ctrl) = ctrl else { continue };
             unsafe {
                 if shown {
@@ -352,6 +390,67 @@ impl App {
                 }
                 let _ = ctrl.SetIsVisible(shown);
             }
+        }
+    }
+
+    /// WebView2 кладёт окно новой страницы под уже созданные, поэтому панель опускаем обратно.
+    fn keep_ui_below(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.ui_host, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+
+    fn dark(&self) -> bool {
+        match self.settings.theme {
+            Theme::Dark => true,
+            Theme::Light => false,
+            Theme::System => system_is_dark(),
+        }
+    }
+
+    fn apply_title_bar(&self) {
+        let dark = BOOL::from(self.dark());
+        unsafe {
+            let _ = DwmSetWindowAttribute(self.main, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of::<BOOL>() as u32);
+        }
+    }
+
+    /// Тема общая для профиля: её видят и панель, и сайты (prefers-color-scheme).
+    fn apply_theme(&self) {
+        self.apply_title_bar();
+        let scheme = match self.settings.theme {
+            Theme::System => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+            Theme::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
+            Theme::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+        };
+        let profile = self.ui.as_ref().and_then(|u| unsafe { u.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok() });
+        if let Some(profile) = profile {
+            unsafe {
+                let _ = profile.SetPreferredColorScheme(scheme);
+            }
+        }
+    }
+
+    fn set_setting(&mut self, key: &str, value: &str) {
+        match self.settings.set(&self.storage, key, value) {
+            Ok(true) => self.apply_theme(),
+            Ok(false) => {}
+            Err(_) => self.notice = "Не удалось сохранить настройку".into(),
+        }
+        self.ui_changed = true;
+    }
+
+    fn toggle_settings(&mut self) {
+        self.settings_open = !self.settings_open;
+        self.ui_changed = true;
+        if self.settings_open {
+            if let Some(ui) = &self.ui {
+                unsafe {
+                    let _ = ui.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                }
+            }
+        } else {
+            self.focus_page();
         }
     }
 
@@ -463,6 +562,7 @@ impl App {
                     }
                 }
                 view.ctrl = Some((ctrl, core));
+                self.keep_ui_below();
                 if active {
                     self.focus_page();
                 }
@@ -659,6 +759,7 @@ impl App {
                     }
                 }
             }
+            Command::Settings => self.toggle_settings(),
             Command::Downloads => {
                 if let Some(c) = self.active_core().and_then(|c| c.cast::<ICoreWebView2_9>().ok()) {
                     unsafe {
@@ -687,6 +788,15 @@ impl App {
             "print" => self.command(Command::Print),
             "downloads" => self.command(Command::Downloads),
             "focusPage" => self.focus_page(),
+            "settings" => self.toggle_settings(),
+            "set" => self.set_setting(v["key"].as_str().unwrap_or(""), v["value"].as_str().unwrap_or("")),
+            "insets" => {
+                // Размеры приходят в CSS-пикселях вместе с их масштабом.
+                let scale = v["scale"].as_f64().filter(|s| (0.5..=8.0).contains(s)).unwrap_or(1.0);
+                let side = |i: usize| (v["sides"][i].as_f64().unwrap_or(0.0).max(0.0) * scale).round() as i32;
+                self.insets = Some([side(0), side(1), side(2), side(3)]);
+                self.layout();
+            }
             "toggleBlocker" => self.toggle_blocker(),
             cmd => {
                 let Some(core) = self.active_core() else { return };
@@ -777,6 +887,9 @@ impl App {
             "blocked": self.shown_blocked,
             "protected": protected,
             "notice": self.notice,
+            "tabsAt": self.settings.tabs.name(),
+            "theme": self.settings.theme.name(),
+            "settingsOpen": self.settings_open,
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
@@ -921,6 +1034,16 @@ impl App {
             }
         }
     }
+}
+
+fn system_is_dark() -> bool {
+    let mut light = 1u32;
+    let mut size = 4u32;
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    unsafe {
+        let _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size));
+    }
+    light == 0
 }
 
 /// Адрес извне занимает пустую активную вкладку или открывается в новой.
