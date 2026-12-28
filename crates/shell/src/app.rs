@@ -5,7 +5,7 @@ use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
 use miniweb_core::blocker::Blocker;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
-use miniweb_core::settings::{Settings, Theme};
+use miniweb_core::settings::{Settings, TabsAt, Theme};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -17,6 +17,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -115,6 +116,8 @@ pub struct App {
     insets: Option<[i32; 4]>,
     settings: Settings,
     settings_open: bool,
+    /// Панель сейчас на всё окно, а не полоской сверху.
+    ui_whole: bool,
     ui_ready: bool,
     blocker: Option<Rc<Blocker>>,
     loading_blocker: Option<std::thread::JoinHandle<Blocker>>,
@@ -177,6 +180,7 @@ impl App {
             insets: None,
             settings,
             settings_open: false,
+            ui_whole: false,
             ui_ready: false,
             blocker: None,
             loading_blocker: Some(loading_blocker),
@@ -304,7 +308,16 @@ impl App {
                 }
             }
         }
+        if self.needs_whole_window() != self.ui_whole {
+            self.layout();
+        }
         self.flush_ui();
+    }
+
+    /// Панель растягивается на всё окно только ради боковых вкладок и настроек: её площадь стоит
+    /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
+    fn needs_whole_window(&self) -> bool {
+        self.settings.tabs != TabsAt::Top || self.settings_open
     }
 
     fn controllers(&self) -> Vec<ICoreWebView2Controller> {
@@ -355,7 +368,7 @@ impl App {
         core.NavigateToString(&HSTRING::from(UI_HTML))
     }
 
-    /// Где панель и где страница. Страница занимает то, что интерфейс оставил свободным.
+    /// Всё окно и место для страницы. Страница занимает то, что интерфейс оставил свободным.
     fn areas(&self) -> (RECT, RECT) {
         let mut r = RECT::default();
         unsafe {
@@ -376,13 +389,15 @@ impl App {
         // В свёрнутом виде ничего не рисуем: WebView2 тогда тратит меньше.
         let shown = !unsafe { IsIconic(self.main) }.as_bool();
         let (all, rest) = self.areas();
+        self.ui_whole = self.needs_whole_window();
+        let ui = if self.ui_whole { all } else { RECT { bottom: rest.top, ..all } };
         if shown {
             unsafe {
-                let _ = SetWindowPos(self.ui_host, None, 0, 0, all.right, all.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(self.ui_host, None, 0, 0, ui.right, ui.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
-        for (ctrl, area) in [(self.ui.as_ref(), all), (page, rest)] {
+        for (ctrl, area) in [(self.ui.as_ref(), ui), (page, rest)] {
             let Some(ctrl) = ctrl else { continue };
             unsafe {
                 if shown {
@@ -408,9 +423,12 @@ impl App {
         }
     }
 
+    /// Заголовок окна и фон под пустой вкладкой в цвет темы.
     fn apply_title_bar(&self) {
+        crate::set_dark(self.dark());
         let dark = BOOL::from(self.dark());
         unsafe {
+            let _ = InvalidateRect(Some(self.main), None, true);
             let _ = DwmSetWindowAttribute(self.main, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, std::mem::size_of::<BOOL>() as u32);
         }
     }

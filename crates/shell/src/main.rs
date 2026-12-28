@@ -10,6 +10,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -21,6 +22,7 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static QUEUE: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
     static MAIN: Cell<isize> = const { Cell::new(0) };
+    static DARK: Cell<bool> = const { Cell::new(false) };
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
@@ -33,6 +35,20 @@ pub fn post(msg: Msg) {
     unsafe {
         let _ = PostMessageW(Some(main), WM_WAKE, WPARAM(0), LPARAM(0));
     }
+}
+
+pub fn set_dark(dark: bool) {
+    DARK.set(dark);
+}
+
+/// Цвет `--surface` из темы панели (COLORREF: синий, зелёный, красный).
+unsafe fn erase(hwnd: HWND, dc: HDC) {
+    let color = if DARK.get() { 0x0031_2d2b } else { 0x00f9_f7f6 };
+    let brush = CreateSolidBrush(COLORREF(color));
+    let mut r = RECT::default();
+    let _ = GetClientRect(hwnd, &mut r);
+    FillRect(dc, &r, brush);
+    let _ = DeleteObject(brush.into());
 }
 
 fn drain() {
@@ -49,6 +65,10 @@ fn drain() {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_WAKE => drain(),
+        WM_ERASEBKGND => {
+            erase(hwnd, HDC(w.0 as _));
+            return LRESULT(1);
+        }
         WM_SIZE => post(Msg::Layout),
         WM_MOVE => post(Msg::Moved),
         WM_SETFOCUS => post(Msg::Focused),
@@ -159,7 +179,6 @@ fn main() {
             hInstance: instance,
             lpszClassName: PCWSTR(class.as_ptr()),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(windows::Win32::Graphics::Gdi::GetStockObject(windows::Win32::Graphics::Gdi::WHITE_BRUSH).0),
             ..Default::default()
         };
         RegisterClassW(&wc);
