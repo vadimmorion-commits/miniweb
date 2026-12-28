@@ -161,7 +161,7 @@
         {#each list as l (l.id)}
           <li class="login">
             <span>{#if l.locked}<b title="Под мастер-паролем">🔒 </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
-            {#if l.here}<button class="fill" title="Заполнить форму" onclick={() => send('pwFill', { id: l.id })}>⏎</button>{/if}
+            {#if l.here}<button class="fill" title="Заполнить форму (Ctrl+Shift+L)" onclick={() => send('pwFill', { id: l.id })}>Заполнить</button>{/if}
             <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
             <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
             <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}>×</button>
@@ -449,5 +449,9 @@
   li button {
     width: 24px;
     height: 24px;
+  }
+  li button.fill {
+    width: auto;
+    border: 1px solid var(--border);
   }
 </style>

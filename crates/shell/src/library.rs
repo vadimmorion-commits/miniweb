@@ -86,32 +86,49 @@ impl App {
         public(url).is_some_and(|u| self.storage.bookmarked(&u).ok().flatten().is_some())
     }
 
-    /// Добавляет страницу в избранное или убирает из него.
-    pub(crate) fn toggle_bookmark(&mut self) {
-        let Some(tab) = self.tabs.get(self.tabs.active()) else { return };
-        let Some(url) = public(&tab.url) else { return };
-        let title = tab.title.clone();
-        let done = match self.storage.bookmarked(&url) {
-            Ok(Some(id)) => self.storage.delete_bookmark(id).map(|_| "Убрано из избранного"),
-            Ok(None) => self.storage.add_bookmarks(&[Imported { url, title, folder: String::new() }], now()).map(|_| "Добавлено в избранное"),
-            Err(e) => Err(e),
-        };
-        self.flash(done.unwrap_or("Не удалось изменить избранное"));
+    /// Адрес и название открытой страницы, если её можно положить в избранное.
+    fn current_page(&self) -> Option<(String, String)> {
+        let tab = self.tabs.get(self.tabs.active())?;
+        Some((public(&tab.url)?, tab.title.clone()))
+    }
+
+    /// Кладёт открытую страницу в папку; уже лежащую в избранном переносит.
+    fn keep_page(&mut self, folder: Option<&str>) -> Option<i64> {
+        let (url, title) = self.current_page()?;
+        if self.storage.bookmarked(&url).ok()?.is_none() {
+            self.storage.add_bookmarks(&[Imported { url: url.clone(), title, folder: String::new() }], now()).ok()?;
+        }
+        let id = self.storage.bookmarked(&url).ok()??;
+        if let Some(folder) = folder {
+            self.storage.move_bookmark(id, folder).ok()?;
+        }
+        self.ui_changed = true;
+        Some(id)
+    }
+
+    /// Звёздочка: добавляет страницу и сразу открывает её название и папку.
+    pub(crate) fn bookmark_page(&mut self) {
+        let Some(id) = self.keep_page(None) else { return };
+        self.editing = Some(id);
         if self.panel == Some(PanelKind::Bookmarks) {
             self.send_bookmarks(None);
+        } else {
+            // Панель спросит список сама, когда будет готова.
+            self.toggle_panel(PanelKind::Bookmarks);
         }
     }
 
-    fn send_bookmarks(&self, status: Option<String>) {
-        let Ok(list) = self.storage.bookmarks() else { return };
+    fn send_bookmarks(&mut self, status: Option<String>) {
+        let (Ok(list), Ok(folders)) = (self.storage.bookmarks(), self.storage.folders()) else { return };
         let items: Vec<Value> = list.iter().map(|b| json!({ "id": b.id, "url": b.url, "title": b.title, "folder": b.folder })).collect();
-        self.post_side_message(json!({ "reply": "bookmarks", "items": items, "status": status }));
+        let edit = self.editing.take();
+        self.post_side_message(json!({ "reply": "bookmarks", "items": items, "folders": folders, "status": status, "edit": edit }));
     }
 
     fn send_history(&self, query: &str) {
         let Ok(list) = self.storage.history(SEARCHED) else { return };
         let all: Vec<Item> = list.iter().map(|v| Item::new(Kind::History, &v.title, &v.url, v.time, 0)).collect();
-        let items: Vec<Value> = search::find(&all, query, 200).iter().map(|i| json!({ "url": i.url, "title": i.title, "time": i.id })).collect();
+        let items: Vec<Value> = search::find(&all, query, 500).iter().map(|i| json!({ "url": i.url, "title": i.title, "time": i.id })).collect();
         self.post_side_message(json!({ "reply": "history", "items": items }));
     }
 
@@ -239,6 +256,21 @@ impl App {
                 self.send_bookmarks(status);
                 self.ui_changed = true;
             }
+            "libFolderNew" => {
+                let status = failed(self.storage.add_folder(word("folder")));
+                self.send_bookmarks(status);
+            }
+            "libFolderDelete" => {
+                let status = failed(self.storage.delete_folder(word("folder")));
+                self.send_bookmarks(status);
+            }
+            "libHere" => {
+                let status = match self.keep_page(Some(word("folder"))) {
+                    Some(_) => None,
+                    None => Some("Эту страницу в избранное не добавить".to_string()),
+                };
+                self.send_bookmarks(status);
+            }
             "libImport" => {
                 let html = word("text");
                 let list = if html.len() > IMPORT_LIMIT { Vec::new() } else { bookmarks::parse(html) };
@@ -256,7 +288,6 @@ impl App {
             }
             "libClear" => {
                 let since = match word("period") {
-                    "hour" => now() - 3600,
                     "day" => now() - 24 * 3600,
                     "week" => now() - 7 * 24 * 3600,
                     "all" => 0,

@@ -16,8 +16,11 @@
   let status = $state('')
   let query = $state('')
   let picked = $state(0)
-  let edited: Mark | null = $state(null)
-  let doomed = $state('')
+  let edited: (Mark & { fresh: string }) | null = $state(null)
+  let folderNames: string[] = $state([])
+  let newFolder = $state('')
+  // Вопрос перед любым удалением.
+  let confirm: { text: string; run: () => void } | null = $state(null)
   let asked = 0
 
   const kinds = { tab: 'вкладка', bookmark: 'избранное', history: 'история', command: 'команда' }
@@ -29,7 +32,8 @@
   let rows: Found[] = $derived(query.trim() ? [...results, { kind: 'history', title: `Открыть или искать: ${query}`, url: query, id: -1 }] : results)
 
   let shown = $derived(marks.filter((m) => !query || `${m.title} ${m.url} ${m.folder}`.toLowerCase().includes(query.toLowerCase())))
-  let folders = $derived([...new Set(shown.map((m) => m.folder))])
+  // Пустые папки видны, пока ничего не ищем.
+  let folders = $derived([...new Set([...(query ? [] : ['', ...folderNames]), ...shown.map((m) => m.folder)])].sort())
 
   function ask() {
     picked = 0
@@ -42,7 +46,13 @@
       const m = e.data
       // Ответ на уже изменённый запрос не показываем.
       if (m.reply === 'results' && m.n === asked) results = m.items
-      else if (m.reply === 'bookmarks') ((marks = m.items), (status = m.status ?? status))
+      else if (m.reply === 'bookmarks') {
+        marks = m.items
+        folderNames = m.folders
+        status = m.status ?? ''
+        const found = marks.find((x) => x.id === m.edit)
+        if (found) edited = { ...found, fresh: '' }
+      }
       else if (m.reply === 'history') visits = m.items
       else if (m.reply === 'downloads') loads = m.items
     }
@@ -74,16 +84,24 @@
 
   function save(e: SubmitEvent) {
     e.preventDefault()
-    if (edited) send('libEdit', { ...edited })
+    if (edited) send('libEdit', { id: edited.id, title: edited.title, folder: edited.fresh.trim() || edited.folder })
     edited = null
   }
 
-  // Удаление и очистка — со второго нажатия.
-  function sure(key: string, run: () => void) {
-    if (doomed !== key) return void (doomed = key)
-    doomed = ''
-    run()
+  function create(e: SubmitEvent) {
+    e.preventDefault()
+    if (newFolder.trim()) send('libFolderNew', { folder: newFolder })
+    newFolder = ''
   }
+
+  const day = (s: number) => {
+    const d = new Date(s * 1000).toDateString()
+    if (d === new Date().toDateString()) return 'Сегодня'
+    if (d === new Date(Date.now() - 86_400_000).toDateString()) return 'Вчера'
+    return new Date(s * 1000).toLocaleDateString('ru', { day: 'numeric', month: 'long', year: 'numeric' })
+  }
+  const time = (s: number) => new Date(s * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })
+  const clearing = [['day', 'за сутки'], ['week', 'за неделю'], ['all', 'всю']] as const
 </script>
 
 {#if panel === 'search'}
@@ -100,26 +118,41 @@
   </ul>
 {:else if panel === 'bookmarks'}
   <h2>Избранное</h2>
-  <input class="query" id="marks" placeholder="Поиск в избранном" spellcheck="false" bind:value={query} use:focus />
+  {@render asking()}
+  {#if edited}
+    <form class="editor" onsubmit={save}>
+      <label>Название<input class="query" id="mark-title" bind:value={edited.title} use:focus /></label>
+      <label>Папка
+        <select class="query" id="mark-select" bind:value={edited.folder}>
+          <option value="">Без папки</option>
+          {#each folderNames as f (f)}<option value={f}>{f}</option>{/each}
+        </select>
+      </label>
+      <label>или новая папка<input class="query" id="mark-folder" placeholder="Например, Работа/Отчёты" bind:value={edited.fresh} /></label>
+      <button class="wide" id="mark-save">Сохранить</button>
+      <button class="wide" type="button" id="mark-remove" onclick={() => { const m = edited!; confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => (send('libDelete', { id: m.id }), (edited = null)) } }}>Удалить из избранного</button>
+      <button class="wide" type="button" onclick={() => (edited = null)}>Закрыть</button>
+    </form>
+  {/if}
+  <input class="query" id="marks" placeholder="Поиск в избранном" spellcheck="false" bind:value={query} />
+  <form class="new" onsubmit={create}>
+    <input class="query" id="folder-name" placeholder="Новая папка" spellcheck="false" bind:value={newFolder} />
+    <button class="act" id="folder-add" title="Создать папку">+</button>
+  </form>
   {#if status}<p id="lib-status">{status}</p>{/if}
-  {#if !marks.length}<p>Пусто. Звёздочка в адресной строке или Ctrl+D добавляет страницу.</p>{/if}
+  {#if !marks.length}<p>Пока пусто. Звёздочка в адресной строке или Ctrl+D добавляет страницу.</p>{/if}
   {#each folders as folder (folder)}
+    {@const inside = shown.filter((m) => m.folder === folder)}
     <details open={!folder || !!query}>
-      <summary>{folder || 'Без папки'}</summary>
+      <summary>{folder || 'Без папки'} <small>({inside.length})</small></summary>
+      {#if folder}<button class="wide here" onclick={() => send('libHere', { folder })}>+ открытую страницу сюда</button>{/if}
+      {#if folder && !inside.length && !query}<button class="wide drop" onclick={() => (confirm = { text: `Удалить пустую папку «${folder}»?`, run: () => send('libFolderDelete', { folder }) })}>Удалить папку</button>{/if}
       <ul>
-        {#each shown.filter((m) => m.folder === folder) as m (m.id)}
+        {#each inside as m (m.id)}
           <li class="mark">
-            {#if edited?.id === m.id}
-              <form onsubmit={save}>
-                <input class="query" id="mark-title" placeholder="Название" bind:value={edited.title} use:focus />
-                <input class="query" id="mark-folder" placeholder="Папка, например Работа/Отчёты" bind:value={edited.folder} />
-                <button class="wide" id="mark-save">Сохранить</button>
-              </form>
-            {:else}
-              <button class="row" title={m.url} onclick={(e) => pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}</span></button>
-              <button class="act edit" title="Изменить" onclick={() => (edited = { ...m })}>✎</button>
-              <button class="act del" class:sure={doomed === `m${m.id}`} title="Удалить (два нажатия)" onclick={() => sure(`m${m.id}`, () => send('libDelete', { id: m.id }))}>×</button>
-            {/if}
+            <button class="row" title={m.url} onclick={(e) => pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}</span></button>
+            <button class="act edit" title="Название и папка" onclick={() => (edited = { ...m, fresh: '' })}>✎</button>
+            <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
           </li>
         {/each}
       </ul>
@@ -128,21 +161,31 @@
   <label class="file">Загрузить HTML из Chrome, Edge или Firefox<input type="file" id="mark-file" accept=".html,.htm" onchange={load} /></label>
 {:else if panel === 'history'}
   <h2>История</h2>
-  <input class="query" id="past" placeholder="Поиск в истории" spellcheck="false" bind:value={query} oninput={ask} use:focus />
+  {@render asking()}
+  <input class="query" id="past" placeholder="Найти по названию или адресу" spellcheck="false" bind:value={query} oninput={ask} use:focus />
+  {#if visits.length}
+    <details>
+      <summary id="clear-open">Очистить историю…</summary>
+      {#each clearing as [period, text] (period)}
+        <button class="wide" id="clear-{period}" onclick={() => (confirm = { text: `Удалить ${period === 'all' ? 'всю историю' : `историю ${text}`}? Вернуть будет нельзя.`, run: () => send('libClear', { period }) })}>Удалить {text}</button>
+      {/each}
+    </details>
+  {:else}
+    <p>{query ? 'Ничего не найдено.' : 'История пуста. Здесь появятся открытые страницы.'}</p>
+  {/if}
   <ul>
-    {#each visits as v (v.url)}
+    {#each visits as v, i (v.url)}
+      {#if !query && (!i || day(v.time) !== day(visits[i - 1].time))}<li class="day">{day(v.time)}</li>{/if}
       <li class="visit">
-        <button class="row" title={v.url} onclick={(e) => pick({ kind: 'history', url: v.url }, e.ctrlKey)}><span>{v.title || v.url}<small>{when(v.time)} · {v.url.split('/')[2]}</small></span></button>
-        <button class="act del" title="Убрать из истории" onclick={() => send('libForget', { url: v.url, text: query })}>×</button>
+        <button class="row" title={v.url} onclick={(e) => pick({ kind: 'history', url: v.url }, e.ctrlKey)}><span>{v.title || v.url}<small>{query ? when(v.time) : time(v.time)} · {v.url.split('/')[2]}</small></span></button>
+        <button class="act del" title="Убрать из истории" onclick={() => (confirm = { text: `Убрать из истории «${v.title || v.url}»?`, run: () => send('libForget', { url: v.url, text: query }) })}>×</button>
       </li>
     {/each}
   </ul>
-  <p>Стереть историю (два нажатия):</p>
-  {#each [['hour', 'за час'], ['day', 'за сутки'], ['week', 'за неделю'], ['all', 'всю']] as [period, text] (period)}
-    <button class="wide" id="clear-{period}" class:sure={doomed === period} onclick={() => sure(period, () => send('libClear', { period }))}>{text}</button>
-  {/each}
+  {#if visits.length === 500}<p>Показаны последние 500, остальное найдёт поиск.</p>{/if}
 {:else}
   <h2>Загрузки</h2>
+  {@render asking()}
   {#if !loads.length}<p>Пока ничего не скачано.</p>{/if}
   <ul>
     {#each loads as d (d.id)}
@@ -155,8 +198,18 @@
       </li>
     {/each}
   </ul>
-  {#if loads.length}<button class="wide" id="wipe" title="Файлы останутся" onclick={() => send('libWipe')}>Очистить список</button>{/if}
+  {#if loads.length}<button class="wide" id="wipe" onclick={() => (confirm = { text: 'Очистить список загрузок? Сами файлы останутся.', run: () => send('libWipe') })}>Очистить список</button>{/if}
 {/if}
+
+{#snippet asking()}
+  {#if confirm}
+    <div class="confirm">
+      <p>{confirm.text}</p>
+      <button class="wide sure" id="yes" onclick={() => { confirm!.run(); confirm = null }}>Удалить</button>
+      <button class="wide" id="no" onclick={() => (confirm = null)}>Отмена</button>
+    </div>
+  {/if}
+{/snippet}
 
 <style>
   h2 {
@@ -225,6 +278,39 @@
   .sure {
     background: #c42b1c;
     color: #fff;
+  }
+  /* Вопрос виден, даже если список прокручен. */
+  .confirm {
+    position: sticky;
+    top: 0;
+    padding-bottom: 6px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .editor {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .editor label {
+    display: block;
+    padding: 3px 0;
+  }
+  .new {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .new .act {
+    margin-top: 4px;
+    border: 1px solid var(--border);
+  }
+  .day {
+    padding: 8px 6px 2px;
+    font-weight: 600;
+  }
+  summary small {
+    display: inline;
   }
   summary {
     cursor: pointer;

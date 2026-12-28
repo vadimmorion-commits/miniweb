@@ -177,6 +177,8 @@ pub struct App {
     pub(crate) running: HashMap<i64, ICoreWebView2DownloadOperation>,
     /// В чём ищет Ctrl+K; есть, только пока поиск открыт.
     pub(crate) index: Option<Vec<miniweb_core::search::Item>>,
+    /// Запись избранного, которую панель должна открыть на правку.
+    pub(crate) editing: Option<i64>,
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
     pub(crate) building: Option<std::thread::JoinHandle<(Blocker, String)>>,
@@ -259,6 +261,7 @@ impl App {
             secrets: Secrets::default(),
             running: HashMap::new(),
             index: None,
+            editing: None,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
             loaded_lists,
@@ -1106,7 +1109,7 @@ impl App {
             Command::Fill => self.fill_here(),
             Command::Downloads => self.toggle_panel(PanelKind::Downloads),
             Command::Search => self.toggle_panel(PanelKind::Search),
-            Command::Bookmark => self.toggle_bookmark(),
+            Command::Bookmark => self.bookmark_page(),
             Command::Bookmarks => self.toggle_panel(PanelKind::Bookmarks),
             Command::History => self.toggle_panel(PanelKind::History),
             Command::Passwords => self.toggle_panel(PanelKind::Passwords),

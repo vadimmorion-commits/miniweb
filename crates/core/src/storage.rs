@@ -28,6 +28,8 @@ const MIGRATIONS: &[&str] = &["
     CREATE INDEX visits_url ON visits (url);
     CREATE INDEX visits_time ON visits (time);
     CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, time INTEGER NOT NULL, size INTEGER NOT NULL, state TEXT NOT NULL);
+", "
+    CREATE TABLE folders (path TEXT PRIMARY KEY);
 "];
 
 /// Запись без пароля.

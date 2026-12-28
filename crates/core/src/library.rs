@@ -32,7 +32,38 @@ pub struct Download {
     pub state: String,
 }
 
+/// «/ a // b /» → «a/b».
+fn clean(folder: &str) -> String {
+    folder.split('/').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/")
+}
+
 impl Storage {
+    /// Все папки: созданные пустыми и те, где что-то лежит.
+    pub fn folders(&self) -> Result<Vec<String>> {
+        let mut q = self.db.prepare("SELECT path FROM folders UNION SELECT folder FROM bookmarks WHERE folder <> '' ORDER BY 1")?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    pub fn add_folder(&self, folder: &str) -> Result<()> {
+        let folder = clean(folder);
+        if !folder.is_empty() {
+            self.db.execute("INSERT OR IGNORE INTO folders VALUES (?1)", [folder])?;
+        }
+        Ok(())
+    }
+
+    /// Убирает только пустую папку: ссылки так не теряются.
+    pub fn delete_folder(&self, folder: &str) -> Result<()> {
+        self.db.execute("DELETE FROM folders WHERE path = ?1 AND NOT EXISTS (SELECT 1 FROM bookmarks WHERE folder = ?1)", [folder])?;
+        Ok(())
+    }
+
+    pub fn move_bookmark(&self, id: i64, folder: &str) -> Result<()> {
+        self.db.execute("UPDATE bookmarks SET folder = ?2 WHERE id = ?1", params![id, clean(folder)])?;
+        self.add_folder(folder)
+    }
+
     pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
         let mut q = self.db.prepare("SELECT id, url, title, folder FROM bookmarks ORDER BY folder, added, id")?;
         let rows = q.query_map([], |r| Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)? }))?;
@@ -55,9 +86,8 @@ impl Storage {
     }
 
     pub fn edit_bookmark(&self, id: i64, title: &str, folder: &str) -> Result<()> {
-        let folder: Vec<&str> = folder.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
-        self.db.execute("UPDATE bookmarks SET title = ?2, folder = ?3 WHERE id = ?1", params![id, title.trim(), folder.join("/")])?;
-        Ok(())
+        self.db.execute("UPDATE bookmarks SET title = ?2 WHERE id = ?1", params![id, title.trim()])?;
+        self.move_bookmark(id, folder)
     }
 
     pub fn delete_bookmark(&self, id: i64) -> Result<()> {
@@ -159,6 +189,11 @@ mod tests {
         let id = s.bookmarked("https://a.test").unwrap().unwrap();
         s.edit_bookmark(id, " Новое ", "/ y // z /").unwrap();
         assert_eq!(s.bookmarks().unwrap(), [Bookmark { id, url: "https://a.test".into(), title: "Новое".into(), folder: "y/z".into() }]);
+        s.add_folder("пустая").unwrap();
+        s.delete_folder("y/z").unwrap();
+        assert_eq!(s.folders().unwrap(), ["y/z", "пустая"]);
+        s.delete_folder("пустая").unwrap();
+        assert_eq!(s.folders().unwrap(), ["y/z"]);
         s.delete_bookmark(id).unwrap();
         assert_eq!(s.bookmarked("https://a.test").unwrap(), None);
     }
