@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, HDC};
+use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, ScreenToClient, HDC};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -30,9 +30,15 @@ thread_local! {
     static EDGE: Cell<i32> = const { Cell::new(0) };
     /// Вкладки сверху: полоска того же цвета, что их ряд.
     static TOP_TABS: Cell<bool> = const { Cell::new(true) };
+    /// Скрытые вкладки: ширина полоски у левого края, которая ждёт мышь, и идёт ли уже задержка.
+    static HOVER: Cell<i32> = const { Cell::new(0) };
+    static HOVERING: Cell<bool> = const { Cell::new(false) };
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
+const TICK_TIMER: usize = 1;
+const EDGE_TIMER: usize = 2;
+pub const HOVER_TIMER: usize = 3;
 
 /// События WebView2 и окна не трогают состояние напрямую, а встают в очередь:
 /// так обработчик не может войти в программу, пока она занята другим событием.
@@ -52,6 +58,16 @@ pub fn set_frame(frameless: bool, edge: i32, top_tabs: bool) {
     FRAMELESS.set(frameless);
     EDGE.set(edge);
     TOP_TABS.set(top_tabs);
+}
+
+pub fn set_hover(width: i32) {
+    HOVER.set(width);
+}
+
+/// Мышь задержалась у края: не просто проехала мимо.
+unsafe fn still_at_edge(hwnd: HWND) -> bool {
+    let mut p = POINT::default();
+    GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() && p.x >= 0 && p.x < HOVER.get() && p.y >= 0
 }
 
 /// Убирает заголовок Windows, оставляя боковые рамки, тень и прилипание к краям.
@@ -131,7 +147,22 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_SIZE => post(Msg::Layout),
         WM_MOVE => post(Msg::Moved),
         WM_SETFOCUS => post(Msg::Focused),
-        WM_TIMER => post(Msg::Tick),
+        WM_TIMER => match w.0 {
+            TICK_TIMER => post(Msg::Tick),
+            EDGE_TIMER => {
+                let _ = KillTimer(Some(hwnd), EDGE_TIMER);
+                HOVERING.set(false);
+                if still_at_edge(hwnd) {
+                    post(Msg::EdgeHover);
+                }
+            }
+            HOVER_TIMER => post(Msg::HoverCheck),
+            _ => {}
+        },
+        WM_MOUSEMOVE if ((l.0 & 0xffff) as i16 as i32) < HOVER.get() && !HOVERING.get() => {
+            HOVERING.set(true);
+            SetTimer(Some(hwnd), EDGE_TIMER, 250, None);
+        }
         WM_SETTINGCHANGE => {
             post(Msg::SystemTheme);
             return DefWindowProcW(hwnd, msg, w, l);
@@ -241,7 +272,7 @@ fn main() {
             ..Default::default()
         };
         RegisterClassW(&wc);
-        let Ok(main) = CreateWindowExW(Default::default(), &class, w!("miniweb"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, None, None, Some(instance), None) else {
+        let Ok(main) = CreateWindowExW(if args.hidden { WS_EX_NOACTIVATE } else { Default::default() }, &class, w!("miniweb"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, None, None, Some(instance), None) else {
             fatal("Не удалось создать окно")
         };
         MAIN.set(main.0 as isize);
@@ -255,7 +286,7 @@ fn main() {
                 app.start();
             }
         });
-        SetTimer(Some(main), 1, 1000, None);
+        SetTimer(Some(main), TICK_TIMER, 1000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);

@@ -24,7 +24,7 @@ macro_rules! choice {
 }
 
 choice!(Theme { System = "system", Light = "light", Dark = "dark" });
-choice!(TabsAt { Top = "top", Left = "left", Right = "right" });
+choice!(TabsAt { Top = "top", Left = "left", Right = "right", Hidden = "hidden" });
 choice!(Switch { On = "on", Off = "off" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });

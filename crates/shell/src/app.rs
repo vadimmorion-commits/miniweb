@@ -21,6 +21,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, PtInRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -46,6 +48,7 @@ pub enum Command {
     Print,
     Downloads,
     Settings,
+    TabList,
 }
 
 /// Кто прислал сообщение интерфейса.
@@ -63,6 +66,7 @@ pub enum PageEvent {
     Title(String),
     History(bool, bool),
     Zoom(u32),
+    FullScreen(bool),
     Icon(Vec<u8>),
     Download(bool),
     CloseRequested,
@@ -92,6 +96,9 @@ pub enum Msg {
     Layout,
     Moved,
     Focused,
+    PageFocused,
+    EdgeHover,
+    HoverCheck,
     SystemTheme,
     Tick,
     EngineDied,
@@ -113,6 +120,8 @@ struct View {
     zoom: u32,
     downloads: u32,
     dirty_form: bool,
+    /// Видео или блок на странице просит весь экран.
+    fullscreen: bool,
     /// Косметика этой страницы, если нужно искать общие правила по её классам.
     generic: Option<Cosmetic>,
 }
@@ -140,6 +149,11 @@ pub struct App {
     ui_whole: bool,
     /// Развёрнуто ли окно: от этого зависит кнопка в панели.
     maximized: bool,
+    /// Стиль и положение окна до перехода на весь экран.
+    fullscreen: Option<(isize, WINDOWPLACEMENT)>,
+    /// Список вкладок открыт мышью у края и закроется, когда она уйдёт.
+    pub(crate) panel_hover: bool,
+    away: u8,
     pub(crate) ui_ready: bool,
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
@@ -216,6 +230,9 @@ impl App {
             side: None,
             ui_whole: false,
             maximized: false,
+            fullscreen: None,
+            panel_hover: false,
+            away: 0,
             ui_ready: false,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
@@ -324,6 +341,10 @@ impl App {
                     open_external(&mut self.tabs, &url);
                     self.switched();
                 }
+                // Скрытое окно не поднимаем и не делаем активным.
+                if self.hidden {
+                    return self.flush_ui();
+                }
                 unsafe {
                     if IsIconic(self.main).as_bool() {
                         let _ = ShowWindow(self.main, SW_RESTORE);
@@ -340,6 +361,14 @@ impl App {
                 }
             }
             Msg::Focused => self.focus_page(),
+            // Щелчок по странице закрывает выехавший список вкладок.
+            Msg::PageFocused => {
+                if self.panel == Some(PanelKind::Tabs) {
+                    self.toggle_panel(PanelKind::Tabs);
+                }
+            }
+            Msg::EdgeHover => self.edge_hover(),
+            Msg::HoverCheck => self.hover_check(),
             Msg::SystemTheme => self.apply_title_bar(),
             Msg::Tick => self.tick(),
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
@@ -357,6 +386,7 @@ impl App {
                 }
             }
         }
+        self.sync_fullscreen();
         if self.needs_whole_window() != self.ui_whole {
             self.layout();
         }
@@ -366,7 +396,7 @@ impl App {
     /// Панель растягивается на всё окно только ради боковых вкладок: её площадь стоит
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
-        self.settings.tabs != TabsAt::Top
+        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right)
     }
 
     fn controllers(&self) -> Vec<ICoreWebView2Controller> {
@@ -427,6 +457,9 @@ impl App {
         unsafe {
             let _ = GetClientRect(self.main, &mut r);
         }
+        if self.fullscreen.is_some() {
+            return (r, r);
+        }
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as f64;
         let [left, top, right, bottom] = self.insets.unwrap_or([0, (DEFAULT_TOP * dpi / 96.0).round() as i32, 0, 0]);
         // Панель начинается под полоской для изменения размера.
@@ -455,16 +488,18 @@ impl App {
             }
         }
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
-        for (ctrl, area) in [(self.ui.as_ref(), inner), (page, rest)] {
+        let bars = self.fullscreen.is_none();
+        for (ctrl, area, visible) in [(self.ui.as_ref(), inner, bars), (page, rest, true)] {
             let Some(ctrl) = ctrl else { continue };
             unsafe {
                 if shown {
                     let _ = ctrl.SetBounds(area);
                 }
-                let _ = ctrl.SetIsVisible(shown);
+                let _ = ctrl.SetIsVisible(shown && visible);
             }
         }
         self.layout_side(shown);
+        crate::set_hover(if bars && self.settings.tabs == TabsAt::Hidden { rest.left } else { 0 });
         if shown && self.maximized != unsafe { IsZoomed(self.main) }.as_bool() {
             self.maximized = !self.maximized;
             self.ui_changed = true;
@@ -472,7 +507,7 @@ impl App {
     }
 
     fn frameless(&self) -> bool {
-        self.settings.frame == Frame::Tabs
+        self.settings.frame == Frame::Tabs && self.fullscreen.is_none()
     }
 
     /// Высота полоски, за которую меняют размер сверху; у развёрнутого окна её нет.
@@ -494,6 +529,10 @@ impl App {
     }
 
     pub(crate) fn window_button(&mut self, action: &str) {
+        // Свернуть и развернуть показали бы скрытое окно и сделали его активным.
+        if self.hidden && action != "close" {
+            return;
+        }
         unsafe {
             match action {
                 "min" => {
@@ -506,6 +545,93 @@ impl App {
                 "close" => post(Msg::Quit),
                 _ => {}
             }
+        }
+    }
+
+    /// Для проверок: страница без фокуса весь экран не получит, поэтому просьбу изображает панель.
+    pub(crate) fn pretend_fullscreen(&mut self, on: bool) {
+        if !self.hidden {
+            return;
+        }
+        if let Some(v) = self.views.get_mut(&self.tabs.active()) {
+            v.fullscreen = on;
+        }
+    }
+
+    /// Весь экран нужен, пока его просит активная вкладка.
+    fn sync_fullscreen(&mut self) {
+        let want = self.views.get(&self.tabs.active()).is_some_and(|v| v.fullscreen);
+        match (want, self.fullscreen.is_some()) {
+            (true, false) => self.enter_fullscreen(),
+            (false, true) => self.leave_fullscreen(),
+            _ => {}
+        }
+    }
+
+    fn enter_fullscreen(&mut self) {
+        let mut placement = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        let mut screen = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let monitor = MonitorFromWindow(self.main, MONITOR_DEFAULTTONEAREST);
+            if GetWindowPlacement(self.main, &mut placement).is_err() || !GetMonitorInfoW(monitor, &mut screen).as_bool() {
+                return;
+            }
+        }
+        if self.panel.take().is_some() {
+            self.destroy_side();
+            self.ui_changed = true;
+        }
+        let style = unsafe { GetWindowLongPtrW(self.main, GWL_STYLE) };
+        self.fullscreen = Some((style, placement));
+        self.apply_frame();
+        let r = screen.rcMonitor;
+        unsafe {
+            SetWindowLongPtrW(self.main, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW.0 as isize));
+            let _ = SetWindowPos(self.main, Some(HWND_TOP), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+        }
+        self.layout();
+    }
+
+    fn leave_fullscreen(&mut self) {
+        let Some((style, mut placement)) = self.fullscreen.take() else { return };
+        // Скрытое окно проверок должно таким и остаться.
+        if self.hidden {
+            placement.showCmd = SW_HIDE.0 as u32;
+        }
+        unsafe {
+            SetWindowLongPtrW(self.main, GWL_STYLE, style);
+            let _ = SetWindowPlacement(self.main, &placement);
+        }
+        self.apply_frame();
+        self.layout();
+    }
+
+    fn edge_hover(&mut self) {
+        if self.settings.tabs != TabsAt::Hidden || self.panel == Some(PanelKind::Tabs) || self.fullscreen.is_some() {
+            return;
+        }
+        self.toggle_panel(PanelKind::Tabs);
+        self.panel_hover = true;
+        self.away = 0;
+        unsafe {
+            SetTimer(Some(self.main), crate::HOVER_TIMER, 300, None);
+        }
+    }
+
+    /// Список, открытый мышью, закрывается, когда она ушла с него.
+    fn hover_check(&mut self) {
+        let open = self.panel == Some(PanelKind::Tabs) && self.panel_hover;
+        if open {
+            let mut p = POINT::default();
+            let over = self.side_rect().is_some_and(|r| unsafe { GetCursorPos(&mut p).is_ok() && PtInRect(&r, p).as_bool() });
+            self.away = if over { 0 } else { self.away + 1 };
+            if self.away < 2 {
+                return;
+            }
+            self.toggle_panel(PanelKind::Tabs);
+        }
+        unsafe {
+            let _ = KillTimer(Some(self.main), crate::HOVER_TIMER);
         }
     }
 
@@ -604,6 +730,7 @@ impl App {
                 zoom: 100,
                 downloads: 0,
                 dirty_form: false,
+                fullscreen: false,
                 generic: None,
             },
         );
@@ -736,6 +863,7 @@ impl App {
             }
             PageEvent::History(back, forward) => (view.back, view.forward) = (back, forward),
             PageEvent::Zoom(zoom) => view.zoom = zoom,
+            PageEvent::FullScreen(on) => view.fullscreen = on,
             PageEvent::Download(true) => view.downloads += 1,
             PageEvent::Download(false) => view.downloads = view.downloads.saturating_sub(1),
             PageEvent::CloseRequested => self.close(id),
@@ -917,6 +1045,7 @@ impl App {
                 }
             }
             Command::Settings => self.toggle_panel(PanelKind::Settings),
+            Command::TabList => self.toggle_panel(PanelKind::Tabs),
             Command::Downloads => {
                 if let Some(c) = self.active_core().and_then(|c| c.cast::<ICoreWebView2_9>().ok()) {
                     unsafe {
@@ -934,13 +1063,24 @@ impl App {
         }
     }
 
+    /// Скрытое окно проверок не берёт клавиатуру: иначе она уходит у того, кто сейчас работает.
+    pub(crate) fn take_focus(&self, ctrl: &ICoreWebView2Controller) {
+        if !self.hidden {
+            unsafe {
+                let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            }
+        }
+    }
+
     pub(crate) fn focus_page(&mut self) {
+        // Открытый список вкладок держит фокус: закрытие вкладки из него не должно его прятать.
+        if self.panel == Some(PanelKind::Tabs) && self.side.is_some() {
+            return;
+        }
         // Без страницы фокус берёт панель, иначе горячие клавиши не работают.
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
         if let Some(c) = page.or(self.ui.as_ref()) {
-            unsafe {
-                let _ = c.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-            }
+            self.take_focus(c);
         }
     }
 
@@ -950,7 +1090,7 @@ impl App {
         self.ui_changed = true;
         self.flush_ui();
         unsafe {
-            let _ = ui.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            self.take_focus(&ui);
             if let Ok(core) = ui.CoreWebView2() {
                 let _ = core.PostWebMessageAsJson(w!(r#"{"focusAddress":true}"#));
             }
@@ -1110,6 +1250,7 @@ impl App {
     }
 
     pub fn save_on_exit(&mut self) {
+        self.leave_fullscreen();
         let saved = self.storage.save_session(&self.tabs);
         // Отметку о чистом выходе ставим, только если сессия записана.
         if saved.is_ok() {

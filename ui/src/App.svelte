@@ -11,9 +11,9 @@
     blocked: number
     protected: boolean | null
     notice: string
-    tabsAt: 'top' | 'left' | 'right'
+    tabsAt: 'top' | 'left' | 'right' | 'hidden'
     theme: 'system' | 'light' | 'dark'
-    panel: 'settings' | 'blocker' | null
+    panel: 'settings' | 'blocker' | 'tabs' | null
     frame: 'tabs' | 'system'
     maximized: boolean
     tabsWidth: number
@@ -52,7 +52,7 @@
   const ICONS = 44
   let dragged: number | null = $state(null)
   let width = $derived(dragged ?? s.tabsWidth)
-  let icons = $derived(s.tabsAt !== 'top' && width <= ICONS)
+  let icons = $derived((s.tabsAt === 'left' || s.tabsAt === 'right') && width <= ICONS)
   const fit = (w: number) => (w < 90 ? ICONS : Math.min(400, Math.max(120, Math.round(w))))
 
   function grab(e: PointerEvent) {
@@ -62,7 +62,7 @@
 
   function pull(e: PointerEvent) {
     if (dragged === null) return
-    const side = s.panel ? 264 : 0
+    const side = s.panel && s.panel !== 'tabs' ? 264 : 0
     dragged = fit(s.tabsAt === 'left' ? e.clientX : innerWidth - e.clientX - side)
   }
 
@@ -157,6 +157,9 @@
       spellcheck="false"
     />
   </form>
+  {#if s.tabsAt === 'hidden'}
+    <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
+  {/if}
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
   {#if s.zoom !== 100}
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
@@ -173,9 +176,9 @@
 
 <div class="middle">
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
-  <div class="page" bind:this={hole}></div>
+  <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}></div>
   {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
-  {#if s.panel}<div class="side"></div>{/if}
+  {#if s.panel && s.panel !== 'tabs'}<div class="side"></div>{/if}
 </div>
 
 <style>
@@ -361,6 +364,10 @@
     flex: 1;
     min-width: 0;
     background: var(--surface);
+  }
+  /* Скрытые вкладки: у края остаётся полоска, за которой следит окно. */
+  .page.edge {
+    margin-left: 3px;
   }
   /* Место под боковую панель: сама она — отдельный WebView поверх. */
   .side {

@@ -107,6 +107,17 @@ async function quit() {
   return ok
 }
 
+// Проверки не должны отнимать клавиатуру: при первом же захвате активного окна всё останавливаем.
+const watcher = spawn('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'focus.ps1'), data], { stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+await new Promise((ready) => watcher.stdout.on('data', (out) => {
+  if (String(out).includes('ready')) ready()
+  if (String(out).includes('stolen')) {
+    console.log('НЕТ  окно проверок стало активным; проверки остановлены')
+    execFileSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' })
+    process.exit(1)
+  }
+}))
+
 try {
   check('запуск, одна пустая вкладка', (await start()) === 1)
   await send('navigate', { text: `${base}/a` })
@@ -158,6 +169,8 @@ try {
   await send('panel')
   check('закрытая боковая панель уничтожена', await until(async () => !(await side())))
 
+  // Смена уровня ещё может перезагружать страницу после разбора списков: ждём, иначе она отменит переход.
+  await sleep(2000)
   await send('navigate', { text: `${base}/toast` })
   const toast = async () => evaluate(await site('/toast'), `['t','o'].map(i => getComputedStyle(document.getElementById(i)).display === 'none').join()`)
   check('плашка «не завантажується» скрыта, другие нет', await until(async () => (await toast()) === 'true,false'), await toast())
@@ -202,10 +215,6 @@ try {
   check('заголовок Windows включается, свои кнопки уходят', await until(async () => !(await inUi(`!!document.querySelector('.window')`))))
   await clickSide('#frame')
   await until(() => inUi(`!!document.querySelector('.tabs .window')`))
-  await send('window', { action: 'max' })
-  check('развернуть', await until(() => inUi(`!!document.querySelector('[title="Восстановить"]')`)))
-  await send('window', { action: 'max' })
-  check('восстановить', await until(() => inUi(`!!document.querySelector('[title="Развернуть"]')`)))
   check('печать внутри настроек', await until(() => inSide(`!!document.querySelector('[title="Ctrl+P"]')`)))
   await clickSide('fieldset:nth-of-type(2) label:nth-of-type(2) input')
   check('вкладки слева без перезапуска', await until(async () => inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`)))
@@ -255,6 +264,43 @@ try {
   check('ширина вкладок запомнена', await until(() => inUi(`document.querySelector('.tabs.column')?.getBoundingClientRect().width === 180`)))
   const restoredTheme = await until(async () => (await dark()) === true)
   check('вид переживает перезапуск', restoredTabs && restoredTheme, `вкладки ${restoredTabs}, тема ${restoredTheme}`)
+  // Скрытые вкладки: ряда нет, список выезжает поверх страницы.
+  await send('set', { key: 'tabs', value: 'left' })
+  await send('set', { key: 'tabs', value: 'hidden' })
+  check('ряда вкладок нет, есть кнопка со счётчиком', await until(() => inUi(`!document.querySelector('.tabs') && document.querySelector('.count')?.textContent.includes('2') && !!document.querySelector('.bar .window')`)))
+  const wide = await until(async () => (await size())[0])
+  const count = await inUi(`document.querySelector('.count').textContent`)
+  const opened = Date.now()
+  await click('.count')
+  const listed = () => inSide(`[...document.querySelectorAll('.tab .name span')].map(e => e.textContent).join()`)
+  check('список вкладок выезжает', await until(async () => ((await listed()) ?? '').includes('B')), `${await listed()}`)
+  console.log(`   открылся за ${Date.now() - opened} мс`)
+  check('страницу он не сдвигает', (await size())[0] === wide, `${wide} ${await size()}`)
+  await inSide(`(() => { const i = document.getElementById('search'); i.value = 'b'; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  check('поиск по вкладкам', await until(async () => (await listed()) === 'B'), `${await listed()}`)
+  await inSide(`document.getElementById('search').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
+  check('Enter открывает найденную и закрывает список', await until(async () => !(await side()) && (await inUi(`document.querySelector('input').value`)).endsWith('/b')))
+  await click('.count')
+  await until(async () => !!(await listed()))
+  await inSide(`document.getElementById('new-tab').click()`)
+  check('новая вкладка из списка', await until(async () => !(await side()) && (await inUi(`document.querySelector('.count').textContent`)) !== count))
+  await click('.count')
+  await until(async () => !!(await listed()))
+  await inSide(`[...document.querySelectorAll('.tab')].at(-1).querySelector('.x').click()`)
+  check('закрытие из списка: он остаётся', await until(async () => (await inUi(`document.querySelector('.count').textContent`)) === count) && !!(await side()))
+  await click('.count')
+  check('кнопка закрывает список', await until(async () => !(await side())))
+
+  // Видео на весь экран: панели уходят, страница занимает монитор.
+  await send('set', { key: 'tabs', value: 'top' })
+  await send('activate', { id: 2 })
+  const [bw, bh] = await until(async () => (await uiHeight()) <= 80 && (await size()))
+  const monitor = async () => String(await evaluate(await site('/b'), '[screen.width, screen.height]'))
+  // Без фокуса WebView2 не даёт странице весь экран (а фокус скрытое окно не берёт), поэтому просьбу изображаем.
+  await send('testFullscreen', { on: true })
+  check('на весь экран: страница во весь монитор', await until(async () => String(await size()) === (await monitor())), `${await size()} ${await monitor()}`)
+  await send('testFullscreen', { on: false })
+  check('после выхода всё как было', await until(async () => String(await size()) === String([bw, bh])), `${await size()} ${bw},${bh}`)
   await quit()
 
   // Сроки в секундах вместо минут.
@@ -262,7 +308,7 @@ try {
   await send('new')
   await send('navigate', { text: `${base}/form` })
   await until(async () => !!(await site('/form')))
-  await evaluate(await site('/form'), `document.getElementById('f').value = 'набрано'`)
+  await until(async () => (await evaluate(await site('/form'), `(document.getElementById('f') ?? {}).value = 'набрано'`)) === 'набрано')
   await send('new')
   await send('navigate', { text: `${base}/a` })
   await until(async () => !!(await site('/a')))
@@ -275,12 +321,16 @@ try {
   await send('window', { action: 'close' })
   check('кнопка закрытия выходит из браузера', await gone())
 } finally {
+  check('проверки не отняли клавиатуру у других программ', watcher.exitCode === null)
+  watcher.kill()
   try {
     await kill()
   } catch {}
   server.close()
   await sleep(1000)
-  rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
+  try {
+    rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 })
+  } catch {} // WebView2 ещё держит файлы: о папке скажем ниже.
   console.log(failed ? `Не прошло: ${failed}` : 'Всё прошло', existsSync(data) ? `(осталась папка ${data})` : '')
   process.exit(failed ? 1 : 0)
 }

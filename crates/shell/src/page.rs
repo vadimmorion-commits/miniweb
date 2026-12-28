@@ -103,6 +103,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
     Some(match vk {
         VK_T if shift => Reopen,
         VK_T => New,
+        VK_A if shift => TabList,
         VK_W | VK_F4 => CloseActive,
         VK_TAB => Step(if shift { -1 } else { 1 }),
         VK_NEXT => Step(1),
@@ -216,6 +217,14 @@ pub unsafe fn wire(
     settings.SetIsWebMessageEnabled(false)?;
     settings.SetAreHostObjectsAllowed(false)?;
     hotkeys(ctrl, false)?;
+    let mut focus = 0;
+    ctrl.add_GotFocus(
+        &FocusChangedEventHandler::create(Box::new(|_, _| {
+            post(Msg::PageFocused);
+            Ok(())
+        })),
+        &mut focus,
+    )?;
     attach_blocker(core, env, shared.clone(), filtering.clone())?;
 
     let mut token = 0;
@@ -303,6 +312,17 @@ pub unsafe fn wire(
                 let background = down(VK_CONTROL) || down(VK_MBUTTON);
                 let url = text(|p| args.Uri(p));
                 post(Msg::NewWindow { opener: id, url, background, deferral: args.GetDeferral()?, args });
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_ContainsFullScreenElementChanged(
+        &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
+            if let Some(core) = core {
+                let mut on = BOOL::default();
+                core.ContainsFullScreenElement(&mut on)?;
+                send(PageEvent::FullScreen(on.as_bool()));
             }
             Ok(())
         })),

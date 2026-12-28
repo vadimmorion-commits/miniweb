@@ -3,7 +3,9 @@
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type State = {
-    panel: 'settings' | 'blocker'
+    panel: 'settings' | 'blocker' | 'tabs'
+    tabs: { id: number; title: string; url: string; icon: string }[]
+    active: number
     theme: string
     tabsAt: string
     frame: string
@@ -21,7 +23,7 @@
   }
 
   const themes = [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] as const
-  const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа']] as const
+  const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа'], ['hidden', 'Скрытые']] as const
   const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
 
   let s: State | null = $state(null)
@@ -29,6 +31,35 @@
   let typed: string | null = $state(null)
   let filter = $state('')
   let log = $derived((s?.log ?? []).filter((e) => !filter || `${e[1]} ${e[2]} ${e[4]}`.toLowerCase().includes(filter.toLowerCase())))
+
+  // Список вкладок: поиск и выбор стрелками.
+  let query = $state('')
+  let picked = $state(0)
+  const label = (t: { title: string; url: string }) => t.title || t.url || 'Новая вкладка'
+  let found = $derived((s?.tabs ?? []).filter((t) => `${t.title} ${t.url}`.toLowerCase().includes(query.toLowerCase())))
+
+  // Сначала дело, потом закрытие: вместе с панелью пропадает и всё, что она не успела отправить.
+  function choose(id: number) {
+    send('activate', { id })
+    send('panel')
+  }
+
+  function open() {
+    send('new')
+    send('panel')
+  }
+
+  function search(e: KeyboardEvent) {
+    const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (step && found.length) {
+      e.preventDefault()
+      picked = (picked + step + found.length) % found.length
+    } else if (e.key === 'Enter' && found.length) {
+      choose(found[Math.min(picked, found.length - 1)].id)
+    }
+  }
+
+  const focus = (node: HTMLInputElement) => node.focus()
 
   host.addEventListener('message', (e: MessageEvent) => (s = e.data))
   send('ready')
@@ -38,8 +69,8 @@
   const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('ru') : 'из программы')
 
   function print() {
-    send('panel')
     send('print')
+    send('panel')
   }
 
   function saveRules() {
@@ -50,8 +81,23 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
-<main>
-  {#if s?.panel === 'settings'}
+<main class:left={s?.panel === 'tabs'}>
+  {#if s?.panel === 'tabs'}
+    <h2>Вкладки</h2>
+    <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
+    <ul>
+      {#each found as t, i (t.id)}
+        <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked}>
+          <button class="name" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
+            {#if t.icon}<img src={t.icon} alt="" />{:else}<i></i>{/if}
+            <span>{label(t)}</span>
+          </button>
+          <button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>
+        </li>
+      {/each}
+    </ul>
+    <button class="wide" id="new-tab" onclick={open}>+ Новая вкладка</button>
+  {:else if s?.panel === 'settings'}
     <h2>Настройки</h2>
     <fieldset>
       <legend>Тема</legend>
@@ -126,6 +172,51 @@
     scrollbar-width: thin;
     background: var(--surface);
     border-left: 1px solid var(--border);
+  }
+  main.left {
+    border-left: 0;
+    border-right: 1px solid var(--border);
+  }
+  #search {
+    box-sizing: border-box;
+    width: 100%;
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    user-select: text;
+  }
+  .tab {
+    border-bottom: 0;
+    border-radius: 6px;
+  }
+  .tab.active,
+  .tab.picked {
+    background: var(--field);
+  }
+  .tab.picked {
+    outline: 1px solid var(--border);
+  }
+  .name {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 6px;
+    text-align: left;
+  }
+  .tab .name span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .name img,
+  .name i {
+    width: 16px;
+    height: 16px;
+    flex: none;
   }
   h2 {
     font-size: 15px;

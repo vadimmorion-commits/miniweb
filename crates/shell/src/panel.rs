@@ -17,11 +17,14 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
 const SIDE_WIDTH: i32 = 264;
+const TABS_WIDTH: i32 = 300;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum PanelKind {
     Settings,
     Blocker,
+    /// Список вкладок, выезжающий поверх страницы.
+    Tabs,
 }
 
 impl PanelKind {
@@ -29,6 +32,7 @@ impl PanelKind {
         match self {
             PanelKind::Settings => "settings",
             PanelKind::Blocker => "blocker",
+            PanelKind::Tabs => "tabs",
         }
     }
 }
@@ -44,6 +48,7 @@ pub struct Side {
 impl App {
     pub(crate) fn toggle_panel(&mut self, kind: PanelKind) {
         self.ui_changed = true;
+        self.panel_hover = false;
         if self.panel == Some(kind) {
             self.panel = None;
             self.destroy_side();
@@ -53,6 +58,11 @@ impl App {
         self.panel = Some(kind);
         if self.side.is_none() {
             self.create_side();
+            return;
+        }
+        self.layout();
+        if let Some(c) = self.side.as_ref().and_then(|s| s.ctrl.as_ref()) {
+            self.take_focus(c);
         }
     }
 
@@ -78,8 +88,9 @@ impl App {
         let ready = ctrl.filter(|c| current && unsafe { self.setup_view(c, From::Side) }.is_ok());
         match ready {
             Some(ctrl) => {
-                unsafe {
-                    let _ = ctrl.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+                // Открытое мышью не отнимает клавиатуру у страницы.
+                if !self.panel_hover {
+                    self.take_focus(&ctrl);
                 }
                 if let Some(side) = &mut self.side {
                     side.ctrl = Some(ctrl);
@@ -110,11 +121,16 @@ impl App {
     pub(crate) fn layout_side(&self, shown: bool) {
         let Some(side) = &self.side else { return };
         let (all, page) = self.areas();
-        let width = (SIDE_WIDTH * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96).min(all.right);
+        let (css, left) = match self.panel {
+            Some(PanelKind::Tabs) => (TABS_WIDTH, true),
+            _ => (SIDE_WIDTH, false),
+        };
+        let width = (css * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96).min(all.right);
+        let x = if left { 0 } else { all.right - width };
         let height = (all.bottom - page.top).max(0);
         unsafe {
             if shown {
-                let _ = SetWindowPos(side.host, Some(HWND_TOP), all.right - width, page.top, width, height, SWP_NOACTIVATE);
+                let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE);
             }
             if let Some(c) = &side.ctrl {
                 if shown {
@@ -123,6 +139,13 @@ impl App {
                 let _ = c.SetIsVisible(shown);
             }
         }
+    }
+
+    /// Где боковая панель на экране.
+    pub(crate) fn side_rect(&self) -> Option<RECT> {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(self.side.as_ref()?.host, &mut r) }.ok()?;
+        Some(r)
     }
 
     /// Боковой панели нужно всё общее состояние и ещё списки, правила и журнал.
@@ -289,9 +312,11 @@ impl App {
             "downloads" => self.command(Command::Downloads),
             "focusPage" => self.focus_page(),
             "window" => self.window_button(word("action")),
+            "testFullscreen" => self.pretend_fullscreen(v["on"].as_bool().unwrap_or(false)),
             "panel" => match word("kind") {
                 "settings" => self.toggle_panel(PanelKind::Settings),
                 "blocker" => self.toggle_panel(PanelKind::Blocker),
+                "tabs" => self.toggle_panel(PanelKind::Tabs),
                 _ => {
                     if let Some(kind) = self.panel {
                         self.toggle_panel(kind);
