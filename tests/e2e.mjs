@@ -328,7 +328,30 @@ try {
   check('заполнение формы', await until(async () => (await fields('/login')) === `me,${SECRET}`), await fields('/login'))
   const id = await inSide(`document.querySelectorAll('.login').length`)
   await inSide(`document.querySelector('.login .show').click()`)
-  check('без Windows Hello пароль не показывается', await until(async () => (await status()).includes('Hello')) && !(await inSide('document.body.innerHTML')).includes(SECRET) && id === 2)
+  const has = (css) => inSide(`!!document.querySelector('${css}')`)
+  const type = (css, value) => inSide(`(() => { const e = document.querySelector('${css}'); e.value = '${value}'; e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  const revealed = () => inSide(`document.querySelector('.login code')?.textContent ?? ''`)
+  const unlock = async (password, again) => {
+    await type('#pw-master', password)
+    if (again !== undefined) await type('#pw-repeat', again)
+    await inSide(`document.getElementById('pw-unlock').click()`)
+  }
+  check('без Windows Hello просят придумать мастер-пароль', await until(() => has('#pw-repeat')) && (await revealed()) === '' && id === 2)
+  await unlock('master-1', 'другое')
+  await sleep(500)
+  check('повтор не совпал — ничего не открылось', (await has('#pw-repeat')) && (await revealed()) === '')
+  await unlock('master-1', 'master-1')
+  check('мастер-пароль задан, пароль показан', await until(async () => (await revealed()) === SECRET), await revealed())
+  // Закрытая панель снова заперта.
+  await send('panel')
+  await send('panel', { kind: 'passwords' })
+  await until(() => has('.login .show'))
+  await inSide(`document.querySelector('.login .show').click()`)
+  await until(() => has('#pw-master'))
+  await unlock('master-2')
+  check('неверный мастер-пароль не открывает', await until(async () => (await status()).includes('Неверный')) && (await revealed()) === '')
+  await unlock('master-1')
+  check('верный открывает', await until(async () => (await revealed()) === SECRET))
 
   // Тот же сервер под другим именем — другой сайт.
   const other = `http://localhost:${port}/login`
@@ -361,7 +384,7 @@ try {
   check('интерфейс нельзя увести на другую страницу', !!(await inSide(`!!document.getElementById('pw-add')`)) && home > 0)
 
   const stored = ['miniweb.db', 'miniweb.db-wal'].map((f) => join(data, f)).filter(existsSync).map((f) => readFileSync(f)).reduce((a, b) => Buffer.concat([a, b]))
-  check('в базе нет открытых паролей', !stored.includes(SECRET) && !stored.includes('other-pw') && stored.includes('bank.test'))
+  check('в базе нет открытых паролей', !stored.includes(SECRET) && !stored.includes('other-pw') && !stored.includes('master-1') && stored.includes('bank.test'))
   await inSide(`(() => { const x = document.querySelector('.login .del'); x.click() })()`)
   check('удаление со второго нажатия', (await inSide(`document.querySelectorAll('.login').length`)) === 2)
   await inSide(`document.querySelector('.login .del').click()`)

@@ -5,7 +5,7 @@
   type Login = { id: number; origin: string; username: string; here: boolean }
   type State = {
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords'
-    passwords?: { logins: Login[]; pageOrigin: string | null; status: string }
+    passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null }
     tabs: { id: number; title: string; url: string; icon: string }[]
     active: number
     theme: string
@@ -73,6 +73,18 @@
   let others = $derived(logins.filter((l) => !l.here && `${l.origin} ${l.username}`.toLowerCase().includes(wanted.toLowerCase())))
   const site = (origin: string) => origin.replace('https://', '')
   let hide: ReturnType<typeof setTimeout>
+
+  let master = $state('')
+  let repeat = $state('')
+  let mismatch = $state(false)
+
+  function unlock(e: SubmitEvent) {
+    e.preventDefault()
+    mismatch = s?.passwords?.need === 'new' && master !== repeat
+    if (mismatch) return
+    send('pwMaster', { password: master })
+    master = repeat = ''
+  }
 
   async function load(e: Event & { currentTarget: HTMLInputElement }) {
     const input = e.currentTarget
@@ -143,14 +155,27 @@
           <li class="login">
             <span>{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
             {#if l.here}<button class="fill" title="Заполнить форму" onclick={() => send('pwFill', { id: l.id })}>⏎</button>{/if}
-            <button class="show" title="Показать (Windows Hello)" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
-            <button class="copy" title="Копировать пароль (Windows Hello)" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
+            <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
+            <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
             <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}>×</button>
           </li>
         {/each}
       </ul>
     {/snippet}
-    {#if s.passwords?.status}<p id="pw-status">{s.passwords.status}</p>{/if}
+    <!-- Всегда на виду, даже если список прокручен. -->
+    <div class="ask">
+      {#if s.passwords?.need}
+        <form onsubmit={unlock}>
+          <p>{s.passwords.need === 'new' ? 'Придумайте мастер-пароль, чтобы смотреть и копировать пароли. Не забудьте его: восстановить нельзя.' : 'Введите мастер-пароль'}</p>
+          <input id="pw-master" type="password" placeholder="Мастер-пароль" bind:value={master} use:focus />
+          {#if s.passwords.need === 'new'}<input id="pw-repeat" type="password" placeholder="Ещё раз" bind:value={repeat} />{/if}
+          {#if mismatch}<p>Пароли не совпали</p>{/if}
+          <button class="wide" id="pw-unlock">{s.passwords.need === 'new' ? 'Задать' : 'Открыть'}</button>
+          <button class="wide" type="button" onclick={() => send('pwCancel')}>Отмена</button>
+        </form>
+      {/if}
+      {#if s.passwords?.status}<p id="pw-status">{s.passwords.status}</p>{/if}
+    </div>
     {#if s.passwords?.pageOrigin}
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
       {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
@@ -300,6 +325,11 @@
     border-radius: 6px;
     padding: 4px 6px;
     user-select: text;
+  }
+  .ask {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
   }
   .login code {
     display: block;

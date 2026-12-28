@@ -110,6 +110,7 @@ impl App {
     }
 
     pub(crate) fn destroy_side(&mut self) {
+        self.secrets.lock();
         if let Some(side) = self.side.take() {
             unsafe {
                 if let Some(c) = side.ctrl {

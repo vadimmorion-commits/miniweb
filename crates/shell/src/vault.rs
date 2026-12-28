@@ -2,7 +2,10 @@
 use windows::core::{factory, w, HSTRING};
 use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HLOCAL, HWND, LPARAM, WPARAM};
-use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+use windows::Win32::Security::Cryptography::{
+    BCryptDeriveKeyPBKDF2, BCryptGenRandom, CryptProtectData, CryptUnprotectData, BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
@@ -27,6 +30,33 @@ fn crypt(data: &[u8], protect: bool) -> Option<Vec<u8>> {
         let _ = LocalFree(Some(HLOCAL(out.pbData as _)));
         Some(result)
     }
+}
+
+/// Отпечаток мастер-пароля: PBKDF2-SHA256.
+fn derive(password: &str, salt: &[u8]) -> Option<[u8; 32]> {
+    let mut hash = [0u8; 32];
+    unsafe { BCryptDeriveKeyPBKDF2(BCRYPT_HMAC_SHA256_ALG_HANDLE, Some(password.as_bytes()), Some(salt), 600_000, &mut hash, 0).ok().ok()? };
+    Some(hash)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
+}
+
+/// Что сохранить для проверки нового мастер-пароля: соль и отпечаток.
+pub fn seal_master(password: &str) -> Option<String> {
+    let mut salt = [0u8; 16];
+    unsafe { BCryptGenRandom(None, &mut salt, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok().ok()? };
+    Some(format!("{}:{}", hex(&salt), hex(&derive(password, &salt)?)))
+}
+
+pub fn check_master(stored: &str, password: &str) -> bool {
+    let check = || Some(derive(password, &unhex(stored.split_once(':')?.0)?)?.to_vec() == unhex(stored.split_once(':')?.1)?);
+    check() == Some(true)
 }
 
 pub fn protect(password: &str) -> Option<Vec<u8>> {

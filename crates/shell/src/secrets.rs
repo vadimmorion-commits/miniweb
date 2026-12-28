@@ -13,6 +13,9 @@ use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 /// Самый большой CSV, который берём.
 const CSV_LIMIT: usize = 5 * 1024 * 1024;
 const CLIPBOARD_SECONDS: u32 = 30;
+const MASTER_MIN: usize = 6;
+/// Ключ в настройках: соль и отпечаток мастер-пароля.
+const MASTER: &str = "master_password";
 
 /// Что сделать, когда Windows Hello подтвердит хозяина.
 #[derive(Clone, Copy)]
@@ -30,6 +33,19 @@ pub struct Secrets {
     serial: usize,
     /// Номер пароля в буфере обмена, чтобы потом убрать.
     copied: Option<u32>,
+    /// Мастер-пароль уже введён: до закрытия панели повторно не спрашиваем.
+    unlocked: bool,
+    /// Что ждёт мастер-пароля.
+    pending: Option<After>,
+}
+
+impl Secrets {
+    /// Панель закрылась: всё снова заперто.
+    pub fn lock(&mut self) {
+        self.unlocked = false;
+        self.pending = None;
+        self.status.clear();
+    }
 }
 
 impl App {
@@ -54,7 +70,8 @@ impl App {
             .iter()
             .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
             .collect();
-        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status })
+        let need = self.secrets.pending.map(|_| if self.master().is_some() { "enter" } else { "new" });
+        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need })
     }
 
     fn reload_logins(&mut self) {
@@ -163,7 +180,21 @@ impl App {
         }
     }
 
+    fn master(&self) -> Option<String> {
+        self.storage.setting(MASTER).ok().flatten()
+    }
+
     fn ask(&mut self, after: After) {
+        self.ui_changed = true;
+        self.secrets.status.clear();
+        if self.secrets.unlocked {
+            return self.open(after);
+        }
+        // Заданный мастер-пароль заменяет Windows Hello.
+        if self.master().is_some() {
+            self.secrets.pending = Some(after);
+            return;
+        }
         self.secrets.serial += 1;
         let serial = self.secrets.serial;
         self.secrets.waiting = Some((serial, after));
@@ -177,14 +208,44 @@ impl App {
     pub(crate) fn verified(&mut self, serial: usize, answer: isize) {
         let Some((_, after)) = self.secrets.waiting.take_if(|(s, _)| *s == serial) else { return };
         self.ui_changed = true;
-        self.secrets.status = match answer {
-            1 => String::new(),
-            0 => "Отменено".into(),
-            _ => "Windows Hello недоступен. Задайте PIN в «Параметры → Учётные записи → Варианты входа».".into(),
-        };
-        if answer != 1 {
-            return;
+        match answer {
+            1 => self.open(after),
+            0 => self.secrets.status = "Отменено".into(),
+            // Windows Hello на компьютере не настроен: предлагаем мастер-пароль.
+            _ => self.secrets.pending = Some(after),
         }
+    }
+
+    /// Ввод мастер-пароля, а в первый раз его создание.
+    fn enter_master(&mut self, password: &str) {
+        self.ui_changed = true;
+        let Some(after) = self.secrets.pending else { return };
+        match self.master() {
+            Some(stored) if !vault::check_master(&stored, password) => {
+                self.secrets.status = "Неверный мастер-пароль".into();
+                return;
+            }
+            Some(_) => {}
+            None if password.chars().count() < MASTER_MIN => {
+                self.secrets.status = format!("Нужно не меньше {MASTER_MIN} знаков");
+                return;
+            }
+            None => {
+                let saved = vault::seal_master(password).is_some_and(|sealed| self.storage.set_setting(MASTER, &sealed).is_ok());
+                if !saved {
+                    self.secrets.status = "Не удалось сохранить мастер-пароль".into();
+                    return;
+                }
+            }
+        }
+        self.secrets.unlocked = true;
+        self.secrets.pending = None;
+        self.secrets.status.clear();
+        self.open(after);
+    }
+
+    /// Показывает или копирует пароль: хозяин уже проверен.
+    fn open(&mut self, after: After) {
         match after {
             After::Show(id) => {
                 if let Some(password) = self.password(id) {
@@ -223,6 +284,11 @@ impl App {
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),
             "pwShow" => self.ask(After::Show(id)),
+            "pwMaster" => self.enter_master(word("password")),
+            "pwCancel" => {
+                self.secrets.lock();
+                self.ui_changed = true;
+            }
             "pwCopy" => self.ask(After::Copy(id)),
             "pwDelete" => {
                 if self.storage.delete_login(id).is_err() {
