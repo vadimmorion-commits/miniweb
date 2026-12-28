@@ -1,0 +1,122 @@
+//! Пароли: к какому сайту подходит запись и разбор CSV из Chrome, Edge и Firefox.
+//! Шифрование здесь не живёт: ядро видит пароль только при разборе файла.
+
+/// Сайт записи: схема, имя и порт, ровно как `location.origin` на странице.
+pub fn origin(url: &str) -> Option<String> {
+    let (scheme, default_port) = if url.starts_with("https://") {
+        ("https", "443")
+    } else if url.starts_with("http://") {
+        ("http", "80")
+    } else {
+        return None;
+    };
+    let authority = url[scheme.len() + 3..].split(['/', '?', '#', '\\']).next()?.rsplit('@').next()?;
+    // Обратная черта для браузера то же, что прямая: имя берём из уже отрезанной части.
+    let host = crate::address::host_of(&format!("{scheme}://{authority}"))?;
+    let port = authority.get(host.len()..)?.strip_prefix(':').filter(|p| !p.is_empty() && *p != default_port);
+    // Как в `location.origin`: нелатинские имена в punycode.
+    let name = if host.starts_with('[') { host } else { idna::domain_to_ascii(&host).ok()? };
+    Some(match port {
+        Some(port) => format!("{scheme}://{name}:{port}"),
+        None => format!("{scheme}://{name}"),
+    })
+}
+
+/// Только тот же сайт. Поддомены и похожие имена не подходят.
+/// Сохранённое для http годится на https того же имени, обратно — нет.
+pub fn fits(saved: &str, page: &str) -> bool {
+    saved == page || saved.strip_prefix("http://").is_some_and(|rest| page.strip_prefix("https://") == Some(rest))
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Imported {
+    pub origin: String,
+    pub username: String,
+    pub password: String,
+}
+
+/// Строки CSV с кавычками, переносами внутри поля и меткой порядка байтов.
+fn rows(text: &str) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let (mut row, mut field, mut quoted) = (Vec::new(), String::new(), false);
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            '"' if quoted => quoted = false,
+            '"' if field.is_empty() => quoted = true,
+            ',' if !quoted => row.push(std::mem::take(&mut field)),
+            '\r' if !quoted && chars.peek() == Some(&'\n') => {}
+            '\n' if !quoted => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+            }
+            _ => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    rows
+}
+
+/// Записи и число пропущенных строк. `None`: это не выгрузка паролей.
+pub fn parse_csv(text: &str) -> Option<(Vec<Imported>, usize)> {
+    let mut rows = rows(text).into_iter();
+    let header = rows.next()?;
+    let column = |name: &str| header.iter().position(|h| h.trim().eq_ignore_ascii_case(name));
+    let (url, user, pass) = (column("url")?, column("username")?, column("password")?);
+    let mut list = Vec::new();
+    let mut skipped = 0;
+    for row in rows.filter(|r| r.iter().any(|f| !f.is_empty())) {
+        let get = |i: usize| row.get(i).map(String::as_str).unwrap_or("");
+        match origin(get(url).trim()).filter(|_| !get(pass).is_empty()) {
+            Some(origin) => list.push(Imported { origin, username: get(user).to_string(), password: get(pass).to_string() }),
+            None => skipped += 1,
+        }
+    }
+    Some((list, skipped))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn origin_is_exact() {
+        let o = |s| origin(s).unwrap();
+        assert_eq!(o("https://Example.COM:443/login?a=1"), "https://example.com");
+        assert_eq!(o("http://a.test:8080/x"), "http://a.test:8080");
+        assert_eq!(o("https://user:pw@a.test/"), "https://a.test");
+        assert_eq!(o("https://[::1]:8443/"), "https://[::1]:8443");
+        assert_eq!(o("https://bank.test\\@evil.test/"), "https://bank.test");
+        assert_eq!(o("https://Пример.укр/вход"), "https://xn--e1afmkfd.xn--j1amh");
+        assert!(origin("android://hash@com.app/").is_none());
+        assert!(origin("file:///c:/x").is_none());
+    }
+
+    #[test]
+    fn foreign_sites_do_not_fit() {
+        assert!(fits("https://bank.test", "https://bank.test"));
+        assert!(fits("http://bank.test", "https://bank.test"));
+        for page in ["http://bank.test", "https://evil.test", "https://login.bank.test", "https://bank.test.evil.test", "https://bank.test:8443"] {
+            assert!(!fits("https://bank.test", page), "{page}");
+        }
+        assert!(!fits("https://www.bank.test", "https://bank.test"));
+    }
+
+    #[test]
+    fn chrome_and_firefox_exports() {
+        let chrome = "\u{feff}name,url,username,password,note\r\nsite,https://a.test/login,me,\"p,\"\"q\"\"\nr\",\r\napp,android://x@y/,me,1,\r\nempty,https://b.test/,me,,\r\n";
+        let (list, skipped) = parse_csv(chrome).unwrap();
+        assert_eq!(list, [Imported { origin: "https://a.test".into(), username: "me".into(), password: "p,\"q\"\nr".into() }]);
+        assert_eq!(skipped, 2);
+        let firefox = "\"url\",\"username\",\"password\",\"httpRealm\",\"formActionOrigin\",\"guid\"\n\"http://c.test\",\"\",\"s3\",\"\",\"\",\"{1}\"\n";
+        assert_eq!(parse_csv(firefox).unwrap().0[0].origin, "http://c.test");
+        assert!(parse_csv("a,b\n1,2\n").is_none());
+    }
+}

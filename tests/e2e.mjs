@@ -17,6 +17,11 @@ const page = (title, body = '') => `<!doctype html><meta charset=utf-8><title>${
 const pages = {
   '/a': page('A'),
   '/b': page('B'),
+  '/login': page('Login', '<form onsubmit="return false"><input id=u name=user autocomplete=username><input id=p type=password></form>'),
+  // Изолированная страница того же сайта.
+  '/boxed': page('Boxed', '<form><input id=u autocomplete=username><input id=p type=password></form>'),
+  '/framed': page('Framed', '<iframe src="/login?inner"></iframe>'),
+  '/login?inner': page('Inner', '<form><input id=u autocomplete=username><input id=p type=password></form>'),
   '/ads': page('Ads', '<script src="/prebid.js"></script>'),
   '/form': page('Form', '<input id=f>'),
   // Скрипт против плашки YouTube на поддельной разметке.
@@ -28,6 +33,7 @@ const pages = {
 const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
   const body = pages[q.url]
+  if (q.url === '/boxed') r.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms')
   r.writeHead(body ? 200 : 404, { 'content-type': body ? 'text/html' : 'text/plain', 'cache-control': 'no-store' })
   r.end(body || '')
 })
@@ -301,6 +307,66 @@ try {
   check('на весь экран: страница во весь монитор', await until(async () => String(await size()) === (await monitor())), `${await size()} ${await monitor()}`)
   await send('testFullscreen', { on: false })
   check('после выхода всё как было', await until(async () => String(await size()) === String([bw, bh])), `${await size()} ${bw},${bh}`)
+  // Пароли.
+  const SECRET = 'S3cret-pw-123'
+  const port = new URL(base).port
+  const pw = (message) => inSide(`chrome.webview.postMessage(${JSON.stringify(message)})`)
+  const status = () => inSide(`document.getElementById('pw-status')?.textContent ?? ''`)
+  const fields = async (path, root = 'document') => evaluate(await site(path), `[${root}.getElementById('u').value, ${root}.getElementById('p').value].join()`)
+  const keys = () => inUi(`document.querySelector('.keys')?.textContent.trim() ?? ''`)
+  await send('navigate', { text: `${base}/login` })
+  await until(async () => !!(await site('/login')))
+  await send('pwAdd', { url: base, username: 'чужая команда', password: 'x' })
+  await send('panel', { kind: 'passwords' })
+  await until(async () => (await inSide(`!!document.getElementById('pw-add')`)))
+  check('верхней панели пароли не доверены', (await inSide(`document.querySelectorAll('.login').length`)) === 0)
+  await pw({ cmd: 'pwImport', text: `name,url,username,password\nhere,${base}/login,me,${SECRET}\nother,https://bank.test/,you,other-pw\n` })
+  check('импорт CSV', await until(async () => (await status()).startsWith('Загружено: 2, пропущено: 0')), await status())
+  check('значок ключа на своём сайте', await until(async () => (await keys()) === '🔑 1'), await keys())
+  check('в панели нет самих паролей', !(await inSide('document.body.innerHTML')).includes(SECRET))
+  await inSide(`document.querySelector('.login .fill').click()`)
+  check('заполнение формы', await until(async () => (await fields('/login')) === `me,${SECRET}`), await fields('/login'))
+  const id = await inSide(`document.querySelectorAll('.login').length`)
+  await inSide(`document.querySelector('.login .show').click()`)
+  check('без Windows Hello пароль не показывается', await until(async () => (await status()).includes('Hello')) && !(await inSide('document.body.innerHTML')).includes(SECRET) && id === 2)
+
+  // Тот же сервер под другим именем — другой сайт.
+  const other = `http://localhost:${port}/login`
+  await send('navigate', { text: other })
+  const foreign = () => targets().then((l) => l.find((t) => t.url === other))
+  await until(async () => !!(await foreign()))
+  check('на чужом сайте ключа нет', await until(async () => (await keys()) === '🔑 0' || (await keys()) === ''), await keys())
+  for (const n of [1, 2]) await pw({ cmd: 'pwFill', id: n })
+  await sleep(1000)
+  check('чужой сайт не заполняется даже по прямой команде', (await evaluate(await foreign(), `document.getElementById('p').value`)) === '')
+
+  await send('navigate', { text: `${base}/framed` })
+  await until(async () => (await keys()) === '🔑 1')
+  await until(async () => (await evaluate(await site('/framed'), `!!document.querySelector('iframe').contentDocument.getElementById('p')`)))
+  await inSide(`document.querySelector('.login .fill').click()`)
+  await sleep(1000)
+  check('вложенная рамка не заполняется', (await fields('/framed', `document.querySelector('iframe').contentDocument`)) === ',')
+
+  await send('navigate', { text: `${base}/boxed` })
+  await until(async () => (await keys()) === '🔑 1' && !!(await site('/boxed')))
+  await inSide(`document.querySelector('.login .fill').click()`)
+  await sleep(1000)
+  check('изолированная (sandbox) страница не заполняется', (await fields('/boxed')) === ',', await fields('/boxed'))
+
+  await pw({ cmd: 'pwImport', text: `url,username,password\n${base}/login,me,old-password\n` })
+  check('импорт не затирает имеющийся пароль', await until(async () => (await status()).includes('С другим паролем уже есть: 1')), await status())
+  const home = await inUi('location.href.length')
+  await inSide(`location.href = 'data:text/html,<b>чужое</b>'`)
+  await sleep(500)
+  check('интерфейс нельзя увести на другую страницу', !!(await inSide(`!!document.getElementById('pw-add')`)) && home > 0)
+
+  const stored = ['miniweb.db', 'miniweb.db-wal'].map((f) => join(data, f)).filter(existsSync).map((f) => readFileSync(f)).reduce((a, b) => Buffer.concat([a, b]))
+  check('в базе нет открытых паролей', !stored.includes(SECRET) && !stored.includes('other-pw') && stored.includes('bank.test'))
+  await inSide(`(() => { const x = document.querySelector('.login .del'); x.click() })()`)
+  check('удаление со второго нажатия', (await inSide(`document.querySelectorAll('.login').length`)) === 2)
+  await inSide(`document.querySelector('.login .del').click()`)
+  check('запись удалена', await until(async () => (await inSide(`document.querySelectorAll('.login').length`)) === 1))
+  await send('panel')
   await quit()
 
   // Сроки в секундах вместо минут.

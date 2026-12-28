@@ -15,7 +15,17 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE site_settings (host TEXT PRIMARY KEY, level TEXT NOT NULL);
     INSERT OR IGNORE INTO site_settings SELECT CASE WHEN host LIKE 'www.%' THEN substr(host, 5) ELSE host END, 'off' FROM domain_exceptions;
     DROP TABLE domain_exceptions;
+", "
+    CREATE TABLE passwords (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, username TEXT NOT NULL, secret BLOB NOT NULL, UNIQUE (origin, username));
 "];
+
+/// Запись без пароля.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Login {
+    pub id: i64,
+    pub origin: String,
+    pub username: String,
+}
 
 pub struct Storage {
     db: Connection,
@@ -85,6 +95,35 @@ impl Storage {
         Ok(())
     }
 
+    pub fn logins(&self) -> Result<Vec<Login>> {
+        let mut q = self.db.prepare("SELECT id, origin, username FROM passwords ORDER BY origin, username")?;
+        let rows = q.query_map([], |r| Ok(Login { id: r.get(0)?, origin: r.get(1)?, username: r.get(2)? }))?;
+        rows.collect()
+    }
+
+    /// Пишет записи разом; та же пара «сайт, имя» получает новый пароль. Пароли уже зашифрованы.
+    pub fn save_logins(&mut self, list: &[(String, String, Vec<u8>)]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        for (origin, username, secret) in list {
+            tx.execute(
+                "INSERT INTO passwords (origin, username, secret) VALUES (?1, ?2, ?3) ON CONFLICT (origin, username) DO UPDATE SET secret = ?3",
+                params![origin, username, secret],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn secret(&self, id: i64) -> Result<Option<Vec<u8>>> {
+        self.db.query_row("SELECT secret FROM passwords WHERE id = ?1", [id], |r| r.get(0)).optional()
+    }
+
+    pub fn delete_login(&self, id: i64) -> Result<()> {
+        // Иначе удалённое остаётся в свободных страницах файла.
+        self.db.pragma_update(None, "secure_delete", true)?;
+        self.db.execute("DELETE FROM passwords WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     pub fn site_levels(&self) -> Result<HashMap<String, Level>> {
         let mut q = self.db.prepare("SELECT host, level FROM site_settings")?;
         let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
@@ -104,6 +143,19 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logins_are_updated_not_duplicated() {
+        let mut s = Storage::in_memory().unwrap();
+        let row = |user: &str, secret: u8| ("https://a.test".to_string(), user.to_string(), vec![secret]);
+        s.save_logins(&[row("me", 1), row("you", 2)]).unwrap();
+        s.save_logins(&[row("me", 3)]).unwrap();
+        let all = s.logins().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(s.secret(all[0].id).unwrap(), Some(vec![3]));
+        s.delete_login(all[0].id).unwrap();
+        assert_eq!((s.logins().unwrap().len(), s.secret(all[0].id).unwrap()), (1, None));
+    }
 
     #[test]
     fn session_survives_reopening_the_file() {

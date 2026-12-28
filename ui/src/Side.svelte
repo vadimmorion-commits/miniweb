@@ -2,8 +2,10 @@
   import { host, send } from './host'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
+  type Login = { id: number; origin: string; username: string; here: boolean }
   type State = {
-    panel: 'settings' | 'blocker' | 'tabs'
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords'
+    passwords?: { logins: Login[]; pageOrigin: string | null; status: string }
     tabs: { id: number; title: string; url: string; icon: string }[]
     active: number
     theme: string
@@ -61,7 +63,43 @@
 
   const focus = (node: HTMLInputElement) => node.focus()
 
-  host.addEventListener('message', (e: MessageEvent) => (s = e.data))
+  // Пароли: показанный живёт здесь и сам прячется.
+  let shown: { id: number; password: string } | null = $state(null)
+  let wanted = $state('')
+  let doomed = $state(0)
+  let entry = $state({ url: '', username: '', password: '' })
+  let logins = $derived(s?.passwords?.logins ?? [])
+  let here = $derived(logins.filter((l) => l.here))
+  let others = $derived(logins.filter((l) => !l.here && `${l.origin} ${l.username}`.toLowerCase().includes(wanted.toLowerCase())))
+  const site = (origin: string) => origin.replace('https://', '')
+  let hide: ReturnType<typeof setTimeout>
+
+  async function load(e: Event & { currentTarget: HTMLInputElement }) {
+    const input = e.currentTarget
+    const file = input.files?.[0]
+    if (file) send('pwImport', { text: file.size <= 5 * 1024 * 1024 ? await file.text() : '' })
+    input.value = ''
+  }
+
+  function add(e: SubmitEvent) {
+    e.preventDefault()
+    send('pwAdd', entry)
+    if (entry.password) entry = { url: '', username: '', password: '' }
+  }
+
+  function remove(id: number) {
+    // Удаление со второго нажатия.
+    if (doomed !== id) return void (doomed = id)
+    doomed = 0
+    send('pwDelete', { id })
+  }
+
+  host.addEventListener('message', (e: MessageEvent) => {
+    if (!e.data.reveal) return void (s = e.data)
+    shown = e.data.reveal
+    clearTimeout(hide)
+    hide = setTimeout(() => (shown = null), 30_000)
+  })
   send('ready')
 
   const set = (key: string, value: string) => send('set', { key, value })
@@ -97,6 +135,39 @@
       {/each}
     </ul>
     <button class="wide" id="new-tab" onclick={open}>+ Новая вкладка</button>
+  {:else if s?.panel === 'passwords'}
+    <h2>Пароли</h2>
+    {#snippet rows(list: Login[])}
+      <ul>
+        {#each list as l (l.id)}
+          <li class="login">
+            <span>{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
+            {#if l.here}<button class="fill" title="Заполнить форму" onclick={() => send('pwFill', { id: l.id })}>⏎</button>{/if}
+            <button class="show" title="Показать (Windows Hello)" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
+            <button class="copy" title="Копировать пароль (Windows Hello)" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
+            <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}>×</button>
+          </li>
+        {/each}
+      </ul>
+    {/snippet}
+    {#if s.passwords?.status}<p id="pw-status">{s.passwords.status}</p>{/if}
+    {#if s.passwords?.pageOrigin}
+      <h3>Для {site(s.passwords.pageOrigin)}</h3>
+      {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
+    {/if}
+    {#if logins.length > here.length}
+      <h3>Остальные</h3>
+      <input id="pw-search" placeholder="Поиск по сайту и имени" spellcheck="false" bind:value={wanted} />
+      {@render rows(others.slice(0, 100))}
+    {/if}
+    <h3>Добавить</h3>
+    <label class="file">Загрузить CSV из Chrome, Edge или Firefox<input type="file" id="pw-file" accept=".csv" onchange={load} /></label>
+    <form onsubmit={add}>
+      <input id="pw-url" placeholder="Сайт" spellcheck="false" bind:value={entry.url} />
+      <input id="pw-user" placeholder="Имя или почта" spellcheck="false" bind:value={entry.username} />
+      <input id="pw-pass" type="password" placeholder="Пароль" bind:value={entry.password} />
+      <button class="wide" id="pw-add">Сохранить</button>
+    </form>
   {:else if s?.panel === 'settings'}
     <h2>Настройки</h2>
     <fieldset>
@@ -135,6 +206,7 @@
       <textarea rows="5" spellcheck="false" placeholder={'||реклама.пример^\n@@||разрешить.пример^'} value={typed ?? s.rules} oninput={(e) => (typed = e.currentTarget.value)}></textarea>
       <button class="wide" id="save-rules" onclick={saveRules}>Сохранить</button>
     </fieldset>
+    <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>
@@ -217,6 +289,45 @@
     width: 16px;
     height: 16px;
     flex: none;
+  }
+  form input,
+  #pw-search {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 4px;
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 6px;
+    user-select: text;
+  }
+  .login code {
+    display: block;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .del.sure {
+    background: #c42b1c;
+    color: #fff;
+  }
+  /* Само поле выбора прячем: вся надпись работает кнопкой. */
+  .file {
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    text-align: center;
+    cursor: pointer;
+  }
+  .file:hover {
+    background: var(--field);
+  }
+  .file input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
   }
   h2 {
     font-size: 15px;

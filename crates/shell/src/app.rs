@@ -3,6 +3,7 @@ use crate::filtering::{self, Filtering};
 use crate::page::{self, text, Shared, SharedFiltering};
 use crate::panel::{PanelKind, Side};
 use crate::post;
+use crate::secrets::Secrets;
 use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
 use miniweb_core::blocker::Level;
@@ -49,6 +50,7 @@ pub enum Command {
     Downloads,
     Settings,
     TabList,
+    Fill,
 }
 
 /// Кто прислал сообщение интерфейса.
@@ -98,6 +100,10 @@ pub enum Msg {
     Focused,
     PageFocused,
     ClosePanel,
+    Verified(usize, isize),
+    ClearClipboard,
+    /// Что ответил скрипт заполнения формы.
+    Filled(String),
     EdgeHover,
     HoverCheck,
     SystemTheme,
@@ -130,7 +136,7 @@ struct View {
 pub struct App {
     pub(crate) main: HWND,
     pub(crate) data_dir: PathBuf,
-    hidden: bool,
+    pub(crate) hidden: bool,
     pub(crate) storage: Storage,
     pub(crate) tabs: Tabs,
     views: HashMap<TabId, View>,
@@ -156,6 +162,7 @@ pub struct App {
     pub(crate) panel_hover: bool,
     away: u8,
     pub(crate) ui_ready: bool,
+    pub(crate) secrets: Secrets,
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
     pub(crate) building: Option<std::thread::JoinHandle<(Blocker, String)>>,
@@ -235,6 +242,7 @@ impl App {
             panel_hover: false,
             away: 0,
             ui_ready: false,
+            secrets: Secrets::default(),
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
             loaded_lists,
@@ -254,6 +262,7 @@ impl App {
     }
 
     pub fn start(&mut self) {
+        self.load_logins();
         self.apply_frame();
         self.restore_window();
         self.apply_title_bar();
@@ -369,6 +378,9 @@ impl App {
                 }
             }
             Msg::EdgeHover => self.edge_hover(),
+            Msg::Verified(serial, answer) => self.verified(serial, answer),
+            Msg::ClearClipboard => self.clear_clipboard(),
+            Msg::Filled(result) => self.filled(&result),
             Msg::ClosePanel => {
                 if let Some(kind) = self.panel {
                     self.toggle_panel(kind);
@@ -379,6 +391,7 @@ impl App {
             Msg::Tick => self.tick(),
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
             Msg::Quit => {
+                self.clear_clipboard();
                 self.save_on_exit();
                 self.destroy_side();
                 for c in self.controllers() {
@@ -431,12 +444,17 @@ impl App {
             })),
             &mut token,
         )?;
-        // Интерфейс никуда не уходит: только вшитая страница.
+        // Перетащенная ссылка или файл не должны занять место интерфейса: у него есть доступ к паролям.
+        if let Ok(c) = ctrl.cast::<ICoreWebView2Controller4>() {
+            c.SetAllowExternalDrop(false)?;
+        }
+        // Интерфейс никуда не уходит: пускаем только первый переход, на вшитую страницу.
+        let loaded = std::cell::Cell::new(false);
         core.add_NavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(|_, args| {
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     let url = text(|p| args.Uri(p));
-                    if !url.starts_with("data:") && url != "about:blank" {
+                    if url != "about:blank" && (!url.starts_with("data:") || loaded.replace(true)) {
                         args.SetCancel(true)?;
                     }
                 }
@@ -1053,6 +1071,7 @@ impl App {
             }
             Command::Settings => self.toggle_panel(PanelKind::Settings),
             Command::TabList => self.toggle_panel(PanelKind::Tabs),
+            Command::Fill => self.fill_here(),
             Command::Downloads => {
                 if let Some(c) = self.active_core().and_then(|c| c.cast::<ICoreWebView2_9>().ok()) {
                     unsafe {
@@ -1142,6 +1161,7 @@ impl App {
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
+            "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
             "panel": self.panel.map(PanelKind::name),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());

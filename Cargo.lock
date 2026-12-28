@@ -351,6 +351,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "windows-future",
 ]
 
 [[package]]
@@ -359,6 +360,7 @@ version = "0.1.0"
 dependencies = [
  "adblock",
  "base64 0.22.1",
+ "idna",
  "rusqlite",
  "serde",
  "serde_json",

@@ -13,13 +13,14 @@
     notice: string
     tabsAt: 'top' | 'left' | 'right' | 'hidden'
     theme: 'system' | 'light' | 'dark'
-    panel: 'settings' | 'blocker' | 'tabs' | null
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | null
+    keys: number
     frame: 'tabs' | 'system'
     maximized: boolean
     tabsWidth: number
   }
 
-  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
+  let s: State = $state({ tabs: [], keys: 0, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -163,6 +164,9 @@
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
   {#if s.zoom !== 100}
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
+  {/if}
+  {#if s.keys > 0 || s.panel === 'passwords'}
+    <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}>🔑 {s.keys}</button>
   {/if}
   {#if s.protected !== null}
     <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>

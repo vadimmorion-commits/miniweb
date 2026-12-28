@@ -108,6 +108,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         VK_TAB => Step(if shift { -1 } else { 1 }),
         VK_NEXT => Step(1),
         VK_PRIOR => Step(-1),
+        VK_L if shift => Fill,
         VK_L => FocusAddress,
         VK_J => Downloads,
         VK_OEM_COMMA => Settings,
@@ -222,6 +223,10 @@ pub unsafe fn wire(
     // Сайт не должен иметь никакой связи с программой.
     settings.SetIsWebMessageEnabled(false)?;
     settings.SetAreHostObjectsAllowed(false)?;
+    // Пароли храним и подставляем только сами.
+    if let Ok(s) = settings.cast::<ICoreWebView2Settings4>() {
+        s.SetIsPasswordAutosaveEnabled(false)?;
+    }
     hotkeys(ctrl, false)?;
     let mut focus = 0;
     ctrl.add_GotFocus(

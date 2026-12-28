@@ -25,6 +25,7 @@ pub enum PanelKind {
     Blocker,
     /// Список вкладок, выезжающий поверх страницы.
     Tabs,
+    Passwords,
 }
 
 impl PanelKind {
@@ -33,6 +34,7 @@ impl PanelKind {
             PanelKind::Settings => "settings",
             PanelKind::Blocker => "blocker",
             PanelKind::Tabs => "tabs",
+            PanelKind::Passwords => "passwords",
         }
     }
 }
@@ -177,8 +179,21 @@ impl App {
         state["log"] = json!(log);
         self.shown_log = filtering.log_version;
         drop(filtering);
+        if self.panel == Some(PanelKind::Passwords) {
+            state["passwords"] = self.password_state();
+        }
         unsafe {
             let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
+        }
+    }
+
+    /// Разовое сообщение боковой панели: не входит в состояние.
+    pub(crate) fn post_side_message(&self, message: Value) {
+        let core = self.side.as_ref().filter(|s| s.ready).and_then(|s| s.ctrl.as_ref()).and_then(|c| unsafe { c.CoreWebView2() }.ok());
+        if let Some(core) = core {
+            unsafe {
+                let _ = core.PostWebMessageAsJson(&HSTRING::from(message.to_string()));
+            }
         }
     }
 
@@ -317,12 +332,18 @@ impl App {
                 "settings" => self.toggle_panel(PanelKind::Settings),
                 "blocker" => self.toggle_panel(PanelKind::Blocker),
                 "tabs" => self.toggle_panel(PanelKind::Tabs),
+                "passwords" => self.toggle_panel(PanelKind::Passwords),
                 _ => {
                     if let Some(kind) = self.panel {
                         self.toggle_panel(kind);
                     }
                 }
             },
+            cmd if cmd.starts_with("pw") => {
+                if from == From::Side {
+                    self.password_command(cmd, v);
+                }
+            }
             "set" => self.set_setting(word("key"), word("value")),
             "siteLevel" => self.set_site_level(Level::parse(word("level"))),
             "pause" => {

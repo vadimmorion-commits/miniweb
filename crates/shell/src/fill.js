@@ -1,0 +1,21 @@
+(([origin, username, password]) => {
+  // self.origin у изолированной страницы (CSP sandbox) равен "null", хотя адрес тот же.
+  if (location.origin !== origin || self.origin !== origin) return 'origin'
+  const visible = (e) => !e.disabled && !e.readOnly && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
+  const set = (e, value) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, value)
+    e.dispatchEvent(new Event('input', { bubbles: true }))
+    e.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const inputs = [...document.querySelectorAll('input')].filter(visible)
+  const secret = inputs.find((e) => e.type === 'password')
+  const near = secret?.form ? inputs.filter((e) => e.form === secret.form) : inputs
+  const before = secret ? near.slice(0, near.indexOf(secret)) : near
+  const texts = before.filter((e) => ['text', 'email', 'tel'].includes(e.type))
+  // Без поля пароля (вход в два шага) берём только явное поле имени.
+  const login = texts.find((e) => e.autocomplete.includes('username')) ??
+    (secret ? texts.at(-1) : texts.find((e) => e.type === 'email' || /user|login|email/i.test(e.name + ' ' + e.id)))
+  if (login && username) set(login, username)
+  if (secret) set(secret, password)
+  return secret ? 'ok' : login && username ? 'user' : 'none'
+})

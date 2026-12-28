@@ -4,6 +4,8 @@ mod app;
 mod filtering;
 mod page;
 mod panel;
+mod secrets;
+mod vault;
 
 use app::{App, Msg};
 use std::cell::{Cell, RefCell};
@@ -38,6 +40,9 @@ thread_local! {
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
+/// Ответ Windows Hello: приходит из другого потока.
+pub const WM_VERIFIED: u32 = WM_APP + 2;
+pub const CLIPBOARD_TIMER: usize = 4;
 const TICK_TIMER: usize = 1;
 const EDGE_TIMER: usize = 2;
 pub const HOVER_TIMER: usize = 3;
@@ -148,6 +153,7 @@ fn drain() {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_WAKE => drain(),
+        WM_VERIFIED => post(Msg::Verified(w.0, l.0)),
         WM_NCCALCSIZE if w.0 != 0 && FRAMELESS.get() => return client_area(hwnd, w, l),
         WM_NCHITTEST => return hit_test(hwnd, w, l),
         WM_ERASEBKGND => {
@@ -167,6 +173,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 }
             }
             HOVER_TIMER => post(Msg::HoverCheck),
+            CLIPBOARD_TIMER => post(Msg::ClearClipboard),
             _ => {}
         },
         WM_MOUSEMOVE if ((l.0 & 0xffff) as i16 as i32) < HOVER.get() && !HOVERING.get() => {

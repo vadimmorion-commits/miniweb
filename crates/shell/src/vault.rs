@@ -1,0 +1,109 @@
+//! Всё, что связано с секретами и Windows: шифрование, проверка личности, буфер обмена, заполнение формы.
+use windows::core::{factory, w, HSTRING};
+use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
+use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HLOCAL, HWND, LPARAM, WPARAM};
+use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
+use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::Win32::System::WinRT::IUserConsentVerifierInterop;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows_future::IAsyncOperation;
+
+/// Добавка к ключу Windows: чужая программа не расшифрует запись, просто передав её в DPAPI.
+const ENTROPY: &[u8] = b"miniweb.passwords.v1";
+
+fn crypt(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+    let blob = |b: &[u8]| CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
+    let (input, entropy) = (blob(data), blob(ENTROPY));
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if protect {
+            CryptProtectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        } else {
+            CryptUnprotectData(&input, None, Some(&entropy), None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut out).ok()?;
+        }
+        let result = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        let _ = LocalFree(Some(HLOCAL(out.pbData as _)));
+        Some(result)
+    }
+}
+
+pub fn protect(password: &str) -> Option<Vec<u8>> {
+    crypt(password.as_bytes(), true)
+}
+
+pub fn unprotect(secret: &[u8]) -> Option<String> {
+    String::from_utf8(crypt(secret, false)?).ok()
+}
+
+/// Окно Windows Hello. Ответ приходит сообщением `message`: номер запроса и 1, если это хозяин.
+/// `false`: спросить нельзя.
+pub fn verify(hwnd: HWND, message: u32, serial: usize) -> bool {
+    let ask = || -> windows::core::Result<()> {
+        let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
+        let op: IAsyncOperation<UserConsentVerificationResult> =
+            unsafe { interop.RequestVerificationForWindowAsync(hwnd, &HSTRING::from("miniweb: показать пароль")) }?;
+        let target = hwnd.0 as isize;
+        op.when(move |result| {
+            let answer = match result {
+                Ok(UserConsentVerificationResult::Verified) => 1,
+                Ok(UserConsentVerificationResult::Canceled) => 0,
+                _ => 2,
+            };
+            unsafe {
+                let _ = PostMessageW(Some(HWND(target as _)), message, WPARAM(serial), LPARAM(answer));
+            }
+        })
+    };
+    ask().is_ok()
+}
+
+unsafe fn put(format: u32, bytes: &[u8]) -> Option<()> {
+    let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).ok()?;
+    let to = GlobalLock(memory) as *mut u8;
+    if !to.is_null() {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+        let _ = GlobalUnlock(memory);
+        if SetClipboardData(format, Some(HANDLE(memory.0))).is_ok() {
+            return Some(());
+        }
+    }
+    let _ = GlobalFree(Some(memory));
+    None
+}
+
+/// Кладёт в буфер обмена, не попадая в журнал буфера и в облако. Возвращает номер содержимого.
+pub fn copy(hwnd: HWND, text: &str) -> Option<u32> {
+    let wide: Vec<u8> = text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+    unsafe {
+        OpenClipboard(Some(hwnd)).ok()?;
+        let done = EmptyClipboard().ok().and_then(|()| put(CF_UNICODETEXT.0 as u32, &wide));
+        for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+            let _ = put(RegisterClipboardFormatW(name), &0u32.to_le_bytes());
+        }
+        let _ = CloseClipboard();
+        done.map(|()| GetClipboardSequenceNumber())
+    }
+}
+
+/// Убирает пароль из буфера, если там всё ещё он.
+/// `false`: пароль там, а очистить не вышло.
+pub fn clear(hwnd: HWND, number: u32) -> bool {
+    unsafe {
+        if GetClipboardSequenceNumber() != number {
+            return true;
+        }
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return false;
+        }
+        let emptied = EmptyClipboard().is_ok();
+        let _ = CloseClipboard();
+        emptied
+    }
+}
+
+/// Скрипт заполнения для главной рамки. Сайт проверяется ещё раз уже внутри страницы.
+pub fn fill_script(origin: &str, username: &str, password: &str) -> String {
+    format!("{}({})", include_str!("fill.js"), serde_json::json!([origin, username, password]))
+}
