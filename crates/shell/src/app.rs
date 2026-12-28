@@ -97,6 +97,7 @@ pub enum Msg {
     Moved,
     Focused,
     PageFocused,
+    ClosePanel,
     EdgeHover,
     HoverCheck,
     SystemTheme,
@@ -368,6 +369,11 @@ impl App {
                 }
             }
             Msg::EdgeHover => self.edge_hover(),
+            Msg::ClosePanel => {
+                if let Some(kind) = self.panel {
+                    self.toggle_panel(kind);
+                }
+            }
             Msg::HoverCheck => self.hover_check(),
             Msg::SystemTheme => self.apply_title_bar(),
             Msg::Tick => self.tick(),
@@ -387,6 +393,7 @@ impl App {
             }
         }
         self.sync_fullscreen();
+        crate::set_panel_open(self.panel.is_some());
         if self.needs_whole_window() != self.ui_whole {
             self.layout();
         }

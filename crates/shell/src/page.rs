@@ -128,6 +128,12 @@ pub unsafe fn hotkeys(ctrl: &ICoreWebView2Controller, in_ui: bool) -> Result<()>
         }
         let mut vk = 0;
         args.VirtualKey(&mut vk)?;
+        // Пока панель не открыта, Esc остаётся у страницы. Свой интерфейс ловит его сам.
+        if !in_ui && VIRTUAL_KEY(vk as u16) == VK_ESCAPE && crate::panel_open() {
+            args.SetHandled(true)?;
+            post(Msg::ClosePanel);
+            return Ok(());
+        }
         if let Some(cmd) = shortcut(vk as u16, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU), in_ui) {
             args.SetHandled(true)?;
             post(Msg::Command(cmd));

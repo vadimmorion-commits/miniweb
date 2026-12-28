@@ -33,6 +33,8 @@ thread_local! {
     /// Скрытые вкладки: ширина полоски у левого края, которая ждёт мышь, и идёт ли уже задержка.
     static HOVER: Cell<i32> = const { Cell::new(0) };
     static HOVERING: Cell<bool> = const { Cell::new(false) };
+    /// Открыта боковая панель или список вкладок: тогда Esc на странице закрывает их.
+    static PANEL_OPEN: Cell<bool> = const { Cell::new(false) };
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
@@ -58,6 +60,14 @@ pub fn set_frame(frameless: bool, edge: i32, top_tabs: bool) {
     FRAMELESS.set(frameless);
     EDGE.set(edge);
     TOP_TABS.set(top_tabs);
+}
+
+pub fn set_panel_open(open: bool) {
+    PANEL_OPEN.set(open);
+}
+
+pub fn panel_open() -> bool {
+    PANEL_OPEN.get()
 }
 
 pub fn set_hover(width: i32) {
