@@ -17,6 +17,8 @@ const MIGRATIONS: &[&str] = &["
     DROP TABLE domain_exceptions;
 ", "
     CREATE TABLE passwords (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, username TEXT NOT NULL, secret BLOB NOT NULL, UNIQUE (origin, username));
+", "
+    ALTER TABLE passwords ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
 "];
 
 /// Запись без пароля.
@@ -25,6 +27,8 @@ pub struct Login {
     pub id: i64,
     pub origin: String,
     pub username: String,
+    /// Зашифрован ещё и мастер-паролем.
+    pub locked: bool,
 }
 
 pub struct Storage {
@@ -44,6 +48,8 @@ impl Storage {
         // WAL и NORMAL: сбой программы не теряет записанное, диск не дёргается.
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", "NORMAL")?;
+        // Удалённое и заменённое не должно оставаться в свободных страницах файла.
+        db.pragma_update(None, "secure_delete", true)?;
         let done: usize = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         for (i, sql) in MIGRATIONS.iter().enumerate().skip(done) {
             let tx = db.transaction()?;
@@ -96,18 +102,18 @@ impl Storage {
     }
 
     pub fn logins(&self) -> Result<Vec<Login>> {
-        let mut q = self.db.prepare("SELECT id, origin, username FROM passwords ORDER BY origin, username")?;
-        let rows = q.query_map([], |r| Ok(Login { id: r.get(0)?, origin: r.get(1)?, username: r.get(2)? }))?;
+        let mut q = self.db.prepare("SELECT id, origin, username, locked FROM passwords ORDER BY origin, username")?;
+        let rows = q.query_map([], |r| Ok(Login { id: r.get(0)?, origin: r.get(1)?, username: r.get(2)?, locked: r.get(3)? }))?;
         rows.collect()
     }
 
     /// Пишет записи разом; та же пара «сайт, имя» получает новый пароль. Пароли уже зашифрованы.
-    pub fn save_logins(&mut self, list: &[(String, String, Vec<u8>)]) -> Result<()> {
+    pub fn save_logins(&mut self, list: &[(String, String, Vec<u8>)], locked: bool) -> Result<()> {
         let tx = self.db.transaction()?;
         for (origin, username, secret) in list {
             tx.execute(
-                "INSERT INTO passwords (origin, username, secret) VALUES (?1, ?2, ?3) ON CONFLICT (origin, username) DO UPDATE SET secret = ?3",
-                params![origin, username, secret],
+                "INSERT INTO passwords (origin, username, secret, locked) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (origin, username) DO UPDATE SET secret = ?3, locked = ?4",
+                params![origin, username, secret, locked],
             )?;
         }
         tx.commit()
@@ -118,10 +124,13 @@ impl Storage {
     }
 
     pub fn delete_login(&self, id: i64) -> Result<()> {
-        // Иначе удалённое остаётся в свободных страницах файла.
-        self.db.pragma_update(None, "secure_delete", true)?;
         self.db.execute("DELETE FROM passwords WHERE id = ?1", [id])?;
         Ok(())
+    }
+
+    /// Убирает прежние версии записей из журнала базы: после смены защиты старый шифр не должен лежать рядом.
+    pub fn scrub(&self) -> Result<()> {
+        self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
     }
 
     pub fn site_levels(&self) -> Result<HashMap<String, Level>> {
@@ -148,8 +157,10 @@ mod tests {
     fn logins_are_updated_not_duplicated() {
         let mut s = Storage::in_memory().unwrap();
         let row = |user: &str, secret: u8| ("https://a.test".to_string(), user.to_string(), vec![secret]);
-        s.save_logins(&[row("me", 1), row("you", 2)]).unwrap();
-        s.save_logins(&[row("me", 3)]).unwrap();
+        s.save_logins(&[row("me", 1), row("you", 2)], false).unwrap();
+        s.save_logins(&[row("me", 3)], true).unwrap();
+        assert_eq!(s.logins().unwrap().iter().map(|l| l.locked).collect::<Vec<_>>(), [true, false]);
+        s.scrub().unwrap();
         let all = s.logins().unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(s.secret(all[0].id).unwrap(), Some(vec![3]));

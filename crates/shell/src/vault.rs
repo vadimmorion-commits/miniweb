@@ -16,9 +16,11 @@ use windows_future::IAsyncOperation;
 /// Добавка к ключу Windows: чужая программа не расшифрует запись, просто передав её в DPAPI.
 const ENTROPY: &[u8] = b"miniweb.passwords.v1";
 
-fn crypt(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+/// `key` из мастер-пароля: без него запись не расшифрует и сама учётная запись Windows.
+fn crypt(data: &[u8], protect: bool, key: Option<&Key>) -> Option<Vec<u8>> {
     let blob = |b: &[u8]| CRYPT_INTEGER_BLOB { cbData: b.len() as u32, pbData: b.as_ptr() as *mut u8 };
-    let (input, entropy) = (blob(data), blob(ENTROPY));
+    let extra = [ENTROPY, key.map_or(&[][..], |k| &k[..])].concat();
+    let (input, entropy) = (blob(data), blob(&extra));
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe {
         if protect {
@@ -59,12 +61,26 @@ pub fn check_master(stored: &str, password: &str) -> bool {
     check() == Some(true)
 }
 
-pub fn protect(password: &str) -> Option<Vec<u8>> {
-    crypt(password.as_bytes(), true)
+pub fn protect(password: &str, key: Option<&Key>) -> Option<Vec<u8>> {
+    crypt(password.as_bytes(), true, key)
 }
 
-pub fn unprotect(secret: &[u8]) -> Option<String> {
-    String::from_utf8(crypt(secret, false)?).ok()
+pub fn unprotect(secret: &[u8], key: Option<&Key>) -> Option<String> {
+    String::from_utf8(crypt(secret, false, key)?).ok()
+}
+
+pub type Key = [u8; 32];
+
+/// Новая случайная соль в виде строки.
+pub fn salt() -> Option<String> {
+    let mut salt = [0u8; 16];
+    unsafe { BCryptGenRandom(None, &mut salt, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok().ok()? };
+    Some(hex(&salt))
+}
+
+/// Ключ шифрования из мастер-пароля. Соль своя, не та, что у отпечатка: сохранённый отпечаток ключом не является.
+pub fn master_key(password: &str, salt: &str) -> Option<Key> {
+    derive(password, &unhex(salt)?)
 }
 
 /// Окно Windows Hello. Ответ приходит сообщением `message`: номер запроса и 1, если это хозяин.

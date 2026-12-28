@@ -1,13 +1,15 @@
 //! Команды паролей: импорт, заполнение, показ и копирование.
 use crate::app::{App, Msg};
 use crate::panel::PanelKind;
-use crate::{post, vault, WM_VERIFIED};
+use crate::vault::{self, Key};
+use crate::{post, WM_VERIFIED};
 use miniweb_core::passwords::{fits, origin, parse_csv};
 use miniweb_core::settings::{Autofill, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use std::collections::hash_map::{Entry, HashMap};
+use std::time::{Duration, Instant};
 use webview2_com::ExecuteScriptCompletedHandler;
 use windows::core::HSTRING;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
@@ -19,11 +21,19 @@ const MASTER_MIN: usize = 6;
 /// Ключ в настройках: соль и отпечаток мастер-пароля.
 const MASTER: &str = "master_password";
 
-/// Что сделать, когда Windows Hello подтвердит хозяина.
-#[derive(Clone, Copy)]
+/// Ключ мастер-пароля держим в памяти столько после ввода.
+const KEY_LIFE: Duration = Duration::from_secs(5 * 60);
+const KEY_SALT: &str = "master_key_salt";
+
+/// Что сделать, когда хозяин подтверждён.
 pub enum After {
     Show(i64),
     Copy(i64),
+    Fill(i64),
+    /// Включить или снять защиту мастер-паролем для сайта.
+    Protect(String, bool),
+    /// Сохранить на защищённый сайт: сайт, имя, пароль.
+    Save(String, String, String),
 }
 
 /// Что предложено сохранить после входа на сайт.
@@ -46,18 +56,30 @@ pub struct Secrets {
     serial: usize,
     /// Номер пароля в буфере обмена, чтобы потом убрать.
     copied: Option<u32>,
-    /// Мастер-пароль уже введён: до закрытия панели повторно не спрашиваем.
-    unlocked: bool,
+    /// Мастер-пароль недавно введён: ключ и когда.
+    key: Option<(Key, Instant)>,
     /// Что ждёт мастер-пароля.
     pending: Option<After>,
 }
 
 impl Secrets {
-    /// Панель закрылась: всё снова заперто.
-    pub fn lock(&mut self) {
-        self.unlocked = false;
+    /// Панель закрылась: незаконченное отменяется. Ключ живёт свой срок.
+    pub fn dismiss(&mut self) {
         self.pending = None;
         self.status.clear();
+    }
+
+    fn key(&self) -> Option<Key> {
+        self.key.filter(|(_, at)| at.elapsed() < KEY_LIFE).map(|(k, _)| k)
+    }
+
+    /// Забывает ключ; `true`, если он был и срок вышел.
+    pub fn expire(&mut self) -> bool {
+        let old = self.key.is_some() && self.key().is_none();
+        if old {
+            self.key = None;
+        }
+        old
     }
 }
 
@@ -81,12 +103,14 @@ impl App {
             .secrets
             .logins
             .iter()
-            .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
+            .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "locked": l.locked, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
             .collect();
-        let need = self.secrets.pending.map(|_| if self.master().is_some() { "enter" } else { "new" });
+        let need = self.secrets.pending.as_ref().map(|_| if self.master().is_some() { "enter" } else { "new" });
         let site = page.as_deref().map(|p| self.stored(&format!("autofill:{p}"))).unwrap_or_default();
         let no_save = page.as_deref().is_some_and(|p| self.stored(&format!("nosave:{p}")) == "1");
-        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need, "siteAutofill": site, "noSave": no_save })
+        let locked = page.as_deref().is_some_and(|p| self.site_locked(p));
+        let open = self.secrets.key().is_some();
+        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need, "siteAutofill": site, "noSave": no_save, "siteLocked": locked, "unlocked": open })
     }
 
     fn stored(&self, key: &str) -> String {
@@ -127,6 +151,10 @@ impl App {
         };
         let mut fitting = self.secrets.logins.iter().filter(|l| fits(&l.origin, site));
         let (true, Some(login), None) = (enabled, fitting.next(), fitting.next()) else { return };
+        // Защищённые мастер-паролем сами не подставляются никогда.
+        if login.locked {
+            return;
+        }
         let (Some(core), Some(password)) = (self.core_of(id), self.password(login.id)) else { return };
         let script = vault::fill_script(site, &login.username, &password, true);
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
@@ -151,7 +179,9 @@ impl App {
             _ => String::new(),
         };
         let known = same_site.iter().find(|l| l.username == username);
-        if known.and_then(|l| self.password(l.id)).as_deref() == Some(password) {
+        let old = known.and_then(|l| self.password(l.id));
+        // Защищённую запись без ключа не сравнить: не переспрашиваем при каждом входе.
+        if old.as_deref() == Some(password) || (old.is_none() && known.is_some_and(|l| l.locked)) {
             return;
         }
         self.secrets.offer = Some(Offer {
@@ -168,12 +198,7 @@ impl App {
         let Some(o) = self.secrets.offer.take() else { return };
         self.ui_changed = true;
         match answer {
-            "save" => {
-                if self.keep(vec![(o.origin, o.username, o.password)]).is_none() {
-                    self.notice = "Не удалось сохранить пароль".into();
-                }
-                self.reload_logins();
-            }
+            "save" => self.save_one(o.origin, o.username, o.password),
             "never" => self.store(&format!("nosave:{}", o.origin), "1"),
             _ => {}
         }
@@ -187,12 +212,41 @@ impl App {
         self.ui_changed = true;
     }
 
-    /// Шифрует и сохраняет; возвращает число записей.
+    /// Сайт, пароли которого шифруются и мастер-паролем.
+    fn site_locked(&self, site: &str) -> bool {
+        self.stored(&format!("lock:{site}")) == "1" || self.secrets.logins.iter().any(|l| l.locked && fits(&l.origin, site))
+    }
+
+    /// Шифрует и сохраняет записи обычных сайтов; защищённые сюда не попадают.
     fn keep(&mut self, list: Vec<(String, String, String)>) -> Option<usize> {
-        let sealed: Option<Vec<_>> = list.into_iter().map(|(o, u, p)| Some((o, u, vault::protect(&p)?))).collect();
+        let list: Vec<_> = list.into_iter().filter(|(o, ..)| !self.site_locked(o)).collect();
+        let sealed: Option<Vec<_>> = list.into_iter().map(|(o, u, p)| Some((o, u, vault::protect(&p, None)?))).collect();
         let sealed = sealed?;
-        self.storage.save_logins(&sealed).ok()?;
+        self.storage.save_logins(&sealed, false).ok()?;
         Some(sealed.len())
+    }
+
+    /// Сохраняет одну запись; на защищённый сайт — только с мастер-паролем, и тогда сначала спросит его.
+    fn save_one(&mut self, site: String, username: String, password: String) {
+        if !self.site_locked(&site) {
+            let saved = self.keep(vec![(site.clone(), username, password)]).is_some();
+            self.secrets.status = if saved { format!("Сохранено для {site}") } else { "Не удалось сохранить пароль".into() };
+            return self.reload_logins();
+        }
+        let Some(key) = self.secrets.key() else { return self.require(After::Save(site, username, password)) };
+        let saved = vault::protect(&password, Some(&key)).is_some_and(|s| self.storage.save_logins(&[(site.clone(), username, s)], true).is_ok());
+        self.secrets.status = if saved { format!("Сохранено под мастер-паролем для {site}") } else { "Не удалось сохранить пароль".into() };
+        self.reload_logins();
+    }
+
+    /// Открывает панель и спрашивает мастер-пароль (или предлагает придумать).
+    fn require(&mut self, after: After) {
+        if self.panel != Some(PanelKind::Passwords) {
+            self.toggle_panel(PanelKind::Passwords);
+        }
+        self.secrets.status.clear();
+        self.secrets.pending = Some(after);
+        self.ui_changed = true;
     }
 
     fn import(&mut self, text: &str) {
@@ -201,10 +255,17 @@ impl App {
             None => "Это не файл паролей из Chrome, Edge или Firefox".into(),
             Some((list, skipped)) => {
                 // Старая выгрузка не должна вернуть старый пароль: имеющиеся записи не трогаем.
+                // Защищённые прочитать без мастер-пароля нельзя: они тоже «уже есть».
                 let mut known: HashMap<(String, String), String> =
-                    self.secrets.logins.iter().filter_map(|l| Some(((l.origin.clone(), l.username.clone()), self.password(l.id)?))).collect();
+                    self.secrets.logins.iter().map(|l| ((l.origin.clone(), l.username.clone()), self.password(l.id).unwrap_or_default())).collect();
+                let mut guarded = 0;
                 let (mut fresh, mut kept) = (Vec::new(), 0);
                 for i in list {
+                    // На защищённый сайт импорт ничего не пишет без мастер-пароля.
+                    if self.site_locked(&i.origin) && !known.contains_key(&(i.origin.clone(), i.username.clone())) {
+                        guarded += 1;
+                        continue;
+                    }
                     match known.entry((i.origin.clone(), i.username.clone())) {
                         Entry::Vacant(free) => {
                             free.insert(i.password.clone());
@@ -215,7 +276,10 @@ impl App {
                 }
                 match self.keep(fresh) {
                     Some(count) => {
-                        let differ = if kept > 0 { format!(" С другим паролем уже есть: {kept}, оставлены прежние.") } else { String::new() };
+                        let mut differ = if kept > 0 { format!(" С другим паролем уже есть: {kept}, оставлены прежние.") } else { String::new() };
+                        if guarded > 0 {
+                            differ += &format!(" Для защищённых сайтов не записано: {guarded}.");
+                        }
                         format!("Загружено: {count}, пропущено: {skipped}.{differ} Теперь удалите CSV-файл: пароли в нём открытым текстом.")
                     }
                     None => "Не удалось сохранить пароли".into(),
@@ -228,18 +292,23 @@ impl App {
     fn add(&mut self, url: &str, username: &str, password: &str) {
         let url = url.trim();
         let url = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
-        self.secrets.status = match origin(&url).filter(|_| !password.is_empty()) {
-            None => "Нужны адрес сайта и пароль".into(),
-            Some(site) => match self.keep(vec![(site.clone(), username.to_string(), password.to_string())]) {
-                Some(_) => format!("Сохранено для {site}"),
-                None => "Не удалось сохранить пароль".into(),
-            },
-        };
-        self.reload_logins();
+        match origin(&url).filter(|_| !password.is_empty()) {
+            None => {
+                self.secrets.status = "Нужны адрес сайта и пароль".into();
+                self.ui_changed = true;
+            }
+            Some(site) => self.save_one(site, username.to_string(), password.to_string()),
+        }
     }
 
+    fn locked(&self, id: i64) -> bool {
+        self.secrets.logins.iter().any(|l| l.id == id && l.locked)
+    }
+
+    /// `None` и тогда, когда запись под мастер-паролем, а он не введён.
     fn password(&self, id: i64) -> Option<String> {
-        vault::unprotect(&self.storage.secret(id).ok()??)
+        let key = if self.locked(id) { Some(self.secrets.key()?) } else { None };
+        vault::unprotect(&self.storage.secret(id).ok()??, key.as_ref())
     }
 
     /// Заполняет форму на открытой странице, только если запись принадлежит именно этому сайту.
@@ -250,6 +319,9 @@ impl App {
             self.notice = "Этот пароль от другого сайта".into();
             return;
         };
+        if login.locked && self.secrets.key().is_none() {
+            return self.require(After::Fill(id));
+        }
         let (Some(core), Some(password)) = (self.active_core(), self.password(id)) else {
             self.notice = "Не удалось расшифровать пароль".into();
             return;
@@ -289,16 +361,16 @@ impl App {
         self.storage.setting(MASTER).ok().flatten()
     }
 
-    fn ask(&mut self, after: After) {
+    /// Показ и копирование.
+    fn ask(&mut self, after: After, locked: bool) {
         self.ui_changed = true;
         self.secrets.status.clear();
-        if self.secrets.unlocked {
+        if self.secrets.key().is_some() {
             return self.open(after);
         }
-        // Заданный мастер-пароль заменяет Windows Hello.
-        if self.master().is_some() {
-            self.secrets.pending = Some(after);
-            return;
+        // Заданный мастер-пароль заменяет Windows Hello; защищённой записи нужен именно он.
+        if locked || self.master().is_some() {
+            return self.require(after);
         }
         self.secrets.serial += 1;
         let serial = self.secrets.serial;
@@ -311,7 +383,10 @@ impl App {
 
     /// Ответ Windows Hello: 1 — хозяин, 0 — отмена, иначе проверить нельзя.
     pub(crate) fn verified(&mut self, serial: usize, answer: isize) {
-        let Some((_, after)) = self.secrets.waiting.take_if(|(s, _)| *s == serial) else { return };
+        if !self.secrets.waiting.as_ref().is_some_and(|(s, _)| *s == serial) {
+            return;
+        }
+        let Some((_, after)) = self.secrets.waiting.take() else { return };
         self.ui_changed = true;
         match answer {
             1 => self.open(after),
@@ -324,7 +399,9 @@ impl App {
     /// Ввод мастер-пароля, а в первый раз его создание.
     fn enter_master(&mut self, password: &str) {
         self.ui_changed = true;
-        let Some(after) = self.secrets.pending else { return };
+        if self.secrets.pending.is_none() {
+            return;
+        }
         match self.master() {
             Some(stored) if !vault::check_master(&stored, password) => {
                 self.secrets.status = "Неверный мастер-пароль".into();
@@ -343,15 +420,53 @@ impl App {
                 }
             }
         }
-        self.secrets.unlocked = true;
-        self.secrets.pending = None;
+        let mut salt = self.stored(KEY_SALT);
+        if salt.is_empty() {
+            salt = vault::salt().unwrap_or_default();
+            if salt.is_empty() || self.storage.set_setting(KEY_SALT, &salt).is_err() {
+                self.secrets.status = "Не удалось сохранить мастер-пароль".into();
+                return;
+            }
+        }
+        self.secrets.key = vault::master_key(password, &salt).map(|k| (k, Instant::now()));
         self.secrets.status.clear();
-        self.open(after);
+        if let Some(after) = self.secrets.pending.take() {
+            self.open(after);
+        }
+    }
+
+    /// Перешифровывает все записи сайта: с мастер-паролем или без него.
+    fn protect_site(&mut self, site: &str, on: bool) {
+        let Some(key) = self.secrets.key() else { return self.require(After::Protect(site.to_string(), on)) };
+        let records: Vec<Login> = self.secrets.logins.iter().filter(|l| fits(&l.origin, site)).cloned().collect();
+        let mut origins = vec![site.to_string()];
+        let mut done = true;
+        for l in &records {
+            origins.push(l.origin.clone());
+            if l.locked == on {
+                continue;
+            }
+            let sealed = self.password(l.id).and_then(|p| vault::protect(&p, on.then_some(&key)));
+            done &= sealed.is_some_and(|s| self.storage.save_logins(&[(l.origin.clone(), l.username.clone(), s)], on).is_ok());
+        }
+        for o in origins {
+            self.store(&format!("lock:{o}"), if on { "1" } else { "0" });
+        }
+        done &= self.storage.scrub().is_ok();
+        self.secrets.status = match (done, on) {
+            (false, _) => "Не все записи удалось перешифровать".into(),
+            (true, true) => "Пароли сайта теперь под мастер-паролем".into(),
+            (true, false) => "Защита мастер-паролем снята".into(),
+        };
+        self.reload_logins();
     }
 
     /// Показывает или копирует пароль: хозяин уже проверен.
     fn open(&mut self, after: After) {
         match after {
+            After::Fill(id) => self.fill(id),
+            After::Protect(site, on) => self.protect_site(&site, on),
+            After::Save(site, username, password) => self.save_one(site, username, password),
             After::Show(id) => {
                 if let Some(password) = self.password(id) {
                     self.post_side_message(json!({ "reveal": { "id": id, "password": password } }));
@@ -397,13 +512,23 @@ impl App {
                     self.store(&format!("nosave:{site}"), if v["on"].as_bool().unwrap_or(false) { "1" } else { "0" });
                 }
             }
-            "pwShow" => self.ask(After::Show(id)),
+            "pwShow" => self.ask(After::Show(id), self.locked(id)),
             "pwMaster" => self.enter_master(word("password")),
             "pwCancel" => {
-                self.secrets.lock();
+                self.secrets.dismiss();
                 self.ui_changed = true;
             }
-            "pwCopy" => self.ask(After::Copy(id)),
+            "pwLockNow" => {
+                self.secrets.key = None;
+                self.secrets.dismiss();
+                self.ui_changed = true;
+            }
+            "pwProtect" => {
+                if let Some(site) = self.tabs.get(self.tabs.active()).and_then(|t| origin(&t.url)) {
+                    self.protect_site(&site, v["on"].as_bool().unwrap_or(false));
+                }
+            }
+            "pwCopy" => self.ask(After::Copy(id), self.locked(id)),
             "pwDelete" => {
                 if self.storage.delete_login(id).is_err() {
                     self.secrets.status = "Не удалось удалить".into();

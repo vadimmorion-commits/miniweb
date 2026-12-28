@@ -2,10 +2,10 @@
   import { host, send } from './host'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
-  type Login = { id: number; origin: string; username: string; here: boolean }
+  type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
   type State = {
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords'
-    passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean }
+    passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     autofill: boolean
     offerSave: boolean
     tabs: { id: number; title: string; url: string; icon: string }[]
@@ -155,7 +155,7 @@
       <ul>
         {#each list as l (l.id)}
           <li class="login">
-            <span>{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
+            <span>{#if l.locked}<b title="Под мастер-паролем">🔒 </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
             {#if l.here}<button class="fill" title="Заполнить форму" onclick={() => send('pwFill', { id: l.id })}>⏎</button>{/if}
             <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
             <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
@@ -177,11 +177,13 @@
         </form>
       {/if}
       {#if s.passwords?.status}<p id="pw-status">{s.passwords.status}</p>{/if}
+      {#if s.passwords?.unlocked}<button class="wide" id="pw-lock-now" title="Иначе запрётся само через 5 минут" onclick={() => ((shown = null), send('pwLockNow'))}>🔒 Запереть сейчас</button>{/if}
     </div>
     {#if s.passwords?.pageOrigin}
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
       {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
       {#if here.length > 1}<p>Записей несколько: сами не подставляются, выберите нужную.</p>{/if}
+      <label><input type="checkbox" id="pw-lock" checked={s.passwords.siteLocked} onclick={(e) => (e.preventDefault(), send('pwProtect', { on: !s?.passwords?.siteLocked }))} />Только с мастер-паролем</label>
       <label class="pick">Подставлять сам на этом сайте
         <select id="pw-autofill" value={s.passwords.siteAutofill} onchange={(e) => send('pwSite', { autofill: e.currentTarget.value })}>
           <option value="">Как в настройках</option>

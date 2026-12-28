@@ -1188,6 +1188,9 @@ impl App {
 
     fn tick(&mut self) {
         self.ticks += 1;
+        if self.secrets.expire() {
+            self.ui_changed = true;
+        }
         if self.views.get(&self.tabs.active()).is_some_and(|v| v.shared.blocked.get() != self.shown_blocked) {
             self.ui_changed = true;
         }
