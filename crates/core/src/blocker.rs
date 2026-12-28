@@ -1,41 +1,245 @@
-//! Базовая блокировка по спискам EasyList и EasyPrivacy, только сетевые правила.
+//! Блокировщик: списки фильтров, свои правила и косметическое скрытие.
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
 use adblock::Engine;
+use std::collections::HashSet;
+
+#[derive(Debug)]
+pub struct ListInfo {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub url: &'static str,
+    /// С какого уровня защиты список действует.
+    pub from: Level,
+}
+
+pub const LISTS: [ListInfo; 4] = [
+    ListInfo { id: "easylist", title: "EasyList: реклама", url: "https://easylist.to/easylist/easylist.txt", from: Level::Basic },
+    ListInfo { id: "ruadlist", title: "RU AdList: реклама на русских и украинских сайтах", url: "https://easylist-downloads.adblockplus.org/advblock.txt", from: Level::Basic },
+    ListInfo { id: "easyprivacy", title: "EasyPrivacy: слежка", url: "https://easylist.to/easylist/easyprivacy.txt", from: Level::Standard },
+    ListInfo { id: "annoyance", title: "Fanboy Annoyance: всплывашки и кнопки (максимальный уровень)", url: "https://easylist.to/easylist/fanboy-annoyance.txt", from: Level::Max },
+];
+
+/// Порядок важен: каждый следующий уровень строже.
+#[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd)]
+pub enum Level {
+    Off,
+    Basic,
+    #[default]
+    Standard,
+    Max,
+}
+
+impl Level {
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Off => "off",
+            Level::Basic => "basic",
+            Level::Standard => "standard",
+            Level::Max => "max",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        [Level::Off, Level::Basic, Level::Standard, Level::Max].into_iter().find(|l| l.name() == s)
+    }
+}
+
+pub const MY_RULES: &str = "Мои правила";
+/// Свои правила больше этого не принимаем.
+pub const RULES_LIMIT: usize = 64 * 1024;
+
+#[derive(Default)]
+pub struct Cosmetic {
+    pub selectors: Vec<String>,
+    /// Исключения для общих правил по классам и идентификаторам.
+    pub exceptions: HashSet<String>,
+    /// Можно ли искать общие правила по классам страницы (максимальный уровень).
+    pub generic: bool,
+}
 
 pub struct Blocker {
-    engine: Engine,
+    lists: Vec<(&'static ListInfo, Engine)>,
+}
+
+fn engine(text: &str) -> Engine {
+    let mut set = FilterSet::new(false);
+    set.add_filter_list(text.to_string(), ParseOptions::default());
+    Engine::new_with_filter_set(set)
+}
+
+/// Последние две части имени: грубая, но достаточная проверка «тот же сайт».
+fn same_site(a: &str, b: &str) -> bool {
+    let tail = |url: &str| {
+        let host = crate::address::host_of(url).unwrap_or_default();
+        let parts: Vec<&str> = host.rsplit('.').take(2).collect();
+        parts.join(".")
+    };
+    tail(a) == tail(b)
 }
 
 impl Blocker {
-    pub fn new<'a>(lists: impl IntoIterator<Item = &'a str>) -> Self {
-        let mut set = FilterSet::new(false);
-        for list in lists {
-            set.add_filter_list(list.to_string(), ParseOptions::default());
-        }
-        Self { engine: Engine::new_with_filter_set(set) }
+    pub fn new<'a>(lists: impl IntoIterator<Item = (&'static ListInfo, &'a str)>) -> Self {
+        Self { lists: lists.into_iter().map(|(info, text)| (info, engine(text))).collect() }
     }
 
-    /// `source` — адрес страницы, `kind` — тип ресурса в обозначениях фильтров.
-    pub fn blocks(&self, url: &str, source: &str, kind: &str) -> bool {
-        Request::new(url, source, kind, "GET")
-            .map(|r| {
-                let m = self.engine.check_network_request(&r);
-                m.filter.is_some() && (m.exception.is_none() || m.important)
-            })
-            .unwrap_or(false)
+    fn active(&self, level: Level) -> impl Iterator<Item = &(&'static ListInfo, Engine)> {
+        self.lists.iter().filter(move |(info, _)| level >= info.from)
     }
+
+    /// Какой список блокирует запрос. `source` — адрес страницы, `kind` — тип ресурса.
+    pub fn check(&self, mine: Option<&Rules>, url: &str, source: &str, kind: &str, level: Level) -> Option<&'static str> {
+        if level == Level::Off {
+            return None;
+        }
+        let request = Request::new(url, source, kind, "GET").ok()?;
+        // Свои правила главнее списков: и запрет, и разрешение.
+        if let Some(Rules(e)) = mine {
+            let m = e.check_network_request_subset(&request, false, true);
+            if m.exception.is_some() {
+                return None;
+            }
+            if m.filter.is_some() {
+                return Some(MY_RULES);
+            }
+        }
+        // Базовый уровень не трогает то, что грузится с самого сайта.
+        if level == Level::Basic && same_site(url, source) {
+            return None;
+        }
+        let mut matched = None;
+        let mut excepted = false;
+        for (info, e) in self.active(level) {
+            // Исключение из одного списка отменяет запрет из другого.
+            let m = e.check_network_request_subset(&request, matched.is_some(), true);
+            if m.filter.is_some() && matched.is_none() {
+                matched = Some(info.title);
+            }
+            if m.important {
+                return matched;
+            }
+            excepted |= m.exception.is_some();
+        }
+        matched.filter(|_| !excepted)
+    }
+
+    /// Что скрыть на странице. Действует со стандартного уровня.
+    pub fn cosmetic(&self, url: &str, level: Level) -> Cosmetic {
+        let mut out = Cosmetic::default();
+        if level < Level::Standard {
+            return out;
+        }
+        out.generic = level == Level::Max;
+        for (_, e) in self.active(level) {
+            let r = e.url_cosmetic_resources(url);
+            out.selectors.extend(r.hide_selectors);
+            out.exceptions.extend(r.exceptions);
+            out.generic &= !r.generichide;
+        }
+        out
+    }
+
+    pub fn generic(&self, classes: &[String], ids: &[String], exceptions: &HashSet<String>, level: Level) -> Vec<String> {
+        self.active(level).flat_map(|(_, e)| e.hidden_class_id_selectors(classes, ids, exceptions)).collect()
+    }
+}
+
+/// Свои правила пользователя в том же формате, что и списки.
+pub struct Rules(Engine);
+
+impl Rules {
+    pub fn new(text: &str) -> Option<Self> {
+        (!text.trim().is_empty()).then(|| Rules(engine(text)))
+    }
+}
+
+fn rule_count(text: &str) -> usize {
+    text.lines().filter(|l| !l.is_empty() && !l.starts_with(['!', '['])).count()
+}
+
+/// Похож ли скачанный файл на список и не обрезан ли он по сравнению с рабочим.
+pub fn valid_list(new: &str, current: &str) -> bool {
+    let head = new.trim_start_matches('\u{feff}');
+    (head.starts_with("[Adblock") || head.starts_with('!')) && rule_count(new) >= (rule_count(current) / 2).max(100)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn blocker(basic: &str, standard: &str) -> Blocker {
+        Blocker::new([(&LISTS[0], basic), (&LISTS[2], standard)])
+    }
+
+    fn hit(b: &Blocker, url: &str, level: Level) -> bool {
+        b.check(None, url, "https://site.test/", "script", level).is_some()
+    }
+
     #[test]
-    fn rules_and_exceptions() {
-        let b = Blocker::new(["||ads.example^\n@@||ads.example/ok.js"]);
-        assert!(b.blocks("https://ads.example/a.js", "https://site.test/", "script"));
-        assert!(!b.blocks("https://ads.example/ok.js", "https://site.test/", "script"));
-        assert!(!b.blocks("https://site.test/app.js", "https://site.test/", "script"));
+    fn levels() {
+        let b = blocker("||ads.example^\n/banner_ads/*", "||tracker.example^");
+        assert!(!hit(&b, "https://ads.example/a.js", Level::Off));
+        assert!(hit(&b, "https://ads.example/a.js", Level::Basic));
+        assert!(!hit(&b, "https://tracker.example/a.js", Level::Basic), "слежка — со стандартного");
+        assert!(hit(&b, "https://tracker.example/a.js", Level::Standard));
+        assert!(!hit(&b, "https://site.test/banner_ads/a.js", Level::Basic), "своё не трогаем");
+        assert!(hit(&b, "https://site.test/banner_ads/a.js", Level::Standard));
+    }
+
+    #[test]
+    fn exception_from_another_list_wins_in_any_order() {
+        for b in [blocker("||a.example^", "@@||a.example^"), blocker("@@||a.example^", "||a.example^")] {
+            assert!(!hit(&b, "https://a.example/a.js", Level::Standard));
+        }
+    }
+
+    #[test]
+    fn my_rules_beat_lists() {
+        let b = blocker("||ads.example^", "");
+        let mine = Rules::new("@@||ads.example^\n||extra.example^");
+        let check = |url| b.check(mine.as_ref(), url, "https://site.test/", "script", Level::Standard);
+        assert_eq!(check("https://ads.example/a.js"), None);
+        assert_eq!(check("https://extra.example/a.js"), Some(MY_RULES));
+        assert!(Rules::new("  \n").is_none());
+    }
+
+    #[test]
+    fn cosmetic_from_standard() {
+        let b = blocker("site.test##.ad-box\n##.generic-ad", "");
+        assert!(b.cosmetic("https://site.test/", Level::Basic).selectors.is_empty());
+        let c = b.cosmetic("https://site.test/", Level::Max);
+        assert!(c.selectors.contains(&".ad-box".to_string()));
+        assert_eq!(b.generic(&["generic-ad".into()], &[], &c.exceptions, Level::Max), [".generic-ad"]);
+    }
+
+    #[test]
+    fn downloaded_list_is_checked() {
+        let good = format!("[Adblock Plus 2.0]\n{}", "||x.example^\n".repeat(200));
+        assert!(valid_list(&good, &good));
+        assert!(!valid_list("<html>Ошибка</html>", &good));
+        assert!(!valid_list(&good[..good.len() / 4], &good));
+    }
+
+    /// Задержка на настоящих списках: cargo test --release -p miniweb-core delay -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn delay() {
+        let read = |id: &str| std::fs::read_to_string(format!("../../data/{id}.txt")).unwrap();
+        let texts: Vec<String> = LISTS.iter().map(|l| read(l.id)).collect();
+        let t = std::time::Instant::now();
+        let b = Blocker::new(LISTS.iter().zip(texts.iter().map(String::as_str)));
+        println!("разбор списков: {} мс", t.elapsed().as_millis());
+        let urls: Vec<String> = (0..2000)
+            .map(|i| match i % 3 {
+                0 => format!("https://cdn{i}.example.com/static/app-{i}.js"),
+                1 => format!("https://pagead2.googlesyndication.com/pagead/{i}.js"),
+                _ => format!("https://news.test/images/photo_{i}.jpg?w=640"),
+            })
+            .collect();
+        for level in [Level::Basic, Level::Standard, Level::Max] {
+            let t = std::time::Instant::now();
+            let n = urls.iter().filter(|u| b.check(None, u, "https://news.test/a", "script", level).is_some()).count();
+            println!("{level:?}: {} мкс на запрос, заблокировано {n} из {}", t.elapsed().as_micros() / urls.len() as u128, urls.len());
+        }
     }
 }

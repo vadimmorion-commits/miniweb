@@ -1,7 +1,8 @@
-//! SQLite: сессия, настройки, исключения блокировщика. Схема меняется миграциями.
+//! SQLite: сессия, настройки, уровни защиты сайтов. Схема меняется миграциями.
+use crate::blocker::Level;
 use crate::tabs::{Tab, Tabs};
 use rusqlite::{params, Connection, OptionalExtension, Result};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Номер миграции = её место в списке. Старые не менять, только добавлять.
@@ -10,6 +11,10 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE closed_tabs (pos INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, icon TEXT NOT NULL);
     CREATE TABLE browser_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE domain_exceptions (host TEXT PRIMARY KEY);
+", "
+    CREATE TABLE site_settings (host TEXT PRIMARY KEY, level TEXT NOT NULL);
+    INSERT OR IGNORE INTO site_settings SELECT CASE WHEN host LIKE 'www.%' THEN substr(host, 5) ELSE host END, 'off' FROM domain_exceptions;
+    DROP TABLE domain_exceptions;
 "];
 
 pub struct Storage {
@@ -80,19 +85,18 @@ impl Storage {
         Ok(())
     }
 
-    pub fn exceptions(&self) -> Result<HashSet<String>> {
-        let mut q = self.db.prepare("SELECT host FROM domain_exceptions")?;
-        let rows = q.query_map([], |r| r.get(0))?;
-        rows.collect()
+    pub fn site_levels(&self) -> Result<HashMap<String, Level>> {
+        let mut q = self.db.prepare("SELECT host, level FROM site_settings")?;
+        let rows = q.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let all = rows.collect::<Result<Vec<_>>>()?;
+        Ok(all.into_iter().filter_map(|(h, l)| Some((h, Level::parse(&l)?))).collect())
     }
 
-    pub fn set_exception(&self, host: &str, on: bool) -> Result<()> {
-        let sql = if on {
-            "INSERT OR IGNORE INTO domain_exceptions VALUES (?1)"
-        } else {
-            "DELETE FROM domain_exceptions WHERE host = ?1"
+    pub fn set_site_level(&self, host: &str, level: Option<Level>) -> Result<()> {
+        match level {
+            Some(l) => self.db.execute("INSERT OR REPLACE INTO site_settings VALUES (?1, ?2)", [host, l.name()])?,
+            None => self.db.execute("DELETE FROM site_settings WHERE host = ?1", [host])?,
         };
-        self.db.execute(sql, [host])?;
         Ok(())
     }
 }
@@ -113,7 +117,7 @@ mod tests {
             tabs.close(tabs.list()[2].id);
             tabs.activate(b);
             s.save_session(&tabs).unwrap();
-            s.set_exception("a.test", true).unwrap();
+            s.set_site_level("a.test", Some(Level::Off)).unwrap();
         }
         let s = Storage::open(&path).unwrap();
         let mut tabs = s.load_session().unwrap();
@@ -121,11 +125,20 @@ mod tests {
         assert_eq!(tabs.get(tabs.active()).unwrap().url, "https://b.test");
         tabs.reopen().unwrap();
         assert_eq!(tabs.get(tabs.active()).unwrap().url, "https://c.test");
-        assert!(s.exceptions().unwrap().contains("a.test"));
+        assert_eq!(s.site_levels().unwrap().get("a.test"), Some(&Level::Off));
         drop(s);
         for ext in ["db", "db-wal", "db-shm"] {
             let _ = std::fs::remove_file(path.with_extension(ext));
         }
+    }
+
+    #[test]
+    fn old_exceptions_become_site_levels() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(MIGRATIONS[0]).unwrap();
+        db.execute_batch("INSERT INTO domain_exceptions VALUES ('www.old.test'); PRAGMA user_version = 1;").unwrap();
+        let s = Storage::init(db).unwrap();
+        assert_eq!(s.site_levels().unwrap().get("old.test"), Some(&Level::Off));
     }
 
     #[test]

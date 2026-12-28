@@ -1,4 +1,5 @@
 //! Настройки вида. В базе это пары «ключ — значение».
+use crate::blocker::{Level, LISTS};
 use crate::storage::Storage;
 
 macro_rules! choice {
@@ -24,37 +25,54 @@ macro_rules! choice {
 
 choice!(Theme { System = "system", Light = "light", Dark = "dark" });
 choice!(TabsAt { Top = "top", Left = "left", Right = "right" });
+choice!(Switch { On = "on", Off = "off" });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
     pub theme: Theme,
     pub tabs: TabsAt,
+    pub level: Level,
+    /// Включённые списки, по порядку `LISTS`.
+    pub lists: [Switch; LISTS.len()],
+    pub auto_update: Switch,
 }
 
 impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
-        Ok(Self {
-            theme: storage.setting("theme")?.and_then(|v| Theme::parse(&v)).unwrap_or_default(),
-            tabs: storage.setting("tabs")?.and_then(|v| TabsAt::parse(&v)).unwrap_or_default(),
-        })
+        let mut s = Self::default();
+        let keys = ["theme", "tabs", "level", "auto_update"];
+        for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)) {
+            if let Some(value) = storage.setting(key)? {
+                s.apply(key, &value);
+            }
+        }
+        Ok(s)
+    }
+
+    fn apply(&mut self, key: &str, value: &str) -> bool {
+        fn put<T>(to: &mut T, from: Option<T>) -> bool {
+            from.map(|v| *to = v).is_some()
+        }
+        match key {
+            "theme" => put(&mut self.theme, Theme::parse(value)),
+            "tabs" => put(&mut self.tabs, TabsAt::parse(value)),
+            "level" => put(&mut self.level, Level::parse(value)),
+            "auto_update" => put(&mut self.auto_update, Switch::parse(value)),
+            _ => match LISTS.iter().position(|l| l.id == key) {
+                Some(i) => put(&mut self.lists[i], Switch::parse(value)),
+                None => false,
+            },
+        }
     }
 
     /// Меняет одну настройку. `false`: такого ключа или значения нет.
     pub fn set(&mut self, storage: &Storage, key: &str, value: &str) -> rusqlite::Result<bool> {
-        match key {
-            "theme" => match Theme::parse(value) {
-                Some(v) => self.theme = v,
-                None => return Ok(false),
-            },
-            "tabs" => match TabsAt::parse(value) {
-                Some(v) => self.tabs = v,
-                None => return Ok(false),
-            },
-            _ => return Ok(false),
+        let known = self.apply(key, value);
+        if known {
+            storage.set_setting(key, value)?;
         }
-        storage.set_setting(key, value)?;
-        Ok(true)
+        Ok(known)
     }
 }
 
@@ -69,8 +87,12 @@ mod tests {
         assert_eq!(s, Settings::default());
         assert!(s.set(&db, "tabs", "left").unwrap());
         assert!(s.set(&db, "theme", "dark").unwrap());
+        assert!(s.set(&db, "level", "max").unwrap());
+        assert!(s.set(&db, "ruadlist", "off").unwrap());
         assert!(!s.set(&db, "theme", "pink").unwrap());
         assert!(!s.set(&db, "clean_exit", "1").unwrap());
-        assert_eq!(Settings::load(&db).unwrap(), Settings { theme: Theme::Dark, tabs: TabsAt::Left });
+        let loaded = Settings::load(&db).unwrap();
+        assert_eq!((loaded.theme, loaded.tabs, loaded.level), (Theme::Dark, TabsAt::Left, Level::Max));
+        assert_eq!(loaded.lists, [Switch::On, Switch::Off, Switch::On, Switch::On]);
     }
 }
