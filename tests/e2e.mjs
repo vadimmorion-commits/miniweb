@@ -19,6 +19,7 @@ const pages = {
   '/b': page('B'),
   '/ads': page('Ads', '<script src="/prebid.js"></script>'),
   '/form': page('Form', '<input id=f>'),
+  '/cosmetic': page('Cosmetic', '<div id=a class=ad-box>реклама</div><div id=b class=my-generic>реклама</div><div id=c>текст</div><script src="/my-block.js"></script>'),
   '/popup': page('Popup', '<script>opener && opener.postMessage("hi", "*")</script>'),
   '/opener': page('Opener', '<script>window.got="";onmessage=e=>got=e.data</script>'),
 }
@@ -57,7 +58,17 @@ async function evaluate(target, expression) {
   return r.result?.result?.value
 }
 
-const ui = async () => (await targets()).find((t) => t.url.startsWith('data:'))
+// Оба вида интерфейса — data:-страницы, различаются пометкой в разметке.
+async function view(name) {
+  for (const t of (await targets()).filter((t) => t.url.startsWith('data:')))
+    if ((await evaluate(t, "document.documentElement.dataset.view || 'strip'")) === name) return t
+}
+const ui = () => view('strip')
+const side = () => view('side')
+const inSide = async (js) => evaluate(await side(), js)
+const clickSide = (selector) => until(() => inSide(`(e => e && (e.click(), true))(document.querySelector(${JSON.stringify(selector)}))`))
+const choose = (selector, value) =>
+  until(() => inSide(`(e => e && (e.value = ${JSON.stringify(value)}, e.dispatchEvent(new Event('change', { bubbles: true })), true))(document.querySelector(${JSON.stringify(selector)}))`))
 const site = async (path) => (await targets()).find((t) => t.url === base + path)
 const inUi = async (js) => evaluate(await ui(), js)
 const send = (cmd, args = {}) => inUi(`chrome.webview.postMessage(${JSON.stringify({ cmd, ...args })})`)
@@ -119,9 +130,31 @@ try {
 
   await send('navigate', { text: `${base}/ads` })
   check('рекламный скрипт заблокирован', await until(async () => /[1-9]/.test((await state()).shield)) && !hits['/prebid.js'], `${(await state()).shield} ${hits['/prebid.js']}`)
-  await send('toggleBlocker')
+  await send('panel', { kind: 'blocker' })
+  check('журнал показывает заблокированное', await until(async () => (await inSide(`document.querySelector('li span')?.textContent`))?.includes('127.0.0.1')))
+  await choose('#site-level', 'off')
   check('выключение на сайте пропускает его', await until(async () => hits['/prebid.js'] > 0))
-  await send('toggleBlocker')
+  await choose('#site-level', '')
+  const before = hits['/prebid.js']
+  await sleep(1500)
+  await clickSide('li button')
+  check('разрешение из журнала пропускает домен', await until(async () => hits['/prebid.js'] > before))
+  await send('panel', { kind: 'settings' })
+  await until(() => inSide(`!!document.querySelector('textarea')`))
+  await inSide(`(t => { t.value = '/my-block.js\\n127.0.0.1##.ad-box\\n##.my-generic'; t.dispatchEvent(new Event('input', { bubbles: true })) })(document.querySelector('textarea'))`)
+  await clickSide('#save-rules')
+  await sleep(500)
+  await send('navigate', { text: `${base}/cosmetic` })
+  const shown = async () => evaluate(await site('/cosmetic'), `['a','b','c'].map(i => getComputedStyle(document.getElementById(i)).display).join()`)
+  check('свои правила скрывают блоки на странице', await until(async () => (await shown()) === 'none,none,block'), await shown())
+  check('своё сетевое правило блокирует', !hits['/my-block.js'], `${hits['/my-block.js']}`)
+  await choose('#level', 'off')
+  check('выключение блокировки для всех', await until(async () => (await shown()) === 'block,block,block' && hits['/my-block.js'] > 0), await shown())
+  await choose('#level', 'max')
+  check('максимальный уровень', await until(async () => (await shown()) === 'none,none,block'), await shown())
+  await choose('#level', 'standard')
+  await send('panel')
+  check('закрытая боковая панель уничтожена', await until(async () => !(await side())))
 
   await send('navigate', { text: `${base}/b` })
   await until(async () => (await activeTitle()) === 'B')
@@ -151,39 +184,41 @@ try {
   check('кнопки печати на панели нет', (await inUi(`!!document.querySelector('.bar [title^="Печать"]')`)) === false)
   const full = await size()
   const uiHeight = async () => inUi('innerHeight')
-  check('панель — полоска сверху, когда больше не нужно', await until(async () => (await uiHeight()) <= 80), `${await uiHeight()}`)
-  await click('[title^="Настройки"]')
+  check('панель — полоска сверху', await until(async () => (await uiHeight()) <= 80), `${await uiHeight()}`)
+  const gear = () => click('[title^="Настройки"]')
+  await gear()
   check('настройки открываются, страница уступает место', await until(async () => (await size())[0] < full[0] - 150), `${full} ${await size()}`)
-  check('с настройками панель на всё окно', await until(async () => (await uiHeight()) > 300), `${await uiHeight()}`)
-  check('печать внутри настроек', await inUi(`!!document.querySelector('aside [title="Ctrl+P"]')`))
-  await click('aside fieldset:nth-of-type(2) label:nth-of-type(2) input')
-  check('вкладки слева без перезапуска', await until(async () => (await inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`))))
-  await click('aside fieldset:nth-of-type(1) label:nth-of-type(3) input')
+  check('верхняя панель при этом остаётся полоской', (await uiHeight()) <= 80, `${await uiHeight()}`)
+  check('печать внутри настроек', await until(() => inSide(`!!document.querySelector('[title="Ctrl+P"]')`)))
+  await clickSide('fieldset:nth-of-type(2) label:nth-of-type(2) input')
+  check('вкладки слева без перезапуска', await until(async () => inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`)))
+  await clickSide('fieldset:nth-of-type(1) label:nth-of-type(3) input')
   check('тёмная тема доходит до сайта', await until(async () => (await dark()) === true))
-  await click('[title^="Настройки"]')
+  await gear()
   check('страница справа от вкладок', await until(async () => {
     const [w, h] = await size()
     return w < full[0] - 150 && h > full[1]
   }), `${full} ${await size()}`)
-  await click('[title^="Настройки"]')
-  await click('aside fieldset:nth-of-type(2) label:nth-of-type(1) input')
-  await click('[title^="Настройки"]')
+  await gear()
+  await clickSide('fieldset:nth-of-type(2) label:nth-of-type(1) input')
+  await until(async () => (await uiHeight()) <= 80)
+  await gear()
   check('вкладки снова сверху: полоска и та же страница', await until(async () => (await uiHeight()) <= 80 && String(await size()) === String(full)), `${await uiHeight()} ${await size()}`)
   await send('new')
   check('пустая вкладка панель не растягивает', (await until(async () => (await state()).tabs.length === 3)) && (await uiHeight()) <= 80, `${await uiHeight()}`)
   await click('.tab.active .x')
   await until(async () => (await state()).tabs.length === 2)
-  await click('[title^="Настройки"]')
-  await click('aside fieldset:nth-of-type(2) label:nth-of-type(2) input')
-  await click('[title^="Настройки"]')
+  await gear()
+  await clickSide('fieldset:nth-of-type(2) label:nth-of-type(2) input')
   await until(async () => inUi(`!!document.querySelector('.tabs.column')`))
+  await gear()
   await sleep(1500)
   await quit()
   await start()
   await until(async () => !!(await site('/b')))
   const restoredTabs = await until(() => inUi(`!!document.querySelector('.tabs.column')`))
   const restoredTheme = await until(async () => (await dark()) === true)
-  check('вид переживает перезапуск', restoredTabs && restoredTheme, `вкладки ${restoredTabs}, тема ${restoredTheme} ${JSON.stringify(await state())}`)
+  check('вид переживает перезапуск', restoredTabs && restoredTheme, `вкладки ${restoredTabs}, тема ${restoredTheme}`)
   await quit()
 
   // Сроки в секундах вместо минут.

@@ -1,11 +1,9 @@
 //! Настройка одной страницы: события WebView2, перехват запросов, горячие клавиши.
 use crate::app::{Command, Msg, PageEvent};
 use crate::post;
-use miniweb_core::address::host_of;
-use miniweb_core::blocker::Blocker;
+use crate::filtering::Filtering;
 use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
 use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -20,7 +18,7 @@ pub struct Shared {
     pub blocked: Cell<u32>,
 }
 
-pub type Exceptions = Rc<RefCell<HashSet<String>>>;
+pub type SharedFiltering = Rc<RefCell<Filtering>>;
 
 pub unsafe fn text(f: impl FnOnce(*mut PWSTR) -> Result<()>) -> String {
     let mut p = PWSTR::null();
@@ -104,7 +102,7 @@ fn without_fragment(url: &str) -> &str {
     url.split('#').next().unwrap_or(url)
 }
 
-unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, blocker: Rc<Blocker>, shared: Rc<Shared>, exceptions: Exceptions) -> Result<()> {
+unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, shared: Rc<Shared>, filtering: SharedFiltering) -> Result<()> {
     let all = HSTRING::from("*");
     match core.cast::<ICoreWebView2_22>() {
         // Ловим и запросы из рамок других сайтов и воркеров.
@@ -122,10 +120,7 @@ unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, b
         if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && without_fragment(&url) == without_fragment(&source) {
             return Ok(());
         }
-        if host_of(&source).is_some_and(|h| exceptions.borrow().contains(&h)) {
-            return Ok(());
-        }
-        if blocker.blocks(&url, &source, kind(ctx)) {
+        if filtering.borrow_mut().check(&url, &source, kind(ctx)) {
             shared.blocked.set(shared.blocked.get() + 1);
             let resp = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
             args.SetResponse(&resp)?;
@@ -158,9 +153,8 @@ pub unsafe fn wire(
     env: &ICoreWebView2Environment,
     id: TabId,
     gen: u32,
-    blocker: Rc<Blocker>,
     shared: Rc<Shared>,
-    exceptions: Exceptions,
+    filtering: SharedFiltering,
 ) -> Result<()> {
     let send = move |e: PageEvent| post(Msg::Page(id, gen, e));
     let settings = core.Settings()?;
@@ -168,7 +162,7 @@ pub unsafe fn wire(
     settings.SetIsWebMessageEnabled(false)?;
     settings.SetAreHostObjectsAllowed(false)?;
     hotkeys(ctrl, false)?;
-    attach_blocker(core, env, blocker, shared.clone(), exceptions)?;
+    attach_blocker(core, env, shared.clone(), filtering)?;
 
     let mut token = 0;
     let s = shared.clone();
@@ -195,6 +189,23 @@ pub unsafe fn wire(
         })),
         &mut token,
     )?;
+    // Косметика: как только появился документ и когда он разобран.
+    core.add_ContentLoading(
+        &ContentLoadingEventHandler::create(Box::new(move |_, _| {
+            send(PageEvent::Content);
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    if let Ok(c) = core.cast::<ICoreWebView2_2>() {
+        c.add_DOMContentLoaded(
+            &DOMContentLoadedEventHandler::create(Box::new(move |_, _| {
+                send(PageEvent::Parsed);
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
     core.add_NavigationCompleted(
         &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
             send(PageEvent::Loading(false));

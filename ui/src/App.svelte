@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { host, send } from './host'
+
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean }
   type State = {
     tabs: Tab[]
@@ -11,17 +13,11 @@
     notice: string
     tabsAt: 'top' | 'left' | 'right'
     theme: 'system' | 'light' | 'dark'
-    settingsOpen: boolean
+    panel: 'settings' | 'blocker' | null
   }
 
-  // Команды уходят в Rust, оттуда приходит всё состояние целиком.
-  const host = (window as any).chrome.webview
-  const send = (cmd: string, args: object = {}) => host.postMessage({ cmd, ...args })
+  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', tabsAt: 'top', theme: 'system', panel: null })
 
-  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', tabsAt: 'top', theme: 'system', settingsOpen: false })
-
-  const themes = [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] as const
-  const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа']] as const
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
   let input: HTMLInputElement
@@ -51,7 +47,7 @@
   })
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа).
   $effect(() => {
-    void [s.tabsAt, s.settingsOpen]
+    void [s.tabsAt, s.panel]
     report()
   })
 
@@ -63,12 +59,7 @@
   }
 
   function escape(e: KeyboardEvent) {
-    if (e.key === 'Escape' && s.settingsOpen) send('settings')
-  }
-
-  function print() {
-    send('settings')
-    send('print')
+    if (e.key === 'Escape' && s.panel) send('panel')
   }
 
   function keydown(e: KeyboardEvent) {
@@ -125,89 +116,25 @@
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
   {/if}
   {#if s.protected !== null}
-    <button class="shield" class:off={!s.protected} title={s.protected ? 'Блокировка включена. Нажмите, чтобы выключить на этом сайте' : 'Блокировка выключена на этом сайте'} onclick={() => send('toggleBlocker')}>
+    <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>
       🛡 {s.protected ? s.blocked : 'выкл'}
     </button>
   {/if}
   <button title="Загрузки (Ctrl+J)" onclick={() => send('downloads')}>⭳</button>
-  <button title="Настройки (Ctrl+,)" class:pressed={s.settingsOpen} onclick={() => send('settings')}>⚙</button>
+  <button title="Настройки (Ctrl+,)" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
 </div>
 
 <div class="middle">
   {#if s.tabsAt === 'left'}{@render tabStrip()}{/if}
   <div class="page" bind:this={hole}></div>
   {#if s.tabsAt === 'right'}{@render tabStrip()}{/if}
-  {#if s.settingsOpen}
-    <aside>
-      <h2>Настройки</h2>
-      <fieldset>
-        <legend>Тема</legend>
-        {#each themes as [value, text] (value)}
-          <label><input type="radio" name="theme" checked={s.theme === value} onchange={() => send('set', { key: 'theme', value })} />{text}</label>
-        {/each}
-      </fieldset>
-      <fieldset>
-        <legend>Вкладки</legend>
-        {#each places as [value, text] (value)}
-          <label><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => send('set', { key: 'tabs', value })} />{text}</label>
-        {/each}
-      </fieldset>
-      <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
-    </aside>
-  {/if}
+  {#if s.panel}<div class="side"></div>{/if}
 </div>
 
 <style>
-  /* Токены темы: всё оформление берёт цвета только отсюда. */
-  :global(:root) {
-    color-scheme: light dark;
-    --frame: #dfe1e5;
-    --surface: #f6f7f9;
-    --field: #ffffff;
-    --border: #c9ccd1;
-    --text: #1c1c1e;
-    --hover: #0000001a;
-    --warning: #8a4b00;
-    --danger: #a00000;
-    --radius: 8px;
-  }
-  @media (prefers-color-scheme: dark) {
-    :global(:root) {
-      --frame: #1e1f22;
-      --surface: #2b2d31;
-      --field: #1e1f22;
-      --border: #4a4d53;
-      --text: #e6e6e8;
-      --hover: #ffffff1f;
-      --warning: #ffb454;
-      --danger: #ff7b72;
-    }
-  }
   :global(body) {
-    margin: 0;
-    height: 100vh;
-    overflow: hidden;
     display: flex;
     flex-direction: column;
-    font: 13px 'Segoe UI', sans-serif;
-    background: var(--frame);
-    color: var(--text);
-    user-select: none;
-  }
-  button {
-    border: 0;
-    background: none;
-    color: inherit;
-    font: inherit;
-    border-radius: 6px;
-    cursor: default;
-  }
-  button:not(:disabled):hover,
-  button.pressed {
-    background: var(--hover);
-  }
-  button:disabled {
-    opacity: 0.35;
   }
   .tabs {
     display: flex;
@@ -314,29 +241,9 @@
     min-width: 0;
     background: var(--surface);
   }
-  aside {
-    width: 240px;
-    padding: 0 12px;
-    overflow-y: auto;
-    background: var(--surface);
-    border-left: 1px solid var(--border);
-  }
-  h2 {
-    font-size: 15px;
-  }
-  fieldset {
-    margin: 0 0 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  label {
-    display: flex;
-    gap: 6px;
-    padding: 3px 0;
-  }
-  .wide {
-    width: 100%;
-    height: 32px;
-    border: 1px solid var(--border);
+  /* Место под боковую панель: сама она — отдельный WebView поверх. */
+  .side {
+    width: 264px;
+    flex: none;
   }
 </style>

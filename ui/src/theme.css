@@ -1,0 +1,54 @@
+/* Токены темы: всё оформление берёт цвета только отсюда. */
+:root {
+  color-scheme: light dark;
+  --frame: #dfe1e5;
+  --surface: #f6f7f9;
+  --field: #ffffff;
+  --border: #c9ccd1;
+  --text: #1c1c1e;
+  --hover: #0000001a;
+  --warning: #8a4b00;
+  --danger: #a00000;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --frame: #1e1f22;
+    --surface: #2b2d31;
+    --field: #1e1f22;
+    --border: #4a4d53;
+    --text: #e6e6e8;
+    --hover: #ffffff1f;
+    --warning: #ffb454;
+    --danger: #ff7b72;
+  }
+}
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  font: 13px 'Segoe UI', sans-serif;
+  background: var(--frame);
+  color: var(--text);
+  user-select: none;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  cursor: default;
+}
+button:not(:disabled):hover,
+button.pressed {
+  background: var(--hover);
+}
+button:disabled {
+  opacity: 0.35;
+}

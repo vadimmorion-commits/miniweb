@@ -1,0 +1,189 @@
+<script lang="ts">
+  import { host, send } from './host'
+
+  type List = { id: string; title: string; on: boolean; date: number | null }
+  type State = {
+    panel: 'settings' | 'blocker'
+    theme: string
+    tabsAt: string
+    blocked: number
+    level: string
+    autoUpdate: boolean
+    lists: List[]
+    status: string
+    building: boolean
+    rules: string
+    site: string | null
+    siteRule: [string, string] | null
+    paused: boolean
+    log: [number, string, string, string, string][]
+  }
+
+  const themes = [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] as const
+  const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа']] as const
+  const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
+
+  let s: State | null = $state(null)
+  // Пока человек набирает правила, приходящее состояние их не затирает.
+  let typed: string | null = $state(null)
+  let filter = $state('')
+  let log = $derived((s?.log ?? []).filter((e) => !filter || `${e[1]} ${e[2]} ${e[4]}`.toLowerCase().includes(filter.toLowerCase())))
+
+  host.addEventListener('message', (e: MessageEvent) => (s = e.data))
+  send('ready')
+
+  const set = (key: string, value: string) => send('set', { key, value })
+  const time = (ms: number) => new Date(ms).toLocaleTimeString('ru')
+  const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('ru') : 'из программы')
+
+  function print() {
+    send('panel')
+    send('print')
+  }
+
+  function saveRules() {
+    send('rules', { text: typed ?? s?.rules ?? '' })
+    typed = null
+  }
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
+
+<main>
+  {#if s?.panel === 'settings'}
+    <h2>Настройки</h2>
+    <fieldset>
+      <legend>Тема</legend>
+      {#each themes as [value, text] (value)}
+        <label><input type="radio" name="theme" checked={s.theme === value} onchange={() => set('theme', value)} />{text}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Вкладки</legend>
+      {#each places as [value, text] (value)}
+        <label><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => set('tabs', value)} />{text}</label>
+      {/each}
+    </fieldset>
+    <fieldset>
+      <legend>Блокировка на всех сайтах</legend>
+      <select id="level" value={s.level} onchange={(e) => set('level', e.currentTarget.value)}>
+        {#each levels as [value, text] (value)}<option {value}>{text}</option>{/each}
+      </select>
+    </fieldset>
+    <fieldset>
+      <legend>Списки фильтров</legend>
+      {#each s.lists as l (l.id)}
+        <label class="list">
+          <input type="checkbox" name={l.id} checked={l.on} onchange={(e) => set(l.id, e.currentTarget.checked ? 'on' : 'off')} />
+          <span>{l.title}<small>{day(l.date)}</small></span>
+        </label>
+      {/each}
+      <label><input type="checkbox" checked={s.autoUpdate} onchange={(e) => set('auto_update', e.currentTarget.checked ? 'on' : 'off')} />Обновлять самим</label>
+      <button class="wide" disabled={s.building} onclick={() => send('update')}>Обновить сейчас</button>
+      {#if s.status}<p>{s.status}</p>{/if}
+    </fieldset>
+    <fieldset>
+      <legend>Свои правила</legend>
+      <textarea rows="5" spellcheck="false" placeholder={'||реклама.пример^\n@@||разрешить.пример^'} value={typed ?? s.rules} oninput={(e) => (typed = e.currentTarget.value)}></textarea>
+      <button class="wide" id="save-rules" onclick={saveRules}>Сохранить</button>
+    </fieldset>
+    <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
+  {:else if s?.panel === 'blocker'}
+    <h2>Блокировщик</h2>
+    {#if s.site}
+      <p><b>{s.siteRule ? s.siteRule[0] : s.site}</b> и поддомены</p>
+      <select id="site-level" value={s.siteRule?.[1] ?? ''} onchange={(e) => send('siteLevel', { level: e.currentTarget.value })}>
+        <option value="">Как в настройках</option>
+        {#each levels as [value, text] (value)}<option {value}>{text}</option>{/each}
+      </select>
+      <label><input type="checkbox" id="pause" checked={s.paused} onchange={(e) => send('pause', { on: e.currentTarget.checked })} />Пауза до перезапуска</label>
+      <p>Заблокировано на странице: {s.blocked}</p>
+    {:else}
+      <p>Откройте сайт, чтобы настроить защиту для него.</p>
+    {/if}
+    <h3>Журнал</h3>
+    <input id="filter" placeholder="Поиск в журнале" bind:value={filter} spellcheck="false" />
+    <ul>
+      {#each log as [at, site, domain, kind, list], i (i)}
+        <li title={`${list}\nна ${site}, ${kind}`}>
+          <span>{domain}<small>{time(at)} · {list.split(':')[0]}</small></span>
+          <button title="Всегда разрешать этот домен" onclick={() => send('allow', { domain })}>✓</button>
+        </li>
+      {/each}
+    </ul>
+    <button class="wide" onclick={() => send('clearLog')}>Очистить журнал</button>
+  {/if}
+</main>
+
+<style>
+  main {
+    box-sizing: border-box;
+    height: 100vh;
+    padding: 0 12px 12px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+  }
+  h2 {
+    font-size: 15px;
+  }
+  h3 {
+    font-size: 13px;
+  }
+  fieldset {
+    margin: 0 0 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  label {
+    display: flex;
+    gap: 6px;
+    padding: 3px 0;
+  }
+  small {
+    display: block;
+    opacity: 0.6;
+  }
+  select,
+  textarea,
+  #filter {
+    box-sizing: border-box;
+    width: 100%;
+    background: var(--field);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 6px;
+  }
+  textarea {
+    resize: vertical;
+    user-select: text;
+  }
+  .wide {
+    width: 100%;
+    height: 30px;
+    margin-top: 4px;
+    border: 1px solid var(--border);
+  }
+  ul {
+    margin: 6px 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  li span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  li button {
+    width: 24px;
+    height: 24px;
+  }
+</style>

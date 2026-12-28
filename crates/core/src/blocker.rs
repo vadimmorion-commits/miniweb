@@ -54,8 +54,10 @@ pub struct Cosmetic {
     pub selectors: Vec<String>,
     /// Исключения для общих правил по классам и идентификаторам.
     pub exceptions: HashSet<String>,
-    /// Можно ли искать общие правила по классам страницы (максимальный уровень).
+    /// Надо ли смотреть на классы страницы ради общих правил.
     pub generic: bool,
+    /// Действуют ли общие правила списков: максимальный уровень без `$generichide` для сайта.
+    pub list_generic: bool,
 }
 
 pub struct Blocker {
@@ -124,23 +126,26 @@ impl Blocker {
     }
 
     /// Что скрыть на странице. Действует со стандартного уровня.
-    pub fn cosmetic(&self, url: &str, level: Level) -> Cosmetic {
+    pub fn cosmetic(&self, mine: Option<&Rules>, url: &str, level: Level) -> Cosmetic {
         let mut out = Cosmetic::default();
         if level < Level::Standard {
             return out;
         }
-        out.generic = level == Level::Max;
-        for (_, e) in self.active(level) {
+        out.list_generic = level == Level::Max;
+        for e in self.active(level).map(|(_, e)| e).chain(mine.map(|Rules(e)| e)) {
             let r = e.url_cosmetic_resources(url);
             out.selectors.extend(r.hide_selectors);
             out.exceptions.extend(r.exceptions);
-            out.generic &= !r.generichide;
+            out.list_generic &= !r.generichide;
         }
+        // Свои общие правила действуют и на стандартном уровне, что бы ни говорили списки.
+        out.generic = out.list_generic || mine.is_some();
         out
     }
 
-    pub fn generic(&self, classes: &[String], ids: &[String], exceptions: &HashSet<String>, level: Level) -> Vec<String> {
-        self.active(level).flat_map(|(_, e)| e.hidden_class_id_selectors(classes, ids, exceptions)).collect()
+    pub fn generic(&self, mine: Option<&Rules>, classes: &[String], ids: &[String], page: &Cosmetic, level: Level) -> Vec<String> {
+        let lists = self.active(level).map(|(_, e)| e).filter(|_| page.list_generic);
+        lists.chain(mine.map(|Rules(e)| e)).flat_map(|e| e.hidden_class_id_selectors(classes, ids, &page.exceptions)).collect()
     }
 }
 
@@ -206,10 +211,14 @@ mod tests {
     #[test]
     fn cosmetic_from_standard() {
         let b = blocker("site.test##.ad-box\n##.generic-ad", "");
-        assert!(b.cosmetic("https://site.test/", Level::Basic).selectors.is_empty());
-        let c = b.cosmetic("https://site.test/", Level::Max);
+        assert!(b.cosmetic(None, "https://site.test/", Level::Basic).selectors.is_empty());
+        let c = b.cosmetic(None, "https://site.test/", Level::Max);
         assert!(c.selectors.contains(&".ad-box".to_string()));
-        assert_eq!(b.generic(&["generic-ad".into()], &[], &c.exceptions, Level::Max), [".generic-ad"]);
+        assert_eq!(b.generic(None, &["generic-ad".into()], &[], &c, Level::Max), [".generic-ad"]);
+        let mine = Rules::new("127.0.0.1##.local-ad\n##.mine");
+        let c = b.cosmetic(mine.as_ref(), "http://127.0.0.1:5000/x", Level::Standard);
+        assert!(c.generic && c.selectors.contains(&".local-ad".to_string()));
+        assert_eq!(b.generic(mine.as_ref(), &["mine".into(), "generic-ad".into()], &[], &c, Level::Standard), [".mine"]);
     }
 
     #[test]

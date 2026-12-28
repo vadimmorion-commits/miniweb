@@ -1,11 +1,15 @@
 //! Состояние браузера и всё, что в нём происходит.
-use crate::page::{self, text, Exceptions, Shared};
+use crate::filtering::{self, Filtering};
+use crate::page::{self, text, Shared, SharedFiltering};
+use crate::panel::{PanelKind, Side};
 use crate::post;
 use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
-use miniweb_core::blocker::Blocker;
+use miniweb_core::blocker::Level;
+use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
-use miniweb_core::settings::{Settings, TabsAt, Theme};
+use miniweb_core::policy::Policy;
+use miniweb_core::settings::{Settings, Switch, TabsAt, Theme};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -44,8 +48,17 @@ pub enum Command {
     Settings,
 }
 
+/// Кто прислал сообщение интерфейса.
+#[derive(Clone, Copy, PartialEq)]
+pub enum From {
+    Strip,
+    Side,
+}
+
 pub enum PageEvent {
     Loading(bool),
+    Content,
+    Parsed,
     Url(String),
     Title(String),
     History(bool, bool),
@@ -71,7 +84,10 @@ pub enum Msg {
     /// Ответ «есть ли несохранённый ввод» перед засыпанием.
     FormChecked(TabId, u32, bool),
     Command(Command),
-    FromUi(Value),
+    FromUi(From, Value),
+    SideReady(u32, Option<ICoreWebView2Controller>),
+    /// Классы и идентификаторы страницы для общих косметических правил.
+    Classes(TabId, u32, String),
     External(String),
     Layout,
     Moved,
@@ -97,40 +113,49 @@ struct View {
     zoom: u32,
     downloads: u32,
     dirty_form: bool,
+    /// Косметика этой страницы, если нужно искать общие правила по её классам.
+    generic: Option<Cosmetic>,
 }
 
 pub struct App {
-    main: HWND,
-    data_dir: PathBuf,
+    pub(crate) main: HWND,
+    pub(crate) data_dir: PathBuf,
     hidden: bool,
-    storage: Storage,
-    tabs: Tabs,
+    pub(crate) storage: Storage,
+    pub(crate) tabs: Tabs,
     views: HashMap<TabId, View>,
     /// Когда вкладку последний раз видели.
     seen: HashMap<TabId, Instant>,
-    env: Option<ICoreWebView2Environment>,
+    pub(crate) env: Option<ICoreWebView2Environment>,
     /// Окно панели: лежит под страницами и занимает всё окно.
     ui_host: HWND,
-    ui: Option<ICoreWebView2Controller>,
+    pub(crate) ui: Option<ICoreWebView2Controller>,
     /// Сколько панель занимает слева, сверху, справа и снизу, в пикселях экрана.
-    insets: Option<[i32; 4]>,
-    settings: Settings,
-    settings_open: bool,
+    pub(crate) insets: Option<[i32; 4]>,
+    pub(crate) settings: Settings,
+    /// Боковая панель: настройки или блокировщик. Живёт, только пока открыта.
+    pub(crate) panel: Option<PanelKind>,
+    pub(crate) side: Option<Side>,
     /// Панель сейчас на всё окно, а не полоской сверху.
     ui_whole: bool,
-    ui_ready: bool,
-    blocker: Option<Rc<Blocker>>,
-    loading_blocker: Option<std::thread::JoinHandle<Blocker>>,
-    exceptions: Exceptions,
+    pub(crate) ui_ready: bool,
+    pub(crate) filtering: SharedFiltering,
+    /// Списки разбираются и обновляются в отдельном потоке.
+    pub(crate) building: Option<std::thread::JoinHandle<(Blocker, String)>>,
+    pub(crate) loaded_lists: Vec<usize>,
+    pub(crate) update_status: String,
+    pub(crate) custom_rules: String,
+    pub(crate) reload_after_build: bool,
+    pub(crate) shown_log: u64,
     limits: Limits,
-    notice: String,
+    pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
     session_changed: bool,
-    ui_changed: bool,
+    pub(crate) ui_changed: bool,
     shown_blocked: u32,
     ticks: u64,
-    generation: u32,
+    pub(crate) generation: u32,
 }
 
 fn memory_mb() -> u64 {
@@ -148,7 +173,8 @@ impl App {
         let mut tabs = storage.load_session().map_err(db)?;
         let crashed = storage.setting("clean_exit").map_err(db)?.as_deref() == Some("0");
         storage.set_setting("clean_exit", "0").map_err(db)?;
-        let exceptions = storage.exceptions().map_err(db)?;
+        let sites = storage.site_levels().map_err(db)?;
+        let custom_rules = storage.setting("custom_rules").map_err(db)?.unwrap_or_default();
         let settings = Settings::load(&storage).map_err(db)?;
         let mut hold = crashed && tabs.get(tabs.active()).is_some_and(|t| !t.url.is_empty());
         let mut session_changed = false;
@@ -162,10 +188,15 @@ impl App {
             limits.sleep_after = Duration::from_secs(sleep);
             limits.unload_after = Duration::from_secs(unload);
         }
+        let filtering = Filtering {
+            policy: Policy::new(settings.level, sites),
+            mine: Rules::new(&custom_rules),
+            ..Filtering::default()
+        };
         // Списки разбираются, пока запускается WebView2.
-        let loading_blocker = std::thread::spawn(|| {
-            Blocker::new([include_str!("../../../data/easylist.txt"), include_str!("../../../data/easyprivacy.txt")])
-        });
+        let loaded_lists = filtering::wanted(&settings, &filtering.policy);
+        let (dir, lists) = (data_dir.clone(), loaded_lists.clone());
+        let building = std::thread::spawn(move || (filtering::load(&dir, &lists), String::new()));
         Ok(Self {
             main,
             data_dir,
@@ -179,12 +210,17 @@ impl App {
             ui: None,
             insets: None,
             settings,
-            settings_open: false,
+            panel: None,
+            side: None,
             ui_whole: false,
             ui_ready: false,
-            blocker: None,
-            loading_blocker: Some(loading_blocker),
-            exceptions: Rc::new(std::cell::RefCell::new(exceptions)),
+            filtering: Rc::new(std::cell::RefCell::new(filtering)),
+            building: Some(building),
+            loaded_lists,
+            update_status: String::new(),
+            custom_rules,
+            reload_after_build: false,
+            shown_log: 0,
             limits,
             notice: if hold { "Был сбой. Нажмите на вкладку, чтобы загрузить".into() } else { String::new() },
             hold,
@@ -233,7 +269,7 @@ impl App {
         match msg {
             Msg::EnvReady(Some(env)) => {
                 self.env = Some(env.clone());
-                self.blocker = self.loading_blocker.take().and_then(|t| t.join().ok()).map(Rc::new);
+                self.finish_build();
                 let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(|code, ctrl| {
                     post(Msg::UiReady(code.ok().and(ctrl)));
                     Ok(())
@@ -244,7 +280,7 @@ impl App {
             }
             Msg::EnvReady(None) => self.fail("Не найден или не запустился WebView2 Runtime"),
             Msg::UiReady(Some(ctrl)) => {
-                if unsafe { self.setup_ui(&ctrl) }.is_err() {
+                if unsafe { self.setup_view(&ctrl, From::Strip) }.is_err() {
                     return self.fail("Не удалось создать панель");
                 }
                 self.ui = Some(ctrl);
@@ -269,7 +305,9 @@ impl App {
             Msg::NewWindow { opener, url, background, args, deferral } => self.new_window(opener, url, background, (args, deferral)),
             Msg::FormChecked(id, gen, dirty) => self.sleep(id, gen, dirty),
             Msg::Command(c) => self.command(c),
-            Msg::FromUi(v) => self.from_ui(&v),
+            Msg::FromUi(from, v) => self.from_ui(from, &v),
+            Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
+            Msg::Classes(id, gen, json) => self.hide_generic(id, gen, &json),
             Msg::External(url) => {
                 if let Some(url) = address::resolve(&url, address::DEFAULT_SEARCH) {
                     self.leave_active();
@@ -297,6 +335,7 @@ impl App {
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
             Msg::Quit => {
                 self.save_on_exit();
+                self.destroy_side();
                 for c in self.controllers() {
                     unsafe {
                         let _ = c.Close();
@@ -314,17 +353,17 @@ impl App {
         self.flush_ui();
     }
 
-    /// Панель растягивается на всё окно только ради боковых вкладок и настроек: её площадь стоит
+    /// Панель растягивается на всё окно только ради боковых вкладок: её площадь стоит
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
-        self.settings.tabs != TabsAt::Top || self.settings_open
+        self.settings.tabs != TabsAt::Top
     }
 
     fn controllers(&self) -> Vec<ICoreWebView2Controller> {
-        self.views.values().filter_map(|v| v.ctrl.as_ref().map(|c| c.0.clone())).chain(self.ui.clone()).collect()
+        self.views.values().filter_map(|v| v.ctrl.as_ref().map(|c| c.0.clone())).chain(self.ui.clone()).chain(self.side.as_ref().and_then(|s| s.ctrl.clone())).collect()
     }
 
-    unsafe fn setup_ui(&self, ctrl: &ICoreWebView2Controller) -> windows::core::Result<()> {
+    pub(crate) unsafe fn setup_view(&self, ctrl: &ICoreWebView2Controller, from: From) -> windows::core::Result<()> {
         let core = ctrl.CoreWebView2()?;
         let settings = core.Settings()?;
         settings.SetAreDefaultContextMenusEnabled(false)?;
@@ -335,17 +374,17 @@ impl App {
         page::hotkeys(ctrl, true)?;
         let mut token = 0;
         core.add_WebMessageReceived(
-            &WebMessageReceivedEventHandler::create(Box::new(|_, args| {
+            &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     if let Ok(v) = serde_json::from_str(&text(|p| args.WebMessageAsJson(p))) {
-                        post(Msg::FromUi(v));
+                        post(Msg::FromUi(from, v));
                     }
                 }
                 Ok(())
             })),
             &mut token,
         )?;
-        // Панель никуда не уходит: только вшитая страница.
+        // Интерфейс никуда не уходит: только вшитая страница.
         core.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(|_, args| {
                 if let Some(args) = args {
@@ -365,11 +404,15 @@ impl App {
             })),
             &mut token,
         )?;
-        core.NavigateToString(&HSTRING::from(UI_HTML))
+        let html = match from {
+            From::Strip => UI_HTML.to_string(),
+            From::Side => UI_HTML.replacen("<html lang=\"ru\"", "<html lang=\"ru\" data-view=\"side\"", 1),
+        };
+        core.NavigateToString(&HSTRING::from(html))
     }
 
     /// Всё окно и место для страницы. Страница занимает то, что интерфейс оставил свободным.
-    fn areas(&self) -> (RECT, RECT) {
+    pub(crate) fn areas(&self) -> (RECT, RECT) {
         let mut r = RECT::default();
         unsafe {
             let _ = GetClientRect(self.main, &mut r);
@@ -385,7 +428,7 @@ impl App {
         (r, page)
     }
 
-    fn layout(&mut self) {
+    pub(crate) fn layout(&mut self) {
         // В свёрнутом виде ничего не рисуем: WebView2 тогда тратит меньше.
         let shown = !unsafe { IsIconic(self.main) }.as_bool();
         let (all, rest) = self.areas();
@@ -406,6 +449,7 @@ impl App {
                 let _ = ctrl.SetIsVisible(shown);
             }
         }
+        self.layout_side(shown);
     }
 
     /// WebView2 кладёт окно новой страницы под уже созданные, поэтому панель опускаем обратно.
@@ -434,7 +478,7 @@ impl App {
     }
 
     /// Тема общая для профиля: её видят и панель, и сайты (prefers-color-scheme).
-    fn apply_theme(&self) {
+    pub(crate) fn apply_theme(&self) {
         self.apply_title_bar();
         let scheme = match self.settings.theme {
             Theme::System => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
@@ -446,29 +490,6 @@ impl App {
             unsafe {
                 let _ = profile.SetPreferredColorScheme(scheme);
             }
-        }
-    }
-
-    fn set_setting(&mut self, key: &str, value: &str) {
-        match self.settings.set(&self.storage, key, value) {
-            Ok(true) => self.apply_theme(),
-            Ok(false) => {}
-            Err(_) => self.notice = "Не удалось сохранить настройку".into(),
-        }
-        self.ui_changed = true;
-    }
-
-    fn toggle_settings(&mut self) {
-        self.settings_open = !self.settings_open;
-        self.ui_changed = true;
-        if self.settings_open {
-            if let Some(ui) = &self.ui {
-                unsafe {
-                    let _ = ui.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
-                }
-            }
-        } else {
-            self.focus_page();
         }
     }
 
@@ -526,6 +547,7 @@ impl App {
                 zoom: 100,
                 downloads: 0,
                 dirty_form: false,
+                generic: None,
             },
         );
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |code, ctrl| {
@@ -540,7 +562,7 @@ impl App {
 
     fn created(&mut self, id: TabId, gen: u32, ctrl: Option<ICoreWebView2Controller>) {
         let current = self.views.get(&id).is_some_and(|v| v.gen == gen);
-        let (Some(env), Some(blocker)) = (self.env.clone(), self.blocker.clone()) else { return };
+        let Some(env) = self.env.clone() else { return };
         if !current {
             // Вкладку закрыли, пока страница создавалась.
             if let Some(c) = ctrl {
@@ -550,7 +572,7 @@ impl App {
             }
             return;
         }
-        let exceptions = self.exceptions.clone();
+        let filtering = self.filtering.clone();
         let active = self.tabs.active() == id;
         let (_, rest) = self.areas();
         let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
@@ -559,7 +581,7 @@ impl App {
         let shared = view.shared.clone();
         let result = ctrl.ok_or_else(windows::core::Error::empty).and_then(|ctrl| unsafe {
             let core = ctrl.CoreWebView2()?;
-            page::wire(&ctrl, &core, &env, id, gen, blocker, shared, exceptions)?;
+            page::wire(&ctrl, &core, &env, id, gen, shared, filtering)?;
             ctrl.SetBounds(rest)?;
             ctrl.SetIsVisible(active)?;
             Ok((ctrl, core))
@@ -612,9 +634,15 @@ impl App {
     }
 
     fn page_event(&mut self, id: TabId, event: PageEvent) {
+        match event {
+            PageEvent::Content => return self.hide_specific(id),
+            PageEvent::Parsed => return self.collect_classes(id),
+            _ => {}
+        }
         let Some(view) = self.views.get_mut(&id) else { return };
         self.ui_changed = true;
         match event {
+            PageEvent::Content | PageEvent::Parsed => {}
             PageEvent::Loading(on) => {
                 view.loading = on;
                 if on {
@@ -658,8 +686,50 @@ impl App {
         }
     }
 
+    /// Скрывает рекламные блоки по правилам, написанным для этого сайта.
+    fn hide_specific(&mut self, id: TabId) {
+        let Some(view) = self.views.get_mut(&id) else { return };
+        view.generic = None;
+        let url = view.shared.url.borrow().clone();
+        let filtering = self.filtering.borrow();
+        let Some(blocker) = &filtering.blocker else { return };
+        let cosmetic = blocker.cosmetic(filtering.mine.as_ref(), &url, filtering.level(&url));
+        if let Some((_, core)) = &view.ctrl {
+            hide(core, &cosmetic.selectors);
+        }
+        view.generic = cosmetic.generic.then_some(cosmetic);
+    }
+
+    /// Максимальный уровень: общие правила подбираются по тому, что есть на странице.
+    fn collect_classes(&self, id: TabId) {
+        let Some(view) = self.views.get(&id).filter(|v| v.generic.is_some()) else { return };
+        let Some((_, core)) = &view.ctrl else { return };
+        let gen = view.gen;
+        let js = w!("(() => { const c = new Set(), i = new Set(); for (const e of document.querySelectorAll('[class],[id]')) { e.classList.forEach(x => c.add(x)); if (e.id) i.add(e.id) } return [[...c].slice(0, 5000), [...i].slice(0, 5000)] })()");
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
+            post(Msg::Classes(id, gen, result));
+            Ok(())
+        }));
+        unsafe {
+            let _ = core.ExecuteScript(js, &handler);
+        }
+    }
+
+    fn hide_generic(&mut self, id: TabId, gen: u32, json: &str) {
+        let Some(view) = self.views.get(&id).filter(|v| v.gen == gen) else { return };
+        let (Some((_, core)), Some(cosmetic)) = (&view.ctrl, &view.generic) else { return };
+        let Ok((classes, ids)) = serde_json::from_str::<(Vec<String>, Vec<String>)>(json) else { return };
+        let filtering = self.filtering.borrow();
+        let Some(blocker) = &filtering.blocker else { return };
+        let level = filtering.level(&view.shared.url.borrow());
+        hide(core, &blocker.generic(filtering.mine.as_ref(), &classes, &ids, cosmetic, level));
+    }
+
     fn new_window(&mut self, opener: TabId, url: String, background: bool, popup: Popup) {
-        if self.tabs.get(opener).is_none() || self.env.is_none() {
+        let source = self.tabs.get(opener).map(|t| t.url.clone()).unwrap_or_default();
+        // Рекламное всплывающее окно не открываем вовсе.
+        let blocked = self.filtering.borrow_mut().check(&url, &source, "subdocument");
+        if blocked || self.tabs.get(opener).is_none() || self.env.is_none() {
             unsafe {
                 let _ = popup.1.Complete();
             }
@@ -695,14 +765,14 @@ impl App {
         }
     }
 
-    fn activate(&mut self, id: TabId) {
+    pub(crate) fn activate(&mut self, id: TabId) {
         self.leave_active();
         if self.tabs.activate(id) {
             self.switched();
         }
     }
 
-    fn close(&mut self, id: TabId) {
+    pub(crate) fn close(&mut self, id: TabId) {
         let was_active = self.tabs.active() == id;
         if self.tabs.close(id) {
             self.destroy(id);
@@ -715,7 +785,7 @@ impl App {
         }
     }
 
-    fn navigate(&mut self, input: &str) {
+    pub(crate) fn navigate(&mut self, input: &str) {
         let Some(url) = address::resolve(input, address::DEFAULT_SEARCH) else { return };
         let id = self.tabs.active();
         if let Some(t) = self.tabs.get_mut(id) {
@@ -736,11 +806,11 @@ impl App {
         self.focus_page();
     }
 
-    fn active_core(&self) -> Option<ICoreWebView2> {
+    pub(crate) fn active_core(&self) -> Option<ICoreWebView2> {
         self.views.get(&self.tabs.active())?.ctrl.as_ref().map(|c| c.1.clone())
     }
 
-    fn command(&mut self, c: Command) {
+    pub(crate) fn command(&mut self, c: Command) {
         match c {
             Command::New => {
                 self.leave_active();
@@ -777,7 +847,7 @@ impl App {
                     }
                 }
             }
-            Command::Settings => self.toggle_settings(),
+            Command::Settings => self.toggle_panel(PanelKind::Settings),
             Command::Downloads => {
                 if let Some(c) = self.active_core().and_then(|c| c.cast::<ICoreWebView2_9>().ok()) {
                     unsafe {
@@ -788,68 +858,14 @@ impl App {
         }
     }
 
-    fn from_ui(&mut self, v: &Value) {
-        let id = v["id"].as_u64().unwrap_or(0) as TabId;
-        match v["cmd"].as_str().unwrap_or("") {
-            "ready" => {
-                self.ui_ready = true;
-                self.ui_changed = true;
-                if self.tabs.get(self.tabs.active()).is_some_and(|t| t.url.is_empty()) {
-                    self.focus_address();
-                }
-            }
-            "activate" => self.activate(id),
-            "close" => self.close(id),
-            "new" => self.command(Command::New),
-            "navigate" => self.navigate(v["text"].as_str().unwrap_or("")),
-            "reload" => self.command(Command::Reload),
-            "print" => self.command(Command::Print),
-            "downloads" => self.command(Command::Downloads),
-            "focusPage" => self.focus_page(),
-            "settings" => self.toggle_settings(),
-            "set" => self.set_setting(v["key"].as_str().unwrap_or(""), v["value"].as_str().unwrap_or("")),
-            "insets" => {
-                // Размеры приходят в CSS-пикселях вместе с их масштабом.
-                let scale = v["scale"].as_f64().filter(|s| (0.5..=8.0).contains(s)).unwrap_or(1.0);
-                let side = |i: usize| (v["sides"][i].as_f64().unwrap_or(0.0).max(0.0) * scale).round() as i32;
-                self.insets = Some([side(0), side(1), side(2), side(3)]);
-                self.layout();
-            }
-            "toggleBlocker" => self.toggle_blocker(),
-            cmd => {
-                let Some(core) = self.active_core() else { return };
-                unsafe {
-                    let _ = match cmd {
-                        "back" => core.GoBack(),
-                        "forward" => core.GoForward(),
-                        "stop" => core.Stop(),
-                        "zoomReset" => match self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()) {
-                            Some((c, _)) => c.SetZoomFactor(1.0),
-                            None => Ok(()),
-                        },
-                        _ => Ok(()),
-                    };
-                }
-            }
+    pub(crate) fn reset_zoom(&self) -> windows::core::Result<()> {
+        match self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()) {
+            Some((c, _)) => unsafe { c.SetZoomFactor(1.0) },
+            None => Ok(()),
         }
     }
 
-    fn toggle_blocker(&mut self) {
-        let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) else { return };
-        let off = !self.exceptions.borrow().contains(&host);
-        if self.storage.set_exception(&host, off).is_err() {
-            self.notice = "Не удалось сохранить настройку".into();
-        }
-        if off {
-            self.exceptions.borrow_mut().insert(host);
-        } else {
-            self.exceptions.borrow_mut().remove(&host);
-        }
-        self.ui_changed = true;
-        self.command(Command::Reload);
-    }
-
-    fn focus_page(&mut self) {
+    pub(crate) fn focus_page(&mut self) {
         // Без страницы фокус берёт панель, иначе горячие клавиши не работают.
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
         if let Some(c) = page.or(self.ui.as_ref()) {
@@ -859,7 +875,7 @@ impl App {
         }
     }
 
-    fn focus_address(&mut self) {
+    pub(crate) fn focus_address(&mut self) {
         let Some(ui) = self.ui.clone().filter(|_| self.ui_ready) else { return };
         // Сначала состояние, чтобы в поле уже был адрес этой вкладки.
         self.ui_changed = true;
@@ -895,7 +911,7 @@ impl App {
         let view = self.views.get(&active);
         let tab = self.tabs.get(active);
         self.shown_blocked = view.map_or(0, |v| v.shared.blocked.get());
-        let protected = tab.and_then(|t| host_of(&t.url)).map(|h| !self.exceptions.borrow().contains(&h));
+        let protected = tab.and_then(|t| host_of(&t.url)).map(|h| self.filtering.borrow().policy.level(&h) != Level::Off);
         let state = json!({
             "tabs": tabs,
             "active": active,
@@ -907,7 +923,7 @@ impl App {
             "notice": self.notice,
             "tabsAt": self.settings.tabs.name(),
             "theme": self.settings.theme.name(),
-            "settingsOpen": self.settings_open,
+            "panel": self.panel.map(PanelKind::name),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
@@ -916,6 +932,7 @@ impl App {
             }
             let _ = SetWindowTextW(self.main, &HSTRING::from(title.map_or("miniweb".into(), |t| format!("{t} — miniweb"))));
         }
+        self.post_side(state);
     }
 
     fn tick(&mut self) {
@@ -932,6 +949,16 @@ impl App {
                     self.ui_changed = true;
                 }
             }
+        }
+        if self.building.as_ref().is_some_and(|b| b.is_finished()) {
+            self.finish_build();
+        }
+        if self.panel == Some(PanelKind::Blocker) && self.filtering.borrow().log_version != self.shown_log {
+            self.ui_changed = true;
+        }
+        // Списки обновляются тихо: через минуту после запуска и раз в час проверяем возраст.
+        if !self.hidden && self.settings.auto_update == Switch::On && self.ticks % 3600 == 60 && filtering::stale(&self.data_dir, &self.loaded_lists) {
+            self.rebuild(true);
         }
         if self.ticks % 10 == 0 {
             self.manage_memory();
@@ -1062,6 +1089,20 @@ fn system_is_dark() -> bool {
         let _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size));
     }
     light == 0
+}
+
+/// Прячет элементы отдельной таблицей стилей: её не запрещает CSP сайта.
+fn hide(core: &ICoreWebView2, selectors: &[String]) {
+    if selectors.is_empty() {
+        return;
+    }
+    let js = format!(
+        "(() => {{ const s = new CSSStyleSheet(); for (const x of {}) {{ try {{ s.insertRule(x + '{{display:none!important}}', s.cssRules.length) }} catch {{}} }} document.adoptedStyleSheets = [...document.adoptedStyleSheets, s] }})()",
+        json!(selectors)
+    );
+    unsafe {
+        let _ = core.ExecuteScript(&HSTRING::from(js), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
+    }
 }
 
 /// Адрес извне занимает пустую активную вкладку или открывается в новой.

@@ -1,7 +1,9 @@
 #![windows_subsystem = "windows"]
 //! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
 mod app;
+mod filtering;
 mod page;
+mod panel;
 
 use app::{App, Msg};
 use std::cell::{Cell, RefCell};
