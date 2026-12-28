@@ -66,10 +66,19 @@ pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Shar
 
 /// Готовит новую страницу и переходит по адресу, когда скрипты уже на месте.
 pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, then: Then) {
-    for host in PREPARED {
-        inject(core, shared, filtering, &format!("https://{host}/"), None);
-    }
-    inject(core, shared, filtering, url, Some(then));
+    let (page, shared, filtering, url) = (core.clone(), shared.clone(), filtering.clone(), url.to_string());
+    let next = move || unsafe {
+        for host in PREPARED {
+            inject(&page, &shared, &filtering, &format!("https://{host}/"), None);
+        }
+        inject(&page, &shared, &filtering, &url, Some(then));
+    };
+    // Слежение за формой входа должно стоять до первого перехода.
+    let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+        next();
+        Ok(())
+    }));
+    let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("capture.js")), &handler);
 }
 
 pub type SharedFiltering = Rc<RefCell<Filtering>>;
@@ -220,14 +229,26 @@ pub unsafe fn wire(
 ) -> Result<()> {
     let send = move |e: PageEvent| post(Msg::Page(id, gen, e));
     let settings = core.Settings()?;
-    // Сайт не должен иметь никакой связи с программой.
-    settings.SetIsWebMessageEnabled(false)?;
+    // От сайта принимаются только сведения о форме входа: отдельный обработчик ниже, команд он не выполняет.
+    settings.SetIsWebMessageEnabled(true)?;
     settings.SetAreHostObjectsAllowed(false)?;
     // Пароли храним и подставляем только сами.
     if let Ok(s) = settings.cast::<ICoreWebView2Settings4>() {
         s.SetIsPasswordAutosaveEnabled(false)?;
     }
     hotkeys(ctrl, false)?;
+    let mut message = 0;
+    core.add_WebMessageReceived(
+        &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let json = text(|p| args.WebMessageAsJson(p));
+            if json.len() <= 4096 {
+                post(Msg::PageForm(id, gen, text(|p| args.Source(p)), json));
+            }
+            Ok(())
+        })),
+        &mut message,
+    )?;
     let mut focus = 0;
     ctrl.add_GotFocus(
         &FocusChangedEventHandler::create(Box::new(|_, _| {

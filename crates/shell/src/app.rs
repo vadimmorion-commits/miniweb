@@ -104,6 +104,8 @@ pub enum Msg {
     ClearClipboard,
     /// Что ответил скрипт заполнения формы.
     Filled(String),
+    /// Страница сообщает о форме входа: вкладка, поколение, адрес отправителя, сообщение.
+    PageForm(TabId, u32, String, String),
     EdgeHover,
     HoverCheck,
     SystemTheme,
@@ -381,6 +383,11 @@ impl App {
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
             Msg::Filled(result) => self.filled(&result),
+            Msg::PageForm(id, gen, source, json) => {
+                if self.views.get(&id).is_some_and(|v| v.gen == gen) {
+                    self.page_form(id, &source, &json);
+                }
+            }
             Msg::ClosePanel => {
                 if let Some(kind) = self.panel {
                     self.toggle_panel(kind);
@@ -1024,7 +1031,11 @@ impl App {
     }
 
     pub(crate) fn active_core(&self) -> Option<ICoreWebView2> {
-        self.views.get(&self.tabs.active())?.ctrl.as_ref().map(|c| c.1.clone())
+        self.core_of(self.tabs.active())
+    }
+
+    pub(crate) fn core_of(&self, id: TabId) -> Option<ICoreWebView2> {
+        self.views.get(&id)?.ctrl.as_ref().map(|c| c.1.clone())
     }
 
     pub(crate) fn command(&mut self, c: Command) {
@@ -1162,6 +1173,7 @@ impl App {
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
             "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
+            "offer": self.offer_state(),
             "panel": self.panel.map(PanelKind::name),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());

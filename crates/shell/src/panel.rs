@@ -170,6 +170,8 @@ impl App {
             .collect();
         state["level"] = json!(self.settings.level.name());
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
+        state["autofill"] = json!(self.settings.autofill.name() == "on");
+        state["offerSave"] = json!(self.settings.offer_save == Switch::On);
         state["lists"] = json!(lists);
         state["status"] = json!(self.update_status);
         state["building"] = json!(self.building.is_some());
@@ -340,6 +342,8 @@ impl App {
                     }
                 }
             },
+            // Ответ на «сохранить пароль?» приходит из верхней панели.
+            "offer" if from == From::Strip => self.answer_offer(word("answer")),
             cmd if cmd.starts_with("pw") => {
                 if from == From::Side {
                     self.password_command(cmd, v);

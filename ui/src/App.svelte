@@ -15,12 +15,13 @@
     theme: 'system' | 'light' | 'dark'
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | null
     keys: number
+    offer: { site: string; username: string; update: boolean } | null
     frame: 'tabs' | 'system'
     maximized: boolean
     tabsWidth: number
   }
 
-  let s: State = $state({ tabs: [], keys: 0, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
+  let s: State = $state({ tabs: [], keys: 0, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -162,6 +163,14 @@
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
   {/if}
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
+  {#if s.offer}
+    <span class="offer" title={`${s.offer.username || 'без имени'} на ${s.offer.site}`}>
+      <span>{s.offer.update ? 'Обновить пароль' : 'Сохранить пароль'} {s.offer.username || s.offer.site}?</span>
+      <button class="yes" onclick={() => send('offer', { answer: 'save' })}>Да</button>
+      <button class="never" title="Больше не спрашивать на этом сайте" onclick={() => send('offer', { answer: 'never' })}>Никогда</button>
+      <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}>✕</button>
+    </span>
+  {/if}
   {#if s.zoom !== 100}
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
   {/if}
@@ -355,6 +364,21 @@
   .notice {
     color: var(--warning);
     white-space: nowrap;
+  }
+  .offer {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    padding-left: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .offer > span {
+    max-width: 260px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
   .shield.off {
     color: var(--danger);

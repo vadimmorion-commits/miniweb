@@ -1,4 +1,4 @@
-(([origin, username, password]) => {
+(([origin, username, password, auto]) => {
   // self.origin у изолированной страницы (CSP sandbox) равен "null", хотя адрес тот же.
   if (location.origin !== origin || self.origin !== origin) return 'origin'
   const visible = (e) => !e.disabled && !e.readOnly && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
@@ -15,7 +15,9 @@
   // Без поля пароля (вход в два шага) берём только явное поле имени.
   const login = texts.find((e) => e.autocomplete.includes('username')) ??
     (secret ? texts.at(-1) : texts.find((e) => e.type === 'email' || /user|login|email/i.test(e.name + ' ' + e.id)))
-  if (login && username) set(login, username)
-  if (secret) set(secret, password)
+  // Сам по себе не переписывает то, что уже набрано.
+  if (auto && secret?.value) return 'typed'
+  if (login && username && !(auto && login.value)) set(login, username)
+  if (secret && !(auto && login?.value && username && login.value !== username)) set(secret, password)
   return secret ? 'ok' : login && username ? 'user' : 'none'
 })

@@ -3,7 +3,9 @@ use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::{post, vault, WM_VERIFIED};
 use miniweb_core::passwords::{fits, origin, parse_csv};
+use miniweb_core::settings::{Autofill, Switch};
 use miniweb_core::storage::Login;
+use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use std::collections::hash_map::{Entry, HashMap};
 use webview2_com::ExecuteScriptCompletedHandler;
@@ -24,8 +26,19 @@ pub enum After {
     Copy(i64),
 }
 
+/// Что предложено сохранить после входа на сайт.
+pub struct Offer {
+    origin: String,
+    username: String,
+    password: String,
+    update: bool,
+}
+
 #[derive(Default)]
 pub struct Secrets {
+    offer: Option<Offer>,
+    /// Имя с первого шага входа: вкладка, сайт, имя.
+    typed: Option<(TabId, String, String)>,
     /// Записи без паролей.
     pub logins: Vec<Login>,
     pub status: String,
@@ -71,7 +84,99 @@ impl App {
             .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
             .collect();
         let need = self.secrets.pending.map(|_| if self.master().is_some() { "enter" } else { "new" });
-        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need })
+        let site = page.as_deref().map(|p| self.stored(&format!("autofill:{p}"))).unwrap_or_default();
+        let no_save = page.as_deref().is_some_and(|p| self.stored(&format!("nosave:{p}")) == "1");
+        json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need, "siteAutofill": site, "noSave": no_save })
+    }
+
+    fn stored(&self, key: &str) -> String {
+        self.storage.setting(key).ok().flatten().unwrap_or_default()
+    }
+
+    fn store(&mut self, key: &str, value: &str) {
+        if self.storage.set_setting(key, value).is_err() {
+            self.secrets.status = "Не удалось сохранить настройку".into();
+        }
+        self.ui_changed = true;
+    }
+
+    /// Предложение сохранить пароль для верхней панели: без самого пароля.
+    pub(crate) fn offer_state(&self) -> Value {
+        match &self.secrets.offer {
+            Some(o) => json!({ "site": o.origin.replace("https://", ""), "username": o.username, "update": o.update }),
+            None => Value::Null,
+        }
+    }
+
+    /// Сообщение страницы о форме входа. Сайт берётся из адреса отправителя.
+    pub(crate) fn page_form(&mut self, id: TabId, source: &str, json: &str) {
+        let (Some(site), Ok(v)) = (origin(source), serde_json::from_str::<Value>(json)) else { return };
+        match v["miniweb"].as_str() {
+            Some("form") => self.fill_by_itself(id, &site),
+            Some("login") => self.offer(id, site, v["u"].as_str().unwrap_or(""), v["p"].as_str().unwrap_or("")),
+            _ => {}
+        }
+    }
+
+    /// Подставляет без нажатия, только когда это включено и запись для сайта ровно одна.
+    fn fill_by_itself(&mut self, id: TabId, site: &str) {
+        let enabled = match self.stored(&format!("autofill:{site}")).as_str() {
+            "on" => true,
+            "off" => false,
+            _ => self.settings.autofill == Autofill::On,
+        };
+        let mut fitting = self.secrets.logins.iter().filter(|l| fits(&l.origin, site));
+        let (true, Some(login), None) = (enabled, fitting.next(), fitting.next()) else { return };
+        let (Some(core), Some(password)) = (self.core_of(id), self.password(login.id)) else { return };
+        let script = vault::fill_script(site, &login.username, &password, true);
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe {
+            let _ = core.ExecuteScript(&HSTRING::from(script), &handler);
+        }
+    }
+
+    fn offer(&mut self, id: TabId, site: String, username: &str, password: &str) {
+        if self.settings.offer_save != Switch::On || self.stored(&format!("nosave:{site}")) == "1" {
+            return;
+        }
+        if password.is_empty() {
+            self.secrets.typed = Some((id, site, username.to_string()));
+            return;
+        }
+        let same_site: Vec<Login> = self.secrets.logins.iter().filter(|l| fits(&l.origin, &site)).cloned().collect();
+        let username = match (&self.secrets.typed, &same_site[..]) {
+            _ if !username.is_empty() => username.to_string(),
+            (Some((tab, s, name)), _) if *tab == id && *s == site => name.clone(),
+            (_, [only]) => only.username.clone(),
+            _ => String::new(),
+        };
+        let known = same_site.iter().find(|l| l.username == username);
+        if known.and_then(|l| self.password(l.id)).as_deref() == Some(password) {
+            return;
+        }
+        self.secrets.offer = Some(Offer {
+            origin: known.map_or(site, |l| l.origin.clone()),
+            update: known.is_some(),
+            username,
+            password: password.to_string(),
+        });
+        self.ui_changed = true;
+    }
+
+    /// Ответ на предложение из верхней панели.
+    pub(crate) fn answer_offer(&mut self, answer: &str) {
+        let Some(o) = self.secrets.offer.take() else { return };
+        self.ui_changed = true;
+        match answer {
+            "save" => {
+                if self.keep(vec![(o.origin, o.username, o.password)]).is_none() {
+                    self.notice = "Не удалось сохранить пароль".into();
+                }
+                self.reload_logins();
+            }
+            "never" => self.store(&format!("nosave:{}", o.origin), "1"),
+            _ => {}
+        }
     }
 
     fn reload_logins(&mut self) {
@@ -149,7 +254,7 @@ impl App {
             self.notice = "Не удалось расшифровать пароль".into();
             return;
         };
-        let script = vault::fill_script(&page, &login.username, &password);
+        let script = vault::fill_script(&page, &login.username, &password, false);
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, result| {
             post(Msg::Filled(result));
             Ok(())
@@ -283,6 +388,15 @@ impl App {
             "pwImport" => self.import(word("text")),
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),
+            "pwSite" | "pwNoSave" => {
+                let Some(site) = self.tabs.get(self.tabs.active()).and_then(|t| origin(&t.url)) else { return };
+                if cmd == "pwSite" {
+                    let value = Some(word("autofill")).filter(|a| ["on", "off"].contains(a)).unwrap_or("");
+                    self.store(&format!("autofill:{site}"), value);
+                } else {
+                    self.store(&format!("nosave:{site}"), if v["on"].as_bool().unwrap_or(false) { "1" } else { "0" });
+                }
+            }
             "pwShow" => self.ask(After::Show(id)),
             "pwMaster" => self.enter_master(word("password")),
             "pwCancel" => {

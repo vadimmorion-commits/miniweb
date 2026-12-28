@@ -26,6 +26,8 @@ macro_rules! choice {
 choice!(Theme { System = "system", Light = "light", Dark = "dark" });
 choice!(TabsAt { Top = "top", Left = "left", Right = "right", Hidden = "hidden" });
 choice!(Switch { On = "on", Off = "off" });
+// Пароль подставляется сам, когда открылась форма. По умолчанию только по действию пользователя.
+choice!(Autofill { Off = "off", On = "on" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });
 
@@ -60,13 +62,15 @@ pub struct Settings {
     pub auto_update: Switch,
     pub frame: Frame,
     pub tabs_width: TabsWidth,
+    pub autofill: Autofill,
+    pub offer_save: Switch,
 }
 
 impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "tabs_width"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "tabs_width", "autofill", "offer_save"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)) {
             if let Some(value) = storage.setting(key)? {
                 s.apply(key, &value);
@@ -86,6 +90,8 @@ impl Settings {
             "auto_update" => put(&mut self.auto_update, Switch::parse(value)),
             "frame" => put(&mut self.frame, Frame::parse(value)),
             "tabs_width" => put(&mut self.tabs_width, TabsWidth::parse(value)),
+            "autofill" => put(&mut self.autofill, Autofill::parse(value)),
+            "offer_save" => put(&mut self.offer_save, Switch::parse(value)),
             _ => match LISTS.iter().position(|l| l.id == key) {
                 Some(i) => put(&mut self.lists[i], Switch::parse(value)),
                 None => false,

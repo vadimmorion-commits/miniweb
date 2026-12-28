@@ -134,6 +134,7 @@ pub fn clear(hwnd: HWND, number: u32) -> bool {
 }
 
 /// Скрипт заполнения для главной рамки. Сайт проверяется ещё раз уже внутри страницы.
-pub fn fill_script(origin: &str, username: &str, password: &str) -> String {
-    format!("{}({})", include_str!("fill.js"), serde_json::json!([origin, username, password]))
+/// `auto`: без действия пользователя, поэтому набранное не трогаем.
+pub fn fill_script(origin: &str, username: &str, password: &str, auto: bool) -> String {
+    format!("{}({})", include_str!("fill.js"), serde_json::json!([origin, username, password, auto]))
 }

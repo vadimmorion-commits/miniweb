@@ -5,7 +5,9 @@
   type Login = { id: number; origin: string; username: string; here: boolean }
   type State = {
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords'
-    passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null }
+    passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean }
+    autofill: boolean
+    offerSave: boolean
     tabs: { id: number; title: string; url: string; icon: string }[]
     active: number
     theme: string
@@ -179,6 +181,15 @@
     {#if s.passwords?.pageOrigin}
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
       {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
+      {#if here.length > 1}<p>Записей несколько: сами не подставляются, выберите нужную.</p>{/if}
+      <label class="pick">Подставлять сам на этом сайте
+        <select id="pw-autofill" value={s.passwords.siteAutofill} onchange={(e) => send('pwSite', { autofill: e.currentTarget.value })}>
+          <option value="">Как в настройках</option>
+          <option value="on">Да</option>
+          <option value="off">Нет</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="pw-nosave" checked={s.passwords.noSave} onchange={(e) => send('pwNoSave', { on: e.currentTarget.checked })} />Не предлагать сохранять здесь</label>
     {/if}
     {#if logins.length > here.length}
       <h3>Остальные</h3>
@@ -230,6 +241,11 @@
       <legend>Свои правила</legend>
       <textarea rows="5" spellcheck="false" placeholder={'||реклама.пример^\n@@||разрешить.пример^'} value={typed ?? s.rules} oninput={(e) => (typed = e.currentTarget.value)}></textarea>
       <button class="wide" id="save-rules" onclick={saveRules}>Сохранить</button>
+    </fieldset>
+    <fieldset>
+      <legend>Пароли</legend>
+      <label><input type="checkbox" id="autofill" checked={s.autofill} onchange={(e) => set('autofill', e.currentTarget.checked ? 'on' : 'off')} />Подставлять самим, если пароль на сайте один</label>
+      <label><input type="checkbox" id="offer-save" checked={s.offerSave} onchange={(e) => set('offer_save', e.currentTarget.checked ? 'on' : 'off')} />Предлагать сохранить после входа</label>
     </fieldset>
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
@@ -325,6 +341,9 @@
     border-radius: 6px;
     padding: 4px 6px;
     user-select: text;
+  }
+  .pick {
+    display: block;
   }
   .ask {
     position: sticky;
