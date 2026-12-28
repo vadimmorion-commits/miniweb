@@ -4,3 +4,4 @@ dist/
 *.log
 proto/out/
 proto/data/
+/data/

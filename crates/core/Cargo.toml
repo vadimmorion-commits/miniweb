@@ -1,0 +1,9 @@
+[package]
+name = "miniweb-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
