@@ -1,0 +1,317 @@
+//! Настройка одной страницы: события WebView2, перехват запросов, горячие клавиши.
+use crate::app::{Command, Msg, PageEvent};
+use crate::post;
+use miniweb_core::address::host_of;
+use miniweb_core::blocker::Blocker;
+use miniweb_core::tabs::TabId;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use webview2_com::*;
+use windows::core::{Interface, Result, BOOL, HSTRING, PWSTR};
+use windows::Win32::System::Com::{IStream, STREAM_SEEK_SET};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+/// То, что нужно перехватчику запросов прямо во время запроса.
+#[derive(Default)]
+pub struct Shared {
+    pub url: RefCell<String>,
+    pub blocked: Cell<u32>,
+}
+
+pub type Exceptions = Rc<RefCell<HashSet<String>>>;
+
+pub unsafe fn text(f: impl FnOnce(*mut PWSTR) -> Result<()>) -> String {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_err() {
+        return String::new();
+    }
+    take_pwstr(p)
+}
+
+fn down(key: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(key.0 as i32) < 0 }
+}
+
+/// `in_ui`: фокус на нашей панели, где встроенные клавиши страницы выключены.
+fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<Command> {
+    use Command::*;
+    let vk = VIRTUAL_KEY(vk);
+    if alt {
+        return (!ctrl && vk == VK_D).then_some(FocusAddress);
+    }
+    if !ctrl {
+        return match vk {
+            VK_F6 => Some(FocusAddress),
+            VK_F5 if in_ui => Some(Reload),
+            _ => None,
+        };
+    }
+    Some(match vk {
+        VK_T if shift => Reopen,
+        VK_T => New,
+        VK_W | VK_F4 => CloseActive,
+        VK_TAB => Step(if shift { -1 } else { 1 }),
+        VK_NEXT => Step(1),
+        VK_PRIOR => Step(-1),
+        VK_L => FocusAddress,
+        VK_J => Downloads,
+        VK_R if in_ui => Reload,
+        VK_P if in_ui => Print,
+        _ if (0x31..=0x39).contains(&vk.0) => Nth((vk.0 - 0x31) as usize),
+        _ => return None,
+    })
+}
+
+pub unsafe fn hotkeys(ctrl: &ICoreWebView2Controller, in_ui: bool) -> Result<()> {
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP;
+        args.KeyEventKind(&mut kind)?;
+        if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
+            return Ok(());
+        }
+        let mut vk = 0;
+        args.VirtualKey(&mut vk)?;
+        if let Some(cmd) = shortcut(vk as u16, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU), in_ui) {
+            args.SetHandled(true)?;
+            post(Msg::Command(cmd));
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    ctrl.add_AcceleratorKeyPressed(&handler, &mut token)
+}
+
+fn kind(c: COREWEBVIEW2_WEB_RESOURCE_CONTEXT) -> &'static str {
+    match c {
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "subdocument",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_PING => "ping",
+        _ => "other",
+    }
+}
+
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, blocker: Rc<Blocker>, shared: Rc<Shared>, exceptions: Exceptions) -> Result<()> {
+    let all = HSTRING::from("*");
+    match core.cast::<ICoreWebView2_22>() {
+        // Ловим и запросы из рамок других сайтов и воркеров.
+        Ok(c) => c.AddWebResourceRequestedFilterWithRequestSourceKinds(&all, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL)?,
+        Err(_) => core.AddWebResourceRequestedFilter(&all, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?,
+    }
+    let env = env.clone();
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let url = text(|p| args.Request()?.Uri(p));
+        let mut ctx = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_OTHER;
+        args.ResourceContext(&mut ctx)?;
+        let source = shared.url.borrow().clone();
+        // Переход самой вкладки на новый адрес не блокируем.
+        if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && without_fragment(&url) == without_fragment(&source) {
+            return Ok(());
+        }
+        if host_of(&source).is_some_and(|h| exceptions.borrow().contains(&h)) {
+            return Ok(());
+        }
+        if blocker.blocks(&url, &source, kind(ctx)) {
+            shared.blocked.set(shared.blocked.get() + 1);
+            let resp = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
+            args.SetResponse(&resp)?;
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    core.add_WebResourceRequested(&handler, &mut token)
+}
+
+unsafe fn read_stream(s: &IStream) -> Vec<u8> {
+    let _ = s.Seek(0, STREAM_SEEK_SET, None);
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    // Значок крупнее 64 КБ не берём: он уезжает в базу и в панель.
+    while out.len() <= 64 * 1024 {
+        let mut n = 0u32;
+        if s.Read(buf.as_mut_ptr() as _, buf.len() as u32, Some(&mut n)).is_err() || n == 0 {
+            return out;
+        }
+        out.extend_from_slice(&buf[..n as usize]);
+    }
+    Vec::new()
+}
+
+/// Подписывается на события страницы. Каждое уходит в очередь с номером вкладки и поколением.
+pub unsafe fn wire(
+    ctrl: &ICoreWebView2Controller,
+    core: &ICoreWebView2,
+    env: &ICoreWebView2Environment,
+    id: TabId,
+    gen: u32,
+    blocker: Rc<Blocker>,
+    shared: Rc<Shared>,
+    exceptions: Exceptions,
+) -> Result<()> {
+    let send = move |e: PageEvent| post(Msg::Page(id, gen, e));
+    let settings = core.Settings()?;
+    // Сайт не должен иметь никакой связи с программой.
+    settings.SetIsWebMessageEnabled(false)?;
+    settings.SetAreHostObjectsAllowed(false)?;
+    hotkeys(ctrl, false)?;
+    attach_blocker(core, env, blocker, shared.clone(), exceptions)?;
+
+    let mut token = 0;
+    let s = shared.clone();
+    core.add_NavigationStarting(
+        &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                *s.url.borrow_mut() = text(|p| args.Uri(p));
+                s.blocked.set(0);
+                send(PageEvent::Loading(true));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    let s = shared.clone();
+    core.add_SourceChanged(
+        &SourceChangedEventHandler::create(Box::new(move |core, _| {
+            if let Some(core) = core {
+                let url = text(|p| core.Source(p));
+                s.url.borrow_mut().clone_from(&url);
+                send(PageEvent::Url(url));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_NavigationCompleted(
+        &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+            send(PageEvent::Loading(false));
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_DocumentTitleChanged(
+        &DocumentTitleChangedEventHandler::create(Box::new(move |core, _| {
+            if let Some(core) = core {
+                send(PageEvent::Title(text(|p| core.DocumentTitle(p))));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_HistoryChanged(
+        &HistoryChangedEventHandler::create(Box::new(move |core, _| {
+            if let Some(core) = core {
+                let (mut back, mut forward) = (BOOL::default(), BOOL::default());
+                core.CanGoBack(&mut back)?;
+                core.CanGoForward(&mut forward)?;
+                send(PageEvent::History(back.as_bool(), forward.as_bool()));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_NewWindowRequested(
+        &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            args.SetHandled(true)?;
+            let mut by_user = BOOL::default();
+            args.IsUserInitiated(&mut by_user)?;
+            // Окна, открытые страницей без щелчка пользователя, не открываем.
+            if by_user.as_bool() {
+                let background = down(VK_CONTROL) || down(VK_MBUTTON);
+                let url = text(|p| args.Uri(p));
+                post(Msg::NewWindow { opener: id, url, background, deferral: args.GetDeferral()?, args });
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_WindowCloseRequested(
+        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            send(PageEvent::CloseRequested);
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_ProcessFailed(
+        &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            args.ProcessFailedKind(&mut kind)?;
+            if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                post(Msg::EngineDied);
+            } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                send(PageEvent::Crashed);
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    ctrl.add_ZoomFactorChanged(
+        &ZoomFactorChangedEventHandler::create(Box::new(move |ctrl, _| {
+            if let Some(ctrl) = ctrl {
+                let mut zoom = 1.0;
+                ctrl.ZoomFactor(&mut zoom)?;
+                send(PageEvent::Zoom((zoom * 100.0).round() as u32));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    if let Ok(c) = core.cast::<ICoreWebView2_4>() {
+        c.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let op = args.DownloadOperation()?;
+                send(PageEvent::Download(true));
+                let mut token = 0;
+                op.add_StateChanged(
+                    &StateChangedEventHandler::create(Box::new(move |op, _| {
+                        if let Some(op) = op {
+                            let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                            op.State(&mut state)?;
+                            if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                                send(PageEvent::Download(false));
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )
+            })),
+            &mut token,
+        )?;
+    }
+    if let Ok(c) = core.cast::<ICoreWebView2_15>() {
+        c.add_FaviconChanged(
+            &FaviconChangedEventHandler::create(Box::new(move |core, _| {
+                let Some(core) = core else { return Ok(()) };
+                core.cast::<ICoreWebView2_15>()?.GetFavicon(
+                    COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                    &GetFaviconCompletedHandler::create(Box::new(move |code, stream| {
+                        let bytes = match (code, stream) {
+                            (Ok(()), Some(s)) => read_stream(&s),
+                            _ => Vec::new(),
+                        };
+                        send(PageEvent::Icon(bytes));
+                        Ok(())
+                    })),
+                )
+            })),
+            &mut token,
+        )?;
+    }
+    Ok(())
+}

@@ -1,0 +1,184 @@
+#![windows_subsystem = "windows"]
+//! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
+mod app;
+mod page;
+
+use app::{App, Msg};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static QUEUE: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
+    static MAIN: Cell<isize> = const { Cell::new(0) };
+}
+
+const WM_WAKE: u32 = WM_APP + 1;
+
+/// События WebView2 и окна не трогают состояние напрямую, а встают в очередь:
+/// так обработчик не может войти в программу, пока она занята другим событием.
+pub fn post(msg: Msg) {
+    QUEUE.with(|q| q.borrow_mut().push_back(msg));
+    let main = HWND(MAIN.get() as _);
+    unsafe {
+        let _ = PostMessageW(Some(main), WM_WAKE, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn drain() {
+    APP.with(|app| {
+        // Уже заняты (вложенный цикл сообщений): очередь разберёт внешний вызов.
+        let Ok(mut app) = app.try_borrow_mut() else { return };
+        let Some(app) = app.as_mut() else { return };
+        while let Some(msg) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+            app.handle(msg);
+        }
+    });
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        WM_WAKE => drain(),
+        WM_SIZE => post(Msg::Layout),
+        WM_MOVE => post(Msg::Moved),
+        WM_SETFOCUS => post(Msg::Focused),
+        WM_TIMER => post(Msg::Tick),
+        WM_CLOSE => post(Msg::Quit),
+        WM_DESTROY => PostQuitMessage(0),
+        WM_DPICHANGED => {
+            let r = *(l.0 as *const RECT);
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        // Выключение Windows: сохраняем сразу, очередь уже не разберётся.
+        WM_ENDSESSION if w.0 != 0 => APP.with(|app| {
+            if let Ok(mut app) = app.try_borrow_mut() {
+                if let Some(app) = app.as_mut() {
+                    app.save_on_exit();
+                }
+            }
+        }),
+        WM_COPYDATA => {
+            let data = &*(l.0 as *const COPYDATASTRUCT);
+            if !data.lpData.is_null() {
+                let bytes = std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
+                if let Ok(url) = std::str::from_utf8(bytes) {
+                    post(Msg::External(url.to_string()));
+                }
+            }
+            return LRESULT(1);
+        }
+        _ => return DefWindowProcW(hwnd, msg, w, l),
+    }
+    LRESULT(0)
+}
+
+struct Args {
+    url: Option<String>,
+    data_dir: PathBuf,
+    hidden: bool,
+    /// Сроки сна и выгрузки в секундах, для проверок.
+    timers: Option<(u64, u64)>,
+}
+
+fn args() -> Args {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None };
+    for arg in std::env::args().skip(1) {
+        if let Some(dir) = arg.strip_prefix("--data-dir=") {
+            a.data_dir = PathBuf::from(dir);
+        } else if arg == "--hidden" {
+            // Для проверок: окно не показывается и не мешает работать.
+            a.hidden = true;
+        } else if let Some(t) = arg.strip_prefix("--timers=") {
+            a.timers = t.split_once(',').and_then(|(s, u)| Some((s.parse().ok()?, u.parse().ok()?)));
+        } else if !arg.starts_with('-') {
+            a.url = Some(arg);
+        }
+    }
+    a
+}
+
+/// Второй запуск с тем же профилем передаёт адрес первому и выходит.
+unsafe fn hand_over(class: &HSTRING, url: Option<&str>) {
+    for _ in 0..50 {
+        if let Ok(other) = FindWindowW(class, PCWSTR::null()) {
+            let url = url.unwrap_or("");
+            let data = COPYDATASTRUCT { dwData: 0, cbData: url.len() as u32, lpData: url.as_ptr() as _ };
+            let mut pid = 0;
+            GetWindowThreadProcessId(other, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            SendMessageW(other, WM_COPYDATA, None, Some(LPARAM(&data as *const _ as isize)));
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
+fn fatal(text: &str) -> ! {
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("miniweb"), MB_ICONERROR);
+    }
+    std::process::exit(1)
+}
+
+fn main() {
+    let args = args();
+    if let Err(e) = std::fs::create_dir_all(&args.data_dir) {
+        fatal(&format!("Не удалось создать папку данных: {e}"));
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    args.data_dir.to_string_lossy().to_lowercase().hash(&mut hasher);
+    let class = HSTRING::from(format!("miniweb-{:x}", hasher.finish()));
+    unsafe {
+        let _mutex = CreateMutexW(None, false, &class);
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            hand_over(&class, args.url.as_deref());
+            return;
+        }
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            fatal("Не удалось запустить COM");
+        }
+        let instance: HINSTANCE = GetModuleHandleW(None).map(Into::into).unwrap_or_default();
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance,
+            lpszClassName: PCWSTR(class.as_ptr()),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            hbrBackground: windows::Win32::Graphics::Gdi::HBRUSH(windows::Win32::Graphics::Gdi::GetStockObject(windows::Win32::Graphics::Gdi::WHITE_BRUSH).0),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let Ok(main) = CreateWindowExW(Default::default(), &class, w!("miniweb"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, None, None, Some(instance), None) else {
+            fatal("Не удалось создать окно")
+        };
+        MAIN.set(main.0 as isize);
+        let app = match App::new(main, args.data_dir, args.url, args.hidden, args.timers) {
+            Ok(app) => app,
+            Err(e) => fatal(&e),
+        };
+        APP.with(|a| *a.borrow_mut() = Some(app));
+        APP.with(|a| {
+            if let Some(app) = a.borrow_mut().as_mut() {
+                app.start();
+            }
+        });
+        SetTimer(Some(main), 1, 1000, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        APP.with(|a| a.borrow_mut().take());
+    }
+}
