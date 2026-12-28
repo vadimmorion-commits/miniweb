@@ -2,8 +2,10 @@
 use crate::app::{Command, Msg, PageEvent};
 use crate::post;
 use crate::filtering::Filtering;
+use miniweb_core::address::host_of;
 use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
@@ -16,6 +18,58 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub struct Shared {
     pub url: RefCell<String>,
     pub blocked: Cell<u32>,
+    /// Скрипты, заранее заданные странице: по имени сайта, с номером регистрации.
+    scripts: RefCell<HashMap<String, Option<String>>>,
+    scripts_version: Cell<u64>,
+}
+
+/// Сайты, чьи скрипты задаются сразу: YouTube бывает и в рамках на других сайтах.
+const PREPARED: [&str; 4] = ["www.youtube.com", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com"];
+
+type Then = Box<dyn FnOnce()>;
+
+/// Задаёт скрипты для адреса и после этого вызывает `then` (обычно переход).
+pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, mut then: Option<Then>) {
+    let version = filtering.borrow().version;
+    if shared.scripts_version.replace(version) != version {
+        for id in shared.scripts.borrow_mut().drain().filter_map(|(_, id)| id) {
+            let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+        }
+    }
+    let script = host_of(url).filter(|h| !shared.scripts.borrow().contains_key(h)).map(|host| {
+        let page = format!("https://{host}/");
+        let f = filtering.borrow();
+        let body = f.blocker.as_ref().map(|b| b.scripts(&page, f.level(&page))).unwrap_or_default();
+        (host, body)
+    });
+    let registered = script.is_some_and(|(host, body)| {
+        shared.scripts.borrow_mut().insert(host.clone(), None);
+        if body.is_empty() {
+            return false;
+        }
+        let js = format!("(() => {{ if (location.hostname !== {}) return; const scriptletGlobals = {{}};\n{body}\n}})()", serde_json::json!(host));
+        let shared = shared.clone();
+        let then = then.take();
+        let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
+            shared.scripts.borrow_mut().insert(host, Some(id));
+            if let Some(then) = then {
+                then();
+            }
+            Ok(())
+        }));
+        core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &handler).is_ok()
+    });
+    if let (false, Some(then)) = (registered, then) {
+        then();
+    }
+}
+
+/// Готовит новую страницу и переходит по адресу, когда скрипты уже на месте.
+pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, then: Then) {
+    for host in PREPARED {
+        inject(core, shared, filtering, &format!("https://{host}/"), None);
+    }
+    inject(core, shared, filtering, url, Some(then));
 }
 
 pub type SharedFiltering = Rc<RefCell<Filtering>>;
@@ -162,14 +216,18 @@ pub unsafe fn wire(
     settings.SetIsWebMessageEnabled(false)?;
     settings.SetAreHostObjectsAllowed(false)?;
     hotkeys(ctrl, false)?;
-    attach_blocker(core, env, shared.clone(), filtering)?;
+    attach_blocker(core, env, shared.clone(), filtering.clone())?;
 
     let mut token = 0;
     let s = shared.clone();
     core.add_NavigationStarting(
-        &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        &NavigationStartingEventHandler::create(Box::new(move |core, args| {
             if let Some(args) = args {
-                *s.url.borrow_mut() = text(|p| args.Uri(p));
+                let url = text(|p| args.Uri(p));
+                if let Some(core) = core {
+                    inject(&core, &s, &filtering, &url, None);
+                }
+                *s.url.borrow_mut() = url;
                 s.blocked.set(0);
                 send(PageEvent::Loading(true));
             }

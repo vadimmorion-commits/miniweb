@@ -1,6 +1,7 @@
 //! Блокировщик: списки фильтров, свои правила и косметическое скрытие.
 use adblock::lists::{FilterSet, ParseOptions};
 use adblock::request::Request;
+use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use std::collections::HashSet;
 
@@ -8,16 +9,34 @@ use std::collections::HashSet;
 pub struct ListInfo {
     pub id: &'static str,
     pub title: &'static str,
-    pub url: &'static str,
+    /// Части одного списка: скачиваются и склеиваются.
+    pub urls: &'static [&'static str],
+    /// Через сколько дней пора обновить.
+    pub days: u64,
+    /// Правила этого списка могут запускать скрипты на странице.
+    pub scripts: bool,
     /// С какого уровня защиты список действует.
     pub from: Level,
 }
 
-pub const LISTS: [ListInfo; 4] = [
-    ListInfo { id: "easylist", title: "EasyList: реклама", url: "https://easylist.to/easylist/easylist.txt", from: Level::Basic },
-    ListInfo { id: "ruadlist", title: "RU AdList: реклама на русских и украинских сайтах", url: "https://easylist-downloads.adblockplus.org/advblock.txt", from: Level::Basic },
-    ListInfo { id: "easyprivacy", title: "EasyPrivacy: слежка", url: "https://easylist.to/easylist/easyprivacy.txt", from: Level::Standard },
-    ListInfo { id: "annoyance", title: "Fanboy Annoyance: всплывашки и кнопки (максимальный уровень)", url: "https://easylist.to/easylist/fanboy-annoyance.txt", from: Level::Max },
+pub const LISTS: [ListInfo; 5] = [
+    ListInfo { id: "easylist", title: "EasyList: реклама", urls: &["https://easylist.to/easylist/easylist.txt"], days: 4, scripts: false, from: Level::Basic },
+    ListInfo { id: "ruadlist", title: "RU AdList: реклама на русских и украинских сайтах", urls: &["https://easylist-downloads.adblockplus.org/advblock.txt"], days: 4, scripts: false, from: Level::Basic },
+    ListInfo {
+        id: "ublock",
+        title: "uBlock filters: реклама в видео и защита от обхода",
+        urls: &[
+            "https://ublockorigin.github.io/uAssets/filters/filters.min.txt",
+            "https://ublockorigin.github.io/uAssets/filters/quick-fixes.min.txt",
+            "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
+        ],
+        // YouTube меняет защиту часто.
+        days: 1,
+        scripts: true,
+        from: Level::Standard,
+    },
+    ListInfo { id: "easyprivacy", title: "EasyPrivacy: слежка", urls: &["https://easylist.to/easylist/easyprivacy.txt"], days: 4, scripts: false, from: Level::Standard },
+    ListInfo { id: "annoyance", title: "Fanboy Annoyance: всплывашки и кнопки (максимальный уровень)", urls: &["https://easylist.to/easylist/fanboy-annoyance.txt"], days: 4, scripts: false, from: Level::Max },
 ];
 
 /// Порядок важен: каждый следующий уровень строже.
@@ -64,9 +83,48 @@ pub struct Blocker {
     lists: Vec<(&'static ListInfo, Engine)>,
 }
 
-fn engine(text: &str) -> Engine {
+/// Условия `!#if` из списков uBlock: мы Chromium со скриптлетами uBlock, остального нет.
+fn condition(expression: &str) -> bool {
+    expression.split("||").any(|all| {
+        all.split("&&").all(|term| {
+            let term = term.trim();
+            let (negated, name) = match term.strip_prefix('!') {
+                Some(rest) => (true, rest.trim()),
+                None => (false, term),
+            };
+            matches!(name, "env_chromium" | "env_edge" | "ext_ublock") != negated
+        })
+    })
+}
+
+/// Выбрасывает части списка, предназначенные не для нас.
+fn preprocess(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    // Для каждого открытого `!#if`: действует ли внешний блок и само условие.
+    let mut open: Vec<(bool, bool)> = Vec::new();
+    for line in text.lines() {
+        let active = open.last().is_none_or(|&(outer, own)| outer && own);
+        if let Some(expression) = line.strip_prefix("!#if ") {
+            open.push((active, condition(expression)));
+        } else if line.starts_with("!#else") {
+            if let Some(top) = open.last_mut() {
+                top.1 = !top.1;
+            }
+        } else if line.starts_with("!#endif") {
+            open.pop();
+        } else if active {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `trusted`: спискам uBlock разрешены скриптлеты `trusted-*`.
+fn engine(text: &str, trusted: bool) -> Engine {
     let mut set = FilterSet::new(false);
-    set.add_filter_list(text.to_string(), ParseOptions::default());
+    let permissions = PermissionMask::from_bits(u8::from(trusted));
+    set.add_filter_list(preprocess(text), ParseOptions { permissions, ..ParseOptions::default() });
     Engine::new_with_filter_set(set)
 }
 
@@ -81,8 +139,25 @@ fn same_site(a: &str, b: &str) -> bool {
 }
 
 impl Blocker {
-    pub fn new<'a>(lists: impl IntoIterator<Item = (&'static ListInfo, &'a str)>) -> Self {
-        Self { lists: lists.into_iter().map(|(info, text)| (info, engine(text))).collect() }
+    /// `scriptlets` — библиотека скриптлетов в JSON (см. scripts/build-scriptlets.mjs).
+    pub fn new<'a>(lists: impl IntoIterator<Item = (&'static ListInfo, &'a str)>, scriptlets: &str) -> Self {
+        let resources: Vec<Resource> = serde_json::from_str(scriptlets).unwrap_or_default();
+        let build = |(info, text): (&'static ListInfo, &str)| {
+            let mut e = engine(text, info.scripts);
+            if info.scripts {
+                e.use_resources(resources.clone());
+            }
+            (info, e)
+        };
+        Self { lists: lists.into_iter().map(build).collect() }
+    }
+
+    /// Скрипт, который надо запустить на странице раньше её собственных. Пусто — нечего.
+    pub fn scripts(&self, url: &str, level: Level) -> String {
+        if level < Level::Standard {
+            return String::new();
+        }
+        self.active(level).filter(|(info, _)| info.scripts).map(|(_, e)| e.url_cosmetic_resources(url).injected_script).collect()
     }
 
     fn active(&self, level: Level) -> impl Iterator<Item = &(&'static ListInfo, Engine)> {
@@ -154,7 +229,7 @@ pub struct Rules(Engine);
 
 impl Rules {
     pub fn new(text: &str) -> Option<Self> {
-        (!text.trim().is_empty()).then(|| Rules(engine(text)))
+        (!text.trim().is_empty()).then(|| Rules(engine(text, false)))
     }
 }
 
@@ -173,7 +248,7 @@ mod tests {
     use super::*;
 
     fn blocker(basic: &str, standard: &str) -> Blocker {
-        Blocker::new([(&LISTS[0], basic), (&LISTS[2], standard)])
+        Blocker::new([(&LISTS[0], basic), (&LISTS[3], standard)], "")
     }
 
     fn hit(b: &Blocker, url: &str, level: Level) -> bool {
@@ -222,6 +297,25 @@ mod tests {
     }
 
     #[test]
+    fn conditions_in_lists() {
+        let text = "a\n!#if env_firefox\nb\n!#else\nc\n!#endif\n!#if env_chromium && !env_mobile\nd\n!#if env_firefox\ne\n!#endif\n!#endif\n!#if !env_chromium || cap_html_filtering\nf\n!#endif";
+        assert_eq!(preprocess(text), "a\nc\nd\n");
+    }
+
+    #[test]
+    fn scriptlets_only_from_trusted_list() {
+        use base64::Engine as _;
+        let code = base64::engine::general_purpose::STANDARD.encode("function setIt(a) {}");
+        let json = format!(r#"[{{"name":"set-it.js","aliases":[],"kind":{{"mime":"application/javascript"}},"content":"{code}","permission":1}}]"#);
+        let rule = "site.test##+js(set-it, x)";
+        let url = "https://site.test/";
+        let trusted = Blocker::new([(&LISTS[2], rule)], &json);
+        assert!(trusted.scripts(url, Level::Standard).contains("setIt(\"x\")"), "{}", trusted.scripts(url, Level::Standard));
+        assert!(trusted.scripts(url, Level::Basic).is_empty());
+        assert!(Blocker::new([(&LISTS[0], rule)], &json).scripts(url, Level::Standard).is_empty());
+    }
+
+    #[test]
     fn downloaded_list_is_checked() {
         let good = format!("[Adblock Plus 2.0]\n{}", "||x.example^\n".repeat(200));
         assert!(valid_list(&good, &good));
@@ -236,7 +330,11 @@ mod tests {
         let read = |id: &str| std::fs::read_to_string(format!("../../data/{id}.txt")).unwrap();
         let texts: Vec<String> = LISTS.iter().map(|l| read(l.id)).collect();
         let t = std::time::Instant::now();
-        let b = Blocker::new(LISTS.iter().zip(texts.iter().map(String::as_str)));
+        let scriptlets = std::fs::read_to_string("../../data/scriptlets.json").unwrap();
+        let b = Blocker::new(LISTS.iter().zip(texts.iter().map(String::as_str)), &scriptlets);
+        let script = b.scripts("https://www.youtube.com/watch?v=x", Level::Standard);
+        println!("скрипт для YouTube: {} байт", script.len());
+
         println!("разбор списков: {} мс", t.elapsed().as_millis());
         let urls: Vec<String> = (0..2000)
             .map(|i| match i % 3 {

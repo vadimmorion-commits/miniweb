@@ -163,7 +163,9 @@ impl App {
     pub(crate) fn finish_build(&mut self) {
         let Some(thread) = self.building.take() else { return };
         if let Ok((blocker, status)) = thread.join() {
-            self.filtering.borrow_mut().blocker = Some(blocker);
+            let mut filtering = self.filtering.borrow_mut();
+            filtering.blocker = Some(blocker);
+            filtering.version += 1;
             if !status.is_empty() {
                 self.update_status = status;
             }
@@ -197,6 +199,7 @@ impl App {
     /// Защита изменилась: подгружаем нужные списки и перезагружаем страницу.
     fn protection_changed(&mut self) {
         self.ui_changed = true;
+        self.filtering.borrow_mut().version += 1;
         if filtering::wanted(&self.settings, &self.filtering.borrow().policy) == self.loaded_lists {
             self.command(Command::Reload);
         } else {
@@ -247,7 +250,10 @@ impl App {
             self.notice = "Не удалось сохранить настройку".into();
         } else {
             self.custom_rules = rules.to_string();
-            self.filtering.borrow_mut().mine = Rules::new(rules);
+            let mut filtering = self.filtering.borrow_mut();
+            filtering.mine = Rules::new(rules);
+            filtering.version += 1;
+            drop(filtering);
             self.command(Command::Reload);
         }
         self.ui_changed = true;

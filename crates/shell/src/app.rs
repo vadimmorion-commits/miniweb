@@ -588,19 +588,22 @@ impl App {
         });
         match result {
             Ok((ctrl, core)) => {
-                unsafe {
-                    match &popup {
+                let page = core.clone();
+                let target = url.clone();
+                // Скрипты блокировщика должны встать раньше, чем страница начнёт грузиться.
+                let go: Box<dyn FnOnce()> = Box::new(move || unsafe {
+                    match popup {
                         // Окно, открытое сайтом: отдаём ему эту страницу, связь с открывшим остаётся.
-                        Some((args, _)) => {
-                            let _ = args.SetNewWindow(&core);
+                        Some((args, deferral)) => {
+                            let _ = args.SetNewWindow(&page);
+                            let _ = deferral.Complete();
                         }
                         None => {
-                            if core.Navigate(&HSTRING::from(url)).is_err() {
-                                view.loading = false;
-                            }
+                            let _ = page.Navigate(&HSTRING::from(target));
                         }
                     }
-                }
+                });
+                unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, go) };
                 view.ctrl = Some((ctrl, core));
                 self.keep_ui_below();
                 if active {
@@ -610,11 +613,11 @@ impl App {
             Err(_) => {
                 self.views.remove(&id);
                 self.notice = "Не удалось открыть страницу".into();
-            }
-        }
-        if let Some((_, deferral)) = popup {
-            unsafe {
-                let _ = deferral.Complete();
+                if let Some((_, deferral)) = popup {
+                    unsafe {
+                        let _ = deferral.Complete();
+                    }
+                }
             }
         }
         self.ui_changed = true;
@@ -795,10 +798,14 @@ impl App {
         self.notice.clear();
         self.session_changed = true;
         self.ui_changed = true;
-        match self.views.get(&id).map(|v| v.ctrl.as_ref().map(|c| c.1.clone())) {
-            Some(Some(core)) => unsafe {
-                let _ = core.Navigate(&HSTRING::from(url));
-            },
+        match self.views.get(&id).map(|v| v.ctrl.as_ref().map(|c| (c.1.clone(), v.shared.clone()))) {
+            Some(Some((core, shared))) => {
+                let (page, target) = (core.clone(), url.clone());
+                let go = Box::new(move || unsafe {
+                    let _ = page.Navigate(&HSTRING::from(target));
+                });
+                unsafe { page::inject(&core, &shared, &self.filtering, &url, Some(go)) };
+            }
             // Страница ещё создаётся и возьмёт новый адрес из вкладки.
             Some(None) => {}
             None => self.create(id, None),
@@ -834,10 +841,15 @@ impl App {
                 }
             }
             Command::FocusAddress => self.focus_address(),
-            Command::Reload => match self.active_core() {
-                Some(core) => unsafe {
-                    let _ = core.Reload();
-                },
+            Command::Reload => match self.views.get(&self.tabs.active()).and_then(|v| Some((v.ctrl.as_ref()?.1.clone(), v.shared.clone()))) {
+                Some((core, shared)) => {
+                    let page = core.clone();
+                    let go = Box::new(move || unsafe {
+                        let _ = page.Reload();
+                    });
+                    let url = shared.url.borrow().clone();
+                    unsafe { page::inject(&core, &shared, &self.filtering, &url, Some(go)) };
+                }
                 None => self.switched(),
             },
             Command::Print => {

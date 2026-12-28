@@ -358,8 +358,10 @@ name = "miniweb-core"
 version = "0.1.0"
 dependencies = [
  "adblock",
+ "base64 0.22.1",
  "rusqlite",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

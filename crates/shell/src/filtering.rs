@@ -14,11 +14,13 @@ use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
 const BUNDLED: [&str; LISTS.len()] = [
     include_str!("../../../data/easylist.txt"),
     include_str!("../../../data/ruadlist.txt"),
+    include_str!("../../../data/ublock.txt"),
     include_str!("../../../data/easyprivacy.txt"),
     include_str!("../../../data/annoyance.txt"),
 ];
+/// Скриптлеты uBlock Origin (GPL-3.0).
+const SCRIPTLETS: &str = include_str!("../../../data/scriptlets.json");
 const LOG_LIMIT: usize = 500;
-const STALE: Duration = Duration::from_secs(4 * 24 * 3600);
 
 pub struct Entry {
     pub time: u64,
@@ -36,6 +38,8 @@ pub struct Filtering {
     /// Только в памяти: на диск адреса не пишем.
     pub log: VecDeque<Entry>,
     pub log_version: u64,
+    /// Растёт при любом изменении защиты: страницы перерегистрируют свои скрипты.
+    pub version: u64,
 }
 
 impl Filtering {
@@ -87,31 +91,36 @@ pub fn updated_at(data_dir: &Path, i: usize) -> Option<u64> {
 pub fn stale(data_dir: &Path, lists: &[usize]) -> bool {
     lists.iter().any(|&i| {
         let age = std::fs::metadata(file(data_dir, i)).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-        age.is_none_or(|a| a > STALE)
+        age.is_none_or(|a| a > Duration::from_secs(LISTS[i].days * 24 * 3600))
     })
 }
 
 pub fn load(data_dir: &Path, lists: &[usize]) -> Blocker {
     let texts: Vec<_> = lists.iter().map(|&i| current(data_dir, i)).collect();
-    Blocker::new(lists.iter().zip(&texts).map(|(&i, t)| (&LISTS[i], t.as_ref())))
+    Blocker::new(lists.iter().zip(&texts).map(|(&i, t)| (&LISTS[i], t.as_ref())), SCRIPTLETS)
 }
 
-/// Скачивает во временный файл и заменяет рабочий, только если новый похож на список.
-fn download(data_dir: &Path, i: usize) -> Result<(), &'static str> {
-    let path = file(data_dir, i);
-    let tmp = path.with_extension("tmp");
-    let url = HSTRING::from(LISTS[i].url);
+fn fetch(url: &str, tmp: &Path) -> Option<String> {
+    let url = HSTRING::from(url);
     let downloaded = unsafe {
         let _ = DeleteUrlCacheEntryW(&url);
         URLDownloadToFileW(None, &url, &HSTRING::from(tmp.as_os_str()), 0, None)
     };
-    let result = match (downloaded, std::fs::read_to_string(&tmp)) {
-        (Ok(()), Ok(text)) if valid_list(&text, &current(data_dir, i)) => std::fs::rename(&tmp, &path).map_err(|_| "не удалось записать"),
-        (Ok(()), _) => Err("получен не список"),
-        _ => Err("не скачался"),
-    };
-    let _ = std::fs::remove_file(&tmp);
-    result
+    let text = downloaded.ok().and_then(|()| std::fs::read_to_string(tmp).ok());
+    let _ = std::fs::remove_file(tmp);
+    text.filter(|t| t.trim_start_matches('\u{feff}').starts_with(['!', '[']))
+}
+
+/// Скачивает все части и заменяет рабочий список, только если новое похоже на него.
+fn download(data_dir: &Path, i: usize) -> Result<(), &'static str> {
+    let path = file(data_dir, i);
+    let tmp = path.with_extension("tmp");
+    let parts: Option<Vec<String>> = LISTS[i].urls.iter().map(|url| fetch(url, &tmp)).collect();
+    let text = parts.ok_or("не скачался")?.join("\n");
+    if !valid_list(&text, &current(data_dir, i)) {
+        return Err("получен не список");
+    }
+    std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)).map_err(|_| "не удалось записать")
 }
 
 /// Обновляет списки. Возвращает сообщение для человека.

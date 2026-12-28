@@ -85,7 +85,7 @@ const activeTitle = async () => (await state()).tabs.find((t) => t.active)?.titl
 let proc
 function start(...args) {
   proc = spawn(exe, ['--hidden', `--data-dir=${data}`, ...args], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` },
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--mute-audio --remote-debugging-port=${PORT}` },
     stdio: 'ignore',
   })
   return until(async () => (await state()).tabs.length, 20000)

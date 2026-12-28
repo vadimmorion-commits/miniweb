@@ -93,6 +93,6 @@ mod tests {
         assert!(!s.set(&db, "clean_exit", "1").unwrap());
         let loaded = Settings::load(&db).unwrap();
         assert_eq!((loaded.theme, loaded.tabs, loaded.level), (Theme::Dark, TabsAt::Left, Level::Max));
-        assert_eq!(loaded.lists, [Switch::On, Switch::Off, Switch::On, Switch::On]);
+        assert_eq!(loaded.lists, [Switch::On, Switch::Off, Switch::On, Switch::On, Switch::On]);
     }
 }
