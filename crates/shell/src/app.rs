@@ -1191,6 +1191,10 @@ impl App {
         if self.secrets.expire() {
             self.ui_changed = true;
         }
+        if self.secrets.stale_notice().is_some_and(|text| text == self.notice) {
+            self.notice.clear();
+            self.ui_changed = true;
+        }
         if self.views.get(&self.tabs.active()).is_some_and(|v| v.shared.blocked.get() != self.shown_blocked) {
             self.ui_changed = true;
         }

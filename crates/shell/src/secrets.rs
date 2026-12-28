@@ -23,6 +23,7 @@ const MASTER: &str = "master_password";
 
 /// Ключ мастер-пароля держим в памяти столько после ввода.
 const KEY_LIFE: Duration = Duration::from_secs(5 * 60);
+const NOTICE_LIFE: Duration = Duration::from_secs(6);
 const KEY_SALT: &str = "master_key_salt";
 
 /// Что сделать, когда хозяин подтверждён.
@@ -58,6 +59,7 @@ pub struct Secrets {
     copied: Option<u32>,
     /// Мастер-пароль недавно введён: ключ и когда.
     key: Option<(Key, Instant)>,
+    flashed: Option<(Instant, String)>,
     /// Что ждёт мастер-пароля.
     pending: Option<After>,
 }
@@ -71,6 +73,11 @@ impl Secrets {
 
     fn key(&self) -> Option<Key> {
         self.key.filter(|(_, at)| at.elapsed() < KEY_LIFE).map(|(k, _)| k)
+    }
+
+    /// Сообщение, которое пора убрать из верхней панели.
+    pub fn stale_notice(&mut self) -> Option<String> {
+        self.flashed.take_if(|(at, _)| at.elapsed() >= NOTICE_LIFE).map(|(_, text)| text)
     }
 
     /// Забывает ключ; `true`, если он был и срок вышел.
@@ -111,6 +118,13 @@ impl App {
         let locked = page.as_deref().is_some_and(|p| self.site_locked(p));
         let open = self.secrets.key().is_some();
         json!({ "logins": logins, "pageOrigin": page, "status": self.secrets.status, "need": need, "siteAutofill": site, "noSave": no_save, "siteLocked": locked, "unlocked": open })
+    }
+
+    /// Короткое сообщение в верхней панели: само пропадает.
+    fn flash(&mut self, text: &str) {
+        self.notice = text.to_string();
+        self.secrets.flashed = Some((Instant::now(), text.to_string()));
+        self.ui_changed = true;
     }
 
     fn stored(&self, key: &str) -> String {
@@ -329,14 +343,14 @@ impl App {
         self.ui_changed = true;
         let Some(login) = self.secrets.logins.iter().find(|l| l.id == id).cloned() else { return };
         let Some(page) = self.page_origin().filter(|p| fits(&login.origin, p)) else {
-            self.notice = "Этот пароль от другого сайта".into();
+            self.flash("Этот пароль от другого сайта");
             return;
         };
         if login.locked && self.secrets.key().is_none() {
             return self.require(After::Fill(id));
         }
         let (Some(core), Some(password)) = (self.active_core(), self.password(id)) else {
-            self.notice = "Не удалось расшифровать пароль".into();
+            self.flash("Не удалось расшифровать пароль");
             return;
         };
         let script = vault::fill_script(&page, &login.username, &password, false);
@@ -351,11 +365,12 @@ impl App {
     }
 
     pub(crate) fn filled(&mut self, result: &str) {
-        self.notice = match result {
+        let text = match result {
             "\"ok\"" => String::new(),
             "\"user\"" => "Заполнено имя; нажмите ещё раз, когда появится поле пароля".into(),
             _ => "Форма входа на странице не найдена".into(),
         };
+        self.flash(&text);
         self.ui_changed = true;
     }
 
@@ -503,6 +518,10 @@ impl App {
             return;
         }
         self.secrets.copied = None;
+        if self.secrets.status.starts_with("Скопировано") {
+            self.secrets.status.clear();
+            self.ui_changed = true;
+        }
         unsafe {
             let _ = KillTimer(Some(self.main), crate::CLIPBOARD_TIMER);
         }
