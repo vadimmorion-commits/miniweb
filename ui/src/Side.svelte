@@ -1,10 +1,11 @@
 <script lang="ts">
   import { host, send } from './host'
+  import Library from './Library.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
   type State = {
-    panel: 'settings' | 'blocker' | 'tabs' | 'passwords'
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads'
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     autofill: boolean
     offerSave: boolean
@@ -109,6 +110,8 @@
   }
 
   host.addEventListener('message', (e: MessageEvent) => {
+    // Ответы библиотеке разбирает она сама.
+    if (e.data.reply) return
     if (!e.data.reveal) return void (s = e.data)
     shown = e.data.reveal
     clearTimeout(hide)
@@ -133,8 +136,10 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
-<main class:left={s?.panel === 'tabs'}>
-  {#if s?.panel === 'tabs'}
+<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'}>
+  {#if s && (s.panel === 'search' || s.panel === 'bookmarks' || s.panel === 'history' || s.panel === 'downloads')}
+    {#key s.panel}<Library panel={s.panel} />{/key}
+  {:else if s?.panel === 'tabs'}
     <h2>Вкладки</h2>
     <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
     <ul>
@@ -287,6 +292,10 @@
     scrollbar-width: thin;
     background: var(--surface);
     border-left: 1px solid var(--border);
+  }
+  main.palette {
+    padding-top: 12px;
+    border: 1px solid var(--border);
   }
   main.left {
     border-left: 0;

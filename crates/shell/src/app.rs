@@ -37,7 +37,7 @@ const DEFAULT_TOP: f64 = 72.0;
 // SmartScreen не выключаем: это защита от опасных сайтов.
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub enum Command {
     New,
     CloseActive,
@@ -51,6 +51,11 @@ pub enum Command {
     Settings,
     TabList,
     Fill,
+    Search,
+    Bookmark,
+    Bookmarks,
+    History,
+    Passwords,
 }
 
 /// Кто прислал сообщение интерфейса.
@@ -106,6 +111,9 @@ pub enum Msg {
     Filled(String),
     /// Страница сообщает о форме входа: вкладка, поколение, адрес отправителя, сообщение.
     PageForm(TabId, u32, String, String),
+    DownloadStarted(ICoreWebView2DownloadOperation),
+    /// Загрузка с этим номером изменила состояние.
+    DownloadState(i64),
     EdgeHover,
     HoverCheck,
     SystemTheme,
@@ -165,6 +173,10 @@ pub struct App {
     away: u8,
     pub(crate) ui_ready: bool,
     pub(crate) secrets: Secrets,
+    /// Идущие загрузки: по номеру записи.
+    pub(crate) running: HashMap<i64, ICoreWebView2DownloadOperation>,
+    /// В чём ищет Ctrl+K; есть, только пока поиск открыт.
+    pub(crate) index: Option<Vec<miniweb_core::search::Item>>,
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
     pub(crate) building: Option<std::thread::JoinHandle<(Blocker, String)>>,
@@ -245,6 +257,8 @@ impl App {
             away: 0,
             ui_ready: false,
             secrets: Secrets::default(),
+            running: HashMap::new(),
+            index: None,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
             loaded_lists,
@@ -265,6 +279,7 @@ impl App {
 
     pub fn start(&mut self) {
         self.load_logins();
+        self.load_library();
         self.apply_frame();
         self.restore_window();
         self.apply_title_bar();
@@ -375,10 +390,12 @@ impl App {
             Msg::Focused => self.focus_page(),
             // Щелчок по странице закрывает выехавший список вкладок.
             Msg::PageFocused => {
-                if self.panel == Some(PanelKind::Tabs) {
-                    self.toggle_panel(PanelKind::Tabs);
+                if let Some(kind @ (PanelKind::Tabs | PanelKind::Search)) = self.panel {
+                    self.toggle_panel(kind);
                 }
             }
+            Msg::DownloadStarted(op) => self.download_started(op),
+            Msg::DownloadState(id) => self.download_changed(id),
             Msg::EdgeHover => self.edge_hover(),
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
@@ -873,14 +890,18 @@ impl App {
                     if host_of(&t.url) != host_of(&url) {
                         t.icon.clear();
                     }
-                    t.url = url;
+                    t.url = url.clone();
                     self.session_changed = true;
+                    let title = t.title.clone();
+                    self.remember_visit(&url, &title);
                 }
             }
             PageEvent::Title(title) => {
                 if let Some(t) = self.tabs.get_mut(id) {
-                    t.title = title;
+                    t.title = title.clone();
                     self.session_changed = true;
+                    let url = t.url.clone();
+                    self.remember_title(&url, &title);
                 }
             }
             PageEvent::Icon(png) => {
@@ -1083,13 +1104,12 @@ impl App {
             Command::Settings => self.toggle_panel(PanelKind::Settings),
             Command::TabList => self.toggle_panel(PanelKind::Tabs),
             Command::Fill => self.fill_here(),
-            Command::Downloads => {
-                if let Some(c) = self.active_core().and_then(|c| c.cast::<ICoreWebView2_9>().ok()) {
-                    unsafe {
-                        let _ = c.OpenDefaultDownloadDialog();
-                    }
-                }
-            }
+            Command::Downloads => self.toggle_panel(PanelKind::Downloads),
+            Command::Search => self.toggle_panel(PanelKind::Search),
+            Command::Bookmark => self.toggle_bookmark(),
+            Command::Bookmarks => self.toggle_panel(PanelKind::Bookmarks),
+            Command::History => self.toggle_panel(PanelKind::History),
+            Command::Passwords => self.toggle_panel(PanelKind::Passwords),
         }
     }
 
@@ -1111,7 +1131,7 @@ impl App {
 
     pub(crate) fn focus_page(&mut self) {
         // Открытый список вкладок держит фокус: закрытие вкладки из него не должно его прятать.
-        if self.panel == Some(PanelKind::Tabs) && self.side.is_some() {
+        if matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search)) && self.side.is_some() {
             return;
         }
         // Без страницы фокус берёт панель, иначе горячие клавиши не работают.
@@ -1161,6 +1181,7 @@ impl App {
         let state = json!({
             "tabs": tabs,
             "active": active,
+            "bookmarked": tab.is_some_and(|t| self.is_bookmarked(&t.url)),
             "back": view.is_some_and(|v| v.back),
             "forward": view.is_some_and(|v| v.forward),
             "zoom": view.map_or(100, |v| v.zoom),
@@ -1193,6 +1214,10 @@ impl App {
         }
         if self.secrets.stale_notice().is_some_and(|text| text == self.notice) {
             self.notice.clear();
+            self.ui_changed = true;
+        }
+        // Ход загрузок виден, пока открыт их список.
+        if self.panel == Some(PanelKind::Downloads) && !self.running.is_empty() {
             self.ui_changed = true;
         }
         if self.views.get(&self.tabs.active()).is_some_and(|v| v.shared.blocked.get() != self.shown_blocked) {

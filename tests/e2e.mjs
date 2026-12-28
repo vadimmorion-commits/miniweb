@@ -3,7 +3,7 @@
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const exe = resolve(import.meta.dirname, '../target/release/miniweb.exe')
@@ -34,6 +34,10 @@ const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
   const body = pages[q.url]
   if (q.url === '/boxed') r.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms')
+  if (q.url === '/file.bin') {
+    r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="miniweb-e2e-file.bin"' })
+    return r.end('x'.repeat(2048))
+  }
   r.writeHead(body ? 200 : 404, { 'content-type': body ? 'text/html' : 'text/plain', 'cache-control': 'no-store' })
   r.end(body || '')
 })
@@ -467,6 +471,57 @@ try {
   await open2()
   check('после снятия защиты снова без мастер-пароля', await until(async () => (await inputs()) === 'kate,pass-one'), await inputs())
   await send('set', { key: 'autofill', value: 'off' })
+  await send('panel')
+  await quit()
+
+  // Избранное, поиск Ctrl+K, история, загрузки.
+  await start()
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  await inUi(`document.querySelector('.star').click()`)
+  check('звёздочка добавляет в избранное', await until(async () => (await inUi(`document.querySelector('.star').textContent`)) === '★'))
+  const texts = (css) => inSide(`[...document.querySelectorAll('${css}')].map(e => e.textContent).join('|')`)
+  const enter = (css, value) => inSide(`(() => { const e = document.querySelector('${css}'); e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+  await send('panel', { kind: 'bookmarks' })
+  check('она видна в избранном', await until(async () => (await texts('.mark .row')) === 'A'), await texts('.mark .row'))
+  const html = '<DL><p><DT><H3>Работа</H3><DL><p><DT><A HREF="https://docs.test/report">Квартальный отчёт</A><DT><A HREF="javascript:alert(1)">злая</A></DL><p></DL>'
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'libImport', text: html })})`)
+  check('импорт HTML с папками', await until(async () => (await texts('#lib-status')) === 'Добавлено: 1, уже были: 0' && (await texts('summary')).includes('Работа')), `${await texts('#lib-status')} ${await texts('summary')}`)
+  await inSide(`[...document.querySelectorAll('.mark')].find(m => m.textContent.includes('отчёт')).querySelector('.edit').click()`)
+  await until(() => inSide(`!!document.getElementById('mark-folder')`))
+  await enter('#mark-folder', 'Архив/2026')
+  await inSide(`document.getElementById('mark-save').click()`)
+  check('перенос в другую папку', await until(async () => (await texts('summary')).includes('Архив/2026')), await texts('summary'))
+  await send('panel', { kind: 'search' })
+  await until(() => inSide(`!!document.getElementById('find')`))
+  const found = () => texts('.row span')
+  await enter('#find', 'jnxtn') // «отчет» в английской раскладке
+  check('поиск в чужой раскладке', await until(async () => (await found()).includes('Квартальный отчёт')), await found())
+  await enter('#find', 'квортальный')
+  check('поиск с опечаткой', await until(async () => (await found()).includes('Квартальный отчёт')), await found())
+  await enter('#find', 'настро')
+  check('команды находятся', await until(async () => (await found()).startsWith('Настройки')), await found())
+  await inSide(`document.getElementById('find').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)
+  check('Enter выполняет команду', await until(() => inSide(`!!document.getElementById('level')`)))
+  await send('navigate', { text: `${base}/b` })
+  await until(async () => (await activeTitle()) === 'B')
+  await send('panel', { kind: 'history' })
+  check('история: свежие сверху', await until(async () => (await texts('.visit .row span')).startsWith('B')), await texts('.visit .row span'))
+  await enter('#past', 'b')
+  await until(async () => !(await texts('.visit .row span')).includes('|A'))
+  await enter('#past', '')
+  await until(async () => (await texts('.visit .row span')).includes('|'))
+  await inSide(`document.getElementById('clear-all').click()`)
+  await sleep(300)
+  check('с одного нажатия история не стирается', (await texts('.visit .row span')) !== '')
+  await inSide(`document.getElementById('clear-all').click()`)
+  check('со второго стирается', await until(async () => (await texts('.visit .row span')) === ''), await texts('.visit .row span'))
+  await send('navigate', { text: `${base}/file.bin` })
+  await send('panel', { kind: 'downloads' })
+  check('загрузка в списке', await until(async () => (await texts('.load span')).includes('miniweb-e2e-file'), 15000), await texts('.load span'))
+  check('и отмечена законченной', await until(async () => (await inSide(`!!document.querySelector('.load [title="Показать в папке"]')`))), await texts('.load small'))
+  const file = join(homedir(), 'Downloads', 'miniweb-e2e-file.bin')
+  if (existsSync(file)) rmSync(file)
   await send('panel')
   await quit()
 

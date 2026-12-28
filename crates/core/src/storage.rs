@@ -1,9 +1,12 @@
 //! SQLite: сессия, настройки, уровни защиты сайтов. Схема меняется миграциями.
 use crate::blocker::Level;
 use crate::tabs::{Tab, Tabs};
-use rusqlite::{params, Connection, OptionalExtension, Result};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::Path;
+
+pub use rusqlite::Result;
+pub use rusqlite::Result as StorageResult;
 
 /// Номер миграции = её место в списке. Старые не менять, только добавлять.
 const MIGRATIONS: &[&str] = &["
@@ -19,6 +22,12 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE passwords (id INTEGER PRIMARY KEY, origin TEXT NOT NULL, username TEXT NOT NULL, secret BLOB NOT NULL, UNIQUE (origin, username));
 ", "
     ALTER TABLE passwords ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;
+", "
+    CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, title TEXT NOT NULL, folder TEXT NOT NULL, added INTEGER NOT NULL);
+    CREATE TABLE visits (id INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT NOT NULL, time INTEGER NOT NULL);
+    CREATE INDEX visits_url ON visits (url);
+    CREATE INDEX visits_time ON visits (time);
+    CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, time INTEGER NOT NULL, size INTEGER NOT NULL, state TEXT NOT NULL);
 "];
 
 /// Запись без пароля.
@@ -32,7 +41,7 @@ pub struct Login {
 }
 
 pub struct Storage {
-    db: Connection,
+    pub(crate) db: Connection,
 }
 
 impl Storage {

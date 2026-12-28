@@ -119,6 +119,10 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         VK_PRIOR => Step(-1),
         VK_L if shift => Fill,
         VK_L => FocusAddress,
+        VK_K => Search,
+        VK_D => Bookmark,
+        VK_O if shift => Bookmarks,
+        VK_H => History,
         VK_J => Downloads,
         VK_OEM_COMMA => Settings,
         VK_R if in_ui => Reload,
@@ -398,6 +402,7 @@ pub unsafe fn wire(
                 let Some(args) = args else { return Ok(()) };
                 let op = args.DownloadOperation()?;
                 send(PageEvent::Download(true));
+                post(Msg::DownloadStarted(op.clone()));
                 let mut token = 0;
                 op.add_StateChanged(
                     &StateChangedEventHandler::create(Box::new(move |op, _| {

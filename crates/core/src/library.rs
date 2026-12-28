@@ -1,0 +1,165 @@
+//! Избранное, история и загрузки в той же базе. Время — секунды с 1970 года.
+use crate::bookmarks::Imported;
+use crate::storage::Storage;
+use rusqlite::{params, OptionalExtension, Result};
+
+/// Повторный заход на тот же адрес в этот срок не считается новым посещением.
+const SAME_VISIT: i64 = 30 * 60;
+
+#[derive(Debug, PartialEq)]
+pub struct Bookmark {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub folder: String,
+}
+
+#[derive(Debug)]
+pub struct Visited {
+    pub url: String,
+    pub title: String,
+    pub visits: u32,
+    pub time: i64,
+}
+
+#[derive(Debug)]
+pub struct Download {
+    pub id: i64,
+    pub url: String,
+    pub path: String,
+    pub time: i64,
+    pub size: i64,
+    pub state: String,
+}
+
+impl Storage {
+    pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
+        let mut q = self.db.prepare("SELECT id, url, title, folder FROM bookmarks ORDER BY folder, added, id")?;
+        let rows = q.query_map([], |r| Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)? }))?;
+        rows.collect()
+    }
+
+    pub fn bookmarked(&self, url: &str) -> Result<Option<i64>> {
+        self.db.query_row("SELECT id FROM bookmarks WHERE url = ?1", [url], |r| r.get(0)).optional()
+    }
+
+    /// Адрес в избранном один: имеющийся не трогаем. Возвращает число добавленных.
+    pub fn add_bookmarks(&mut self, list: &[Imported], now: i64) -> Result<usize> {
+        let tx = self.db.transaction()?;
+        let mut added = 0;
+        for b in list {
+            added += tx.execute("INSERT OR IGNORE INTO bookmarks (url, title, folder, added) VALUES (?1, ?2, ?3, ?4)", params![b.url, b.title, b.folder, now])?;
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
+    pub fn edit_bookmark(&self, id: i64, title: &str, folder: &str) -> Result<()> {
+        let folder: Vec<&str> = folder.split('/').map(str::trim).filter(|p| !p.is_empty()).collect();
+        self.db.execute("UPDATE bookmarks SET title = ?2, folder = ?3 WHERE id = ?1", params![id, title.trim(), folder.join("/")])?;
+        Ok(())
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn visit(&self, url: &str, title: &str, now: i64) -> Result<()> {
+        let recent = self.db.execute("UPDATE visits SET time = ?2 WHERE id = (SELECT max(id) FROM visits WHERE url = ?1) AND time > ?3", params![url, now, now - SAME_VISIT])?;
+        if recent == 0 {
+            self.db.execute("INSERT INTO visits (url, title, time) VALUES (?1, ?2, ?3)", params![url, title, now])?;
+        }
+        Ok(())
+    }
+
+    /// Название приходит позже адреса.
+    pub fn retitle(&self, url: &str, title: &str) -> Result<()> {
+        self.db.execute("UPDATE visits SET title = ?2 WHERE id = (SELECT max(id) FROM visits WHERE url = ?1)", [url, title])?;
+        Ok(())
+    }
+
+    /// Адреса по одному разу, свежие первыми.
+    pub fn history(&self, limit: usize) -> Result<Vec<Visited>> {
+        // При max() SQLite берёт остальные столбцы из той же строки, то есть свежее название.
+        let mut q = self.db.prepare("SELECT url, title, count(*), max(time) FROM visits GROUP BY url ORDER BY max(time) DESC LIMIT ?1")?;
+        let rows = q.query_map([limit as i64], |r| Ok(Visited { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, time: r.get(3)? }))?;
+        rows.collect()
+    }
+
+    pub fn forget(&self, url: &str) -> Result<()> {
+        self.db.execute("DELETE FROM visits WHERE url = ?1", [url])?;
+        self.scrub()
+    }
+
+    /// Стирает посещения начиная с `since` (0 — все).
+    pub fn forget_since(&self, since: i64) -> Result<()> {
+        self.db.execute("DELETE FROM visits WHERE time >= ?1", [since])?;
+        self.scrub()
+    }
+
+    pub fn forget_before(&self, time: i64) -> Result<()> {
+        self.db.execute("DELETE FROM visits WHERE time < ?1", [time])?;
+        Ok(())
+    }
+
+    pub fn add_download(&self, url: &str, path: &str, now: i64) -> Result<i64> {
+        self.db.execute("INSERT INTO downloads (url, path, time, size, state) VALUES (?1, ?2, ?3, 0, 'running')", params![url, path, now])?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    pub fn finish_download(&self, id: i64, path: &str, size: i64, state: &str) -> Result<()> {
+        self.db.execute("UPDATE downloads SET path = ?2, size = ?3, state = ?4 WHERE id = ?1", params![id, path, size, state])?;
+        Ok(())
+    }
+
+    /// Не законченные в прошлый запуск уже не закончатся.
+    pub fn interrupt_downloads(&self) -> Result<()> {
+        self.db.execute("UPDATE downloads SET state = 'failed' WHERE state = 'running'", [])?;
+        Ok(())
+    }
+
+    pub fn downloads(&self, limit: usize) -> Result<Vec<Download>> {
+        let mut q = self.db.prepare("SELECT id, url, path, time, size, state FROM downloads ORDER BY id DESC LIMIT ?1")?;
+        let rows = q.query_map([limit as i64], |r| Ok(Download { id: r.get(0)?, url: r.get(1)?, path: r.get(2)?, time: r.get(3)?, size: r.get(4)?, state: r.get(5)? }))?;
+        rows.collect()
+    }
+
+    /// Очищает список; сами файлы и идущие загрузки остаются.
+    pub fn clear_downloads(&self) -> Result<()> {
+        self.db.execute("DELETE FROM downloads WHERE state <> 'running'", [])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visits_are_grouped_and_cleared_by_period() {
+        let s = Storage::in_memory().unwrap();
+        s.visit("https://a.test", "", 1000).unwrap();
+        s.visit("https://a.test", "", 1010).unwrap();
+        s.retitle("https://a.test", "A").unwrap();
+        s.visit("https://b.test", "B", 1020).unwrap();
+        s.visit("https://a.test", "A2", 9000).unwrap();
+        let all = s.history(10).unwrap();
+        assert_eq!((all.len(), all[0].title.as_str(), all[0].visits), (2, "A2", 2));
+        s.forget_since(5000).unwrap();
+        let all = s.history(10).unwrap();
+        assert_eq!((all[0].url.as_str(), all[1].title.as_str(), all[1].visits), ("https://b.test", "A", 1));
+    }
+
+    #[test]
+    fn bookmarks_are_not_duplicated() {
+        let mut s = Storage::in_memory().unwrap();
+        let one = |title: &str| Imported { url: "https://a.test".into(), title: title.into(), folder: "x".into() };
+        assert_eq!(s.add_bookmarks(&[one("A"), one("B")], 1).unwrap(), 1);
+        let id = s.bookmarked("https://a.test").unwrap().unwrap();
+        s.edit_bookmark(id, " Новое ", "/ y // z /").unwrap();
+        assert_eq!(s.bookmarks().unwrap(), [Bookmark { id, url: "https://a.test".into(), title: "Новое".into(), folder: "y/z".into() }]);
+        s.delete_bookmark(id).unwrap();
+        assert_eq!(s.bookmarked("https://a.test").unwrap(), None);
+    }
+}

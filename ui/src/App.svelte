@@ -16,12 +16,13 @@
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | null
     keys: number
     offer: { site: string; username: string; update: boolean } | null
+    bookmarked: boolean
     frame: 'tabs' | 'system'
     maximized: boolean
     tabsWidth: number
   }
 
-  let s: State = $state({ tabs: [], keys: 0, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -64,7 +65,7 @@
 
   function pull(e: PointerEvent) {
     if (dragged === null) return
-    const side = s.panel && s.panel !== 'tabs' ? 264 : 0
+    const side = s.panel && !over.includes(s.panel) ? 264 : 0
     dragged = fit(s.tabsAt === 'left' ? e.clientX : innerWidth - e.clientX - side)
   }
 
@@ -74,6 +75,9 @@
     send('set', { key: 'tabs_width', value: String(dragged) })
     dragged = null
   }
+
+  // Эти панели лежат поверх страницы и места не занимают.
+  const over = ['tabs', 'search']
 
   const toggle = () => send('set', { key: 'tabs_width', value: String(s.tabsWidth > ICONS ? ICONS : 220) })
 
@@ -159,6 +163,7 @@
       spellcheck="false"
     />
   </form>
+  <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
   {#if s.tabsAt === 'hidden'}
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
   {/if}
@@ -182,7 +187,10 @@
       🛡 {s.protected ? s.blocked : 'выкл'}
     </button>
   {/if}
-  <button title="Загрузки (Ctrl+J)" onclick={() => send('downloads')}>⭳</button>
+  <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
+  <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
+  <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}>🕘</button>
+  <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}>⭳</button>
   <button title="Настройки (Ctrl+,)" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
   {#if s.frame === 'tabs' && s.tabsAt !== 'top'}{@render windowButtons()}{/if}
 </div>
@@ -191,7 +199,7 @@
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
   <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}></div>
   {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
-  {#if s.panel && s.panel !== 'tabs'}<div class="side"></div>{/if}
+  {#if s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
 </div>
 
 <style>

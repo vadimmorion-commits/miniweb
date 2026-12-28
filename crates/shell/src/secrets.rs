@@ -121,7 +121,7 @@ impl App {
     }
 
     /// Короткое сообщение в верхней панели: само пропадает.
-    fn flash(&mut self, text: &str) {
+    pub(crate) fn flash(&mut self, text: &str) {
         self.notice = text.to_string();
         self.secrets.flashed = Some((Instant::now(), text.to_string()));
         self.ui_changed = true;

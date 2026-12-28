@@ -18,6 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
 const SIDE_WIDTH: i32 = 264;
 const TABS_WIDTH: i32 = 300;
+const SEARCH_WIDTH: i32 = 620;
+const SEARCH_HEIGHT: i32 = 440;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum PanelKind {
@@ -26,6 +28,10 @@ pub enum PanelKind {
     /// Список вкладок, выезжающий поверх страницы.
     Tabs,
     Passwords,
+    Search,
+    Bookmarks,
+    History,
+    Downloads,
 }
 
 impl PanelKind {
@@ -35,6 +41,10 @@ impl PanelKind {
             PanelKind::Blocker => "blocker",
             PanelKind::Tabs => "tabs",
             PanelKind::Passwords => "passwords",
+            PanelKind::Search => "search",
+            PanelKind::Bookmarks => "bookmarks",
+            PanelKind::History => "history",
+            PanelKind::Downloads => "downloads",
         }
     }
 }
@@ -111,6 +121,7 @@ impl App {
 
     pub(crate) fn destroy_side(&mut self) {
         self.secrets.dismiss();
+        self.index = None;
         if let Some(side) = self.side.take() {
             unsafe {
                 if let Some(c) = side.ctrl {
@@ -124,13 +135,20 @@ impl App {
     pub(crate) fn layout_side(&self, shown: bool) {
         let Some(side) = &self.side else { return };
         let (all, page) = self.areas();
-        let (css, left) = match self.panel {
-            Some(PanelKind::Tabs) => (TABS_WIDTH, true),
-            _ => (SIDE_WIDTH, false),
+        let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
+        let below = (all.bottom - page.top).max(0);
+        // Список вкладок слева, поиск посередине, остальное справа.
+        let (width, height) = match self.panel {
+            Some(PanelKind::Tabs) => (TABS_WIDTH, below),
+            Some(PanelKind::Search) => (SEARCH_WIDTH, (SEARCH_HEIGHT * dpi / 96).min(below)),
+            _ => (SIDE_WIDTH, below),
         };
-        let width = (css * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96).min(all.right);
-        let x = if left { 0 } else { all.right - width };
-        let height = (all.bottom - page.top).max(0);
+        let width = (width * dpi / 96).min(all.right);
+        let x = match self.panel {
+            Some(PanelKind::Tabs) => 0,
+            Some(PanelKind::Search) => (all.right - width) / 2,
+            _ => all.right - width,
+        };
         unsafe {
             if shown {
                 let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE);
@@ -184,6 +202,9 @@ impl App {
         drop(filtering);
         if self.panel == Some(PanelKind::Passwords) {
             state["passwords"] = self.password_state();
+        }
+        if self.panel == Some(PanelKind::Downloads) {
+            self.send_downloads();
         }
         unsafe {
             let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
@@ -327,7 +348,12 @@ impl App {
             "navigate" => self.navigate(word("text")),
             "reload" => self.command(Command::Reload),
             "print" => self.command(Command::Print),
-            "downloads" => self.command(Command::Downloads),
+            "bookmark" => self.command(Command::Bookmark),
+            cmd if cmd.starts_with("lib") => {
+                if from == From::Side {
+                    self.library_command(cmd, v);
+                }
+            }
             "focusPage" => self.focus_page(),
             "window" => self.window_button(word("action")),
             "testFullscreen" => self.pretend_fullscreen(v["on"].as_bool().unwrap_or(false)),
@@ -336,6 +362,10 @@ impl App {
                 "blocker" => self.toggle_panel(PanelKind::Blocker),
                 "tabs" => self.toggle_panel(PanelKind::Tabs),
                 "passwords" => self.toggle_panel(PanelKind::Passwords),
+                "search" => self.toggle_panel(PanelKind::Search),
+                "bookmarks" => self.toggle_panel(PanelKind::Bookmarks),
+                "history" => self.toggle_panel(PanelKind::History),
+                "downloads" => self.toggle_panel(PanelKind::Downloads),
                 _ => {
                     if let Some(kind) = self.panel {
                         self.toggle_panel(kind);
