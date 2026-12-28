@@ -6,6 +6,7 @@
     panel: 'settings' | 'blocker'
     theme: string
     tabsAt: string
+    frame: string
     blocked: number
     level: string
     autoUpdate: boolean
@@ -64,6 +65,7 @@
         <label><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => set('tabs', value)} />{text}</label>
       {/each}
     </fieldset>
+    <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
     <fieldset>
       <legend>Блокировка на всех сайтах</legend>
       <select id="level" value={s.level} onchange={(e) => set('level', e.currentTarget.value)}>

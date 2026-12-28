@@ -157,7 +157,11 @@ impl Blocker {
         if level < Level::Standard {
             return String::new();
         }
-        self.active(level).filter(|(info, _)| info.scripts).map(|(_, e)| e.url_cosmetic_resources(url).injected_script).collect()
+        let mut out: String = self.active(level).filter(|(info, _)| info.scripts).map(|(_, e)| e.url_cosmetic_resources(url).injected_script).collect();
+        if crate::address::host_of(url).is_some_and(|h| h == "youtube.com" || h.ends_with(".youtube.com")) {
+            out.push_str(include_str!("youtube-notice.js"));
+        }
+        out
     }
 
     fn active(&self, level: Level) -> impl Iterator<Item = &(&'static ListInfo, Engine)> {
@@ -313,6 +317,14 @@ mod tests {
         assert!(trusted.scripts(url, Level::Standard).contains("setIt(\"x\")"), "{}", trusted.scripts(url, Level::Standard));
         assert!(trusted.scripts(url, Level::Basic).is_empty());
         assert!(Blocker::new([(&LISTS[0], rule)], &json).scripts(url, Level::Standard).is_empty());
+    }
+
+    #[test]
+    fn youtube_notice_is_hidden_only_there() {
+        let b = blocker("", "");
+        assert!(b.scripts("https://www.youtube.com/", Level::Standard).contains("MutationObserver"));
+        assert!(b.scripts("https://www.youtube.com/", Level::Basic).is_empty());
+        assert!(b.scripts("https://notyoutube.com/", Level::Standard).is_empty());
     }
 
     #[test]

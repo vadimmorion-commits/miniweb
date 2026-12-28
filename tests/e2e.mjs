@@ -2,7 +2,7 @@
 // Управляет панелью и страницами через отладочный порт WebView2.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -19,6 +19,8 @@ const pages = {
   '/b': page('B'),
   '/ads': page('Ads', '<script src="/prebid.js"></script>'),
   '/form': page('Form', '<input id=f>'),
+  // Скрипт против плашки YouTube на поддельной разметке.
+  '/toast': page('Toast', `<script>${readFileSync(resolve(import.meta.dirname, '../crates/core/src/youtube-notice.js'), 'utf8')}</script><tp-yt-paper-toast id=t>Відео не завантажується?</tp-yt-paper-toast><tp-yt-paper-toast id=o>Додано в чергу</tp-yt-paper-toast>`),
   '/cosmetic': page('Cosmetic', '<div id=a class=ad-box>реклама</div><div id=b class=my-generic>реклама</div><div id=c>текст</div><script src="/my-block.js"></script>'),
   '/popup': page('Popup', '<script>opener && opener.postMessage("hi", "*")</script>'),
   '/opener': page('Opener', '<script>window.got="";onmessage=e=>got=e.data</script>'),
@@ -156,6 +158,12 @@ try {
   await send('panel')
   check('закрытая боковая панель уничтожена', await until(async () => !(await side())))
 
+  await send('navigate', { text: `${base}/toast` })
+  const toast = async () => evaluate(await site('/toast'), `['t','o'].map(i => getComputedStyle(document.getElementById(i)).display === 'none').join()`)
+  check('плашка «не завантажується» скрыта, другие нет', await until(async () => (await toast()) === 'true,false'), await toast())
+  await evaluate(await site('/toast'), `document.getElementById('t').textContent = 'Збережено'`)
+  check('та же рамка с другим текстом снова видна', await until(async () => (await toast()) === 'false,false'), await toast())
+
   await send('navigate', { text: `${base}/b` })
   await until(async () => (await activeTitle()) === 'B')
   await sleep(1500)
@@ -189,6 +197,15 @@ try {
   await gear()
   check('настройки открываются, страница уступает место', await until(async () => (await size())[0] < full[0] - 150), `${full} ${await size()}`)
   check('верхняя панель при этом остаётся полоской', (await uiHeight()) <= 80, `${await uiHeight()}`)
+  check('кнопки окна в ряду вкладок', await inUi(`!!document.querySelector('.tabs .window .close')`))
+  await clickSide('#frame')
+  check('заголовок Windows включается, свои кнопки уходят', await until(async () => !(await inUi(`!!document.querySelector('.window')`))))
+  await clickSide('#frame')
+  await until(() => inUi(`!!document.querySelector('.tabs .window')`))
+  await send('window', { action: 'max' })
+  check('развернуть', await until(() => inUi(`!!document.querySelector('[title="Восстановить"]')`)))
+  await send('window', { action: 'max' })
+  check('восстановить', await until(() => inUi(`!!document.querySelector('[title="Развернуть"]')`)))
   check('печать внутри настроек', await until(() => inSide(`!!document.querySelector('[title="Ctrl+P"]')`)))
   await clickSide('fieldset:nth-of-type(2) label:nth-of-type(2) input')
   check('вкладки слева без перезапуска', await until(async () => inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`)))
@@ -236,7 +253,8 @@ try {
   check('с набранным в форме не выгружается', !!(await site('/form')))
   await send('activate', { id: 1 })
   check('выгруженная восстанавливается', await until(async () => (await activeTitle()) === 'A'))
-  await quit()
+  await send('window', { action: 'close' })
+  check('кнопка закрытия выходит из браузера', await gone())
 } finally {
   try {
     await kill()

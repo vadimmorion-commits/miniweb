@@ -9,7 +9,7 @@ use miniweb_core::blocker::Level;
 use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{Settings, Switch, TabsAt, Theme};
+use miniweb_core::settings::{Frame, Settings, Switch, TabsAt, Theme};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -138,6 +138,8 @@ pub struct App {
     pub(crate) side: Option<Side>,
     /// Панель сейчас на всё окно, а не полоской сверху.
     ui_whole: bool,
+    /// Развёрнуто ли окно: от этого зависит кнопка в панели.
+    maximized: bool,
     pub(crate) ui_ready: bool,
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
@@ -213,6 +215,7 @@ impl App {
             panel: None,
             side: None,
             ui_whole: false,
+            maximized: false,
             ui_ready: false,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
@@ -233,6 +236,7 @@ impl App {
     }
 
     pub fn start(&mut self) {
+        self.apply_frame();
         self.restore_window();
         self.apply_title_bar();
         // Окно панели должно лежать под всеми страницами: см. keep_ui_below.
@@ -280,6 +284,12 @@ impl App {
             }
             Msg::EnvReady(None) => self.fail("Не найден или не запустился WebView2 Runtime"),
             Msg::UiReady(Some(ctrl)) => {
+                // Перетаскивание окна за панель (CSS app-region).
+                unsafe {
+                    if let Ok(s) = ctrl.CoreWebView2().and_then(|c| c.Settings()?.cast::<ICoreWebView2Settings9>()) {
+                        let _ = s.SetIsNonClientRegionSupportEnabled(true);
+                    }
+                }
                 if unsafe { self.setup_view(&ctrl, From::Strip) }.is_err() {
                     return self.fail("Не удалось создать панель");
                 }
@@ -419,11 +429,14 @@ impl App {
         }
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as f64;
         let [left, top, right, bottom] = self.insets.unwrap_or([0, (DEFAULT_TOP * dpi / 96.0).round() as i32, 0, 0]);
+        // Панель начинается под полоской для изменения размера.
+        r.top = self.edge().min(r.bottom);
+        let top = (r.top + top).min(r.bottom);
         let page = RECT {
             left: left.min(r.right),
-            top: top.min(r.bottom),
+            top,
             right: (r.right - right).max(left.min(r.right)),
-            bottom: (r.bottom - bottom).max(top.min(r.bottom)),
+            bottom: (r.bottom - bottom).max(top),
         };
         (r, page)
     }
@@ -434,13 +447,15 @@ impl App {
         let (all, rest) = self.areas();
         self.ui_whole = self.needs_whole_window();
         let ui = if self.ui_whole { all } else { RECT { bottom: rest.top, ..all } };
+        // Внутри своего окна панель всегда с нуля.
+        let inner = RECT { left: 0, top: 0, right: ui.right, bottom: ui.bottom - ui.top };
         if shown {
             unsafe {
-                let _ = SetWindowPos(self.ui_host, None, 0, 0, ui.right, ui.bottom, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = SetWindowPos(self.ui_host, None, 0, ui.top, ui.right, inner.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
         let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
-        for (ctrl, area) in [(self.ui.as_ref(), ui), (page, rest)] {
+        for (ctrl, area) in [(self.ui.as_ref(), inner), (page, rest)] {
             let Some(ctrl) = ctrl else { continue };
             unsafe {
                 if shown {
@@ -450,6 +465,48 @@ impl App {
             }
         }
         self.layout_side(shown);
+        if shown && self.maximized != unsafe { IsZoomed(self.main) }.as_bool() {
+            self.maximized = !self.maximized;
+            self.ui_changed = true;
+        }
+    }
+
+    fn frameless(&self) -> bool {
+        self.settings.frame == Frame::Tabs
+    }
+
+    /// Высота полоски, за которую меняют размер сверху; у развёрнутого окна её нет.
+    fn edge(&self) -> i32 {
+        if !self.frameless() || unsafe { IsZoomed(self.main) }.as_bool() {
+            return 0;
+        }
+        4 * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96
+    }
+
+    /// Сообщает окну, рисовать ли заголовок Windows, и перестраивает рамку.
+    pub(crate) fn apply_frame(&self) {
+        let edge = 4 * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96;
+        crate::set_frame(self.frameless(), edge, self.settings.tabs == TabsAt::Top);
+        unsafe {
+            let _ = SetWindowPos(self.main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            let _ = InvalidateRect(Some(self.main), None, true);
+        }
+    }
+
+    pub(crate) fn window_button(&mut self, action: &str) {
+        unsafe {
+            match action {
+                "min" => {
+                    let _ = ShowWindow(self.main, SW_MINIMIZE);
+                }
+                "max" => {
+                    let show = if IsZoomed(self.main).as_bool() { SW_RESTORE } else { SW_MAXIMIZE };
+                    let _ = ShowWindow(self.main, show);
+                }
+                "close" => post(Msg::Quit),
+                _ => {}
+            }
+        }
     }
 
     /// WebView2 кладёт окно новой страницы под уже созданные, поэтому панель опускаем обратно.
@@ -935,6 +992,8 @@ impl App {
             "notice": self.notice,
             "tabsAt": self.settings.tabs.name(),
             "theme": self.settings.theme.name(),
+            "frame": self.settings.frame.name(),
+            "maximized": self.maximized,
             "panel": self.panel.map(PanelKind::name),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());

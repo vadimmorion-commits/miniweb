@@ -14,9 +14,11 @@
     tabsAt: 'top' | 'left' | 'right'
     theme: 'system' | 'light' | 'dark'
     panel: 'settings' | 'blocker' | null
+    frame: 'tabs' | 'system'
+    maximized: boolean
   }
 
-  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', tabsAt: 'top', theme: 'system', panel: null })
+  let s: State = $state({ tabs: [], active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsAt: 'top', theme: 'system', panel: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -75,6 +77,16 @@
 
 <svelte:window onkeydown={escape} />
 
+{#snippet windowButtons()}
+  <!-- Пустое место тянет окно, двойной щелчок разворачивает. -->
+  <div class="drag"></div>
+  <div class="window">
+    <button title="Свернуть" onclick={() => send('window', { action: 'min' })}>&#x2013;</button>
+    <button title={s.maximized ? 'Восстановить' : 'Развернуть'} onclick={() => send('window', { action: 'max' })}>{s.maximized ? '❐' : '□'}</button>
+    <button class="close" title="Закрыть" onclick={() => send('window', { action: 'close' })}>✕</button>
+  </div>
+{/snippet}
+
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'}>
   {#each s.tabs as t (t.id)}
@@ -87,6 +99,7 @@
     </div>
   {/each}
   <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}>+</button>
+  {#if s.frame === 'tabs' && s.tabsAt === 'top'}{@render windowButtons()}{/if}
 </div>
 {/snippet}
 
@@ -122,6 +135,7 @@
   {/if}
   <button title="Загрузки (Ctrl+J)" onclick={() => send('downloads')}>⭳</button>
   <button title="Настройки (Ctrl+,)" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
+  {#if s.frame === 'tabs' && s.tabsAt !== 'top'}{@render windowButtons()}{/if}
 </div>
 
 <div class="middle">
@@ -140,8 +154,40 @@
     display: flex;
     flex: none;
     gap: 2px;
-    padding: 4px 6px 0;
+    padding: 4px 0 0 6px;
     height: 30px;
+  }
+  .tab,
+  .new,
+  .window {
+    app-region: no-drag;
+  }
+  .tabs:not(.column) {
+    app-region: drag;
+  }
+  .drag {
+    flex: 1;
+    min-width: 40px;
+    align-self: stretch;
+    app-region: drag;
+  }
+  .window {
+    display: flex;
+    flex: none;
+    align-self: stretch;
+  }
+  .window button {
+    width: 44px;
+    height: auto;
+    border-radius: 0;
+  }
+  .window .close:hover {
+    background: #c42b1c;
+    color: #fff;
+  }
+  .column .window,
+  .column .drag {
+    display: none;
   }
   .tab {
     display: flex;
@@ -203,7 +249,7 @@
     height: 38px;
     align-items: center;
     gap: 4px;
-    padding: 0 6px;
+    padding: 0 0 0 6px;
     background: var(--surface);
   }
   .bar button {

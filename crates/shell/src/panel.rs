@@ -214,6 +214,10 @@ impl App {
                 self.filtering.borrow_mut().policy.global = self.settings.level;
                 match key {
                     "theme" => self.apply_theme(),
+                    "frame" | "tabs" => {
+                        self.apply_frame();
+                        self.layout();
+                    }
                     "level" => self.protection_changed(),
                     _ if LISTS.iter().any(|l| l.id == key) => self.protection_changed(),
                     _ => {}
@@ -284,6 +288,7 @@ impl App {
             "print" => self.command(Command::Print),
             "downloads" => self.command(Command::Downloads),
             "focusPage" => self.focus_page(),
+            "window" => self.window_button(word("action")),
             "panel" => match word("kind") {
                 "settings" => self.toggle_panel(PanelKind::Settings),
                 "blocker" => self.toggle_panel(PanelKind::Blocker),

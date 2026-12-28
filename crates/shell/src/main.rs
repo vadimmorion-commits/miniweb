@@ -25,6 +25,11 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
     static MAIN: Cell<isize> = const { Cell::new(0) };
     static DARK: Cell<bool> = const { Cell::new(false) };
+    /// Своё оформление вместо заголовка Windows и высота полоски сверху для изменения размера.
+    static FRAMELESS: Cell<bool> = const { Cell::new(false) };
+    static EDGE: Cell<i32> = const { Cell::new(0) };
+    /// Вкладки сверху: полоска того же цвета, что их ряд.
+    static TOP_TABS: Cell<bool> = const { Cell::new(true) };
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
@@ -43,6 +48,49 @@ pub fn set_dark(dark: bool) {
     DARK.set(dark);
 }
 
+pub fn set_frame(frameless: bool, edge: i32, top_tabs: bool) {
+    FRAMELESS.set(frameless);
+    EDGE.set(edge);
+    TOP_TABS.set(top_tabs);
+}
+
+/// Убирает заголовок Windows, оставляя боковые рамки, тень и прилипание к краям.
+unsafe fn client_area(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
+    let params = &mut *(l.0 as *mut NCCALCSIZE_PARAMS);
+    let top = params.rgrc[0].top;
+    let result = DefWindowProcW(hwnd, WM_NCCALCSIZE, w, l);
+    // Развёрнутое окно выходит за экран на толщину рамки.
+    let hidden = if IsZoomed(hwnd).as_bool() {
+        let dpi = GetDpiForWindow(hwnd);
+        GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+    } else {
+        0
+    };
+    params.rgrc[0].top = top + hidden;
+    result
+}
+
+/// Полоска над панелью принадлежит окну: за неё тянут верхний край.
+unsafe fn hit_test(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
+    let result = DefWindowProcW(hwnd, WM_NCHITTEST, w, l);
+    if !FRAMELESS.get() || result.0 != HTCLIENT as isize || IsZoomed(hwnd).as_bool() {
+        return result;
+    }
+    let mut r = RECT::default();
+    let _ = GetWindowRect(hwnd, &mut r);
+    let (x, y) = ((l.0 & 0xffff) as i16 as i32, ((l.0 >> 16) & 0xffff) as i16 as i32);
+    let corner = EDGE.get() * 4;
+    if y - r.top >= EDGE.get() {
+        result
+    } else if x - r.left < corner {
+        LRESULT(HTTOPLEFT as isize)
+    } else if r.right - x < corner {
+        LRESULT(HTTOPRIGHT as isize)
+    } else {
+        LRESULT(HTTOP as isize)
+    }
+}
+
 /// Цвет `--surface` из темы панели (COLORREF: синий, зелёный, красный).
 unsafe fn erase(hwnd: HWND, dc: HDC) {
     let color = if DARK.get() { 0x0031_2d2b } else { 0x00f9_f7f6 };
@@ -51,6 +99,13 @@ unsafe fn erase(hwnd: HWND, dc: HDC) {
     let _ = GetClientRect(hwnd, &mut r);
     FillRect(dc, &r, brush);
     let _ = DeleteObject(brush.into());
+    if FRAMELESS.get() && TOP_TABS.get() {
+        // `--frame` из темы панели.
+        let brush = CreateSolidBrush(COLORREF(if DARK.get() { 0x0022_1f1e } else { 0x00e5_e1df }));
+        r.bottom = EDGE.get();
+        FillRect(dc, &r, brush);
+        let _ = DeleteObject(brush.into());
+    }
 }
 
 fn drain() {
@@ -67,6 +122,8 @@ fn drain() {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_WAKE => drain(),
+        WM_NCCALCSIZE if w.0 != 0 && FRAMELESS.get() => return client_area(hwnd, w, l),
+        WM_NCHITTEST => return hit_test(hwnd, w, l),
         WM_ERASEBKGND => {
             erase(hwnd, HDC(w.0 as _));
             return LRESULT(1);

@@ -26,6 +26,8 @@ macro_rules! choice {
 choice!(Theme { System = "system", Light = "light", Dark = "dark" });
 choice!(TabsAt { Top = "top", Left = "left", Right = "right" });
 choice!(Switch { On = "on", Off = "off" });
+// Свой заголовок: вкладки у самого верха окна.
+choice!(Frame { Tabs = "tabs", System = "system" });
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Settings {
@@ -35,13 +37,14 @@ pub struct Settings {
     /// Включённые списки, по порядку `LISTS`.
     pub lists: [Switch; LISTS.len()],
     pub auto_update: Switch,
+    pub frame: Frame,
 }
 
 impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)) {
             if let Some(value) = storage.setting(key)? {
                 s.apply(key, &value);
@@ -59,6 +62,7 @@ impl Settings {
             "tabs" => put(&mut self.tabs, TabsAt::parse(value)),
             "level" => put(&mut self.level, Level::parse(value)),
             "auto_update" => put(&mut self.auto_update, Switch::parse(value)),
+            "frame" => put(&mut self.frame, Frame::parse(value)),
             _ => match LISTS.iter().position(|l| l.id == key) {
                 Some(i) => put(&mut self.lists[i], Switch::parse(value)),
                 None => false,
