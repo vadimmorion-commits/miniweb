@@ -2,7 +2,7 @@
 // Управляет панелью и страницами через отладочный порт WebView2.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -16,6 +16,7 @@ let failed = 0
 const page = (title, body = '') => `<!doctype html><meta charset=utf-8><title>${title}</title>${body}`
 const pages = {
   '/a': page('A'),
+  '/iconic': page('Iconic', '<link rel=icon href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==">'),
   '/b': page('B'),
   '/login': page('Login', '<form onsubmit="return false"><input id=u name=user autocomplete=username><input id=p type=password></form>'),
   // Изолированная страница того же сайта.
@@ -537,6 +538,49 @@ try {
   check('«Вернуть как было»', await until(async () => (await inUi(`!!document.querySelector('.past')`)) && !(await inUi(`!!document.querySelector('.bar.bottom')`)) && ['#f6f7f9', '#2b2d31'].includes(await colour())), await colour())
   await quit()
 
+  // Порядок вкладок, действия из их меню, папка загрузок. Отдельный профиль: другим проверкам не мешаем.
+  await start(`--data-dir=${join(data, 'tabs')}`)
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  await send('new')
+  await send('navigate', { text: `${base}/b` })
+  await until(async () => (await activeTitle()) === 'B')
+  const tabIds = () => inUi(`[...document.querySelectorAll('.tab')].map(t => +t.dataset.tab)`)
+  const [first, last] = [(await tabIds())[0], (await tabIds()).at(-1)]
+  await send('moveTab', { id: last, to: 0 })
+  check('вкладка переставляется', await until(async () => (await titles()).startsWith('B,A')), await titles())
+  await send('tabAction', { id: last, action: 'duplicate' })
+  check('дублирование встаёт рядом', await until(async () => (await titles()).startsWith('B,B,A')), await titles())
+  await send('tabAction', { id: first, action: 'others' })
+  check('закрыть остальные', await until(async () => (await titles()) === 'A'), await titles())
+  await send('tabAction', { id: first, action: 'reopen' })
+  check('вернуть закрытую из меню', await until(async () => (await state()).tabs.length === 2))
+  await send('tabAction', { id: first, action: 'right' })
+  check('закрыть следующие', await until(async () => (await state()).tabs.length >= 1 && (await titles()).endsWith('A')), await titles())
+  // Адрес, мелькнувший внутри страницы, в историю не идёт.
+  await send('activate', { id: first })
+  await evaluate(await site('/a'), `history.replaceState(null, '', '/a?step=1'); setTimeout(() => history.replaceState(null, '', '/a?step=2'), 500)`)
+  await sleep(6000)
+  await send('panel', { kind: 'history' })
+  await sleep(800)
+  const past = await until(() => inSide(`new Promise(ok => { const h = (e) => { if (e.data.reply === 'history') { chrome.webview.removeEventListener('message', h); ok(e.data.items.map(i => i.url).join(' ')) } }; chrome.webview.addEventListener('message', h); chrome.webview.postMessage({ cmd: 'libList', text: '' }) })`))
+  check('в истории только устоявшийся адрес', past.includes('step=2') && !past.includes('step=1'), past)
+  await send('panel')
+  await send('navigate', { text: `${base}/iconic` })
+  check('значок виден на вкладке', await until(() => inUi(`!!document.querySelector('.tab.active img')?.src.startsWith('data:image/png')`)))
+  await send('new')
+  check('и не пропадает при следующих обновлениях', await until(async () => (await state()).tabs.length === 3 && inUi(`!!document.querySelector('.tab img')`)))
+  await send('panel', { kind: 'tabs' })
+  check('значок есть и в боковом списке вкладок', await until(() => inSide(`!!document.querySelector('img')?.src.startsWith('data:image/png')`)))
+  await send('panel')
+  await send('panel', { kind: 'settings' })
+  const dir = join(data, 'loads')
+  mkdirSync(dir, { recursive: true })
+  await until(() => inSide(`!!document.getElementById('download-dir')`))
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'downloadDir', path: dir })})`)
+  check('папка загрузок меняется', await until(async () => (await inSide(`document.getElementById('download-dir').value`)).toLowerCase() === dir.toLowerCase()))
+  await quit()
+
   // Синхронизация: два «компьютера» с общей папкой.
   const shared = mkdtempSync(join(tmpdir(), 'miniweb-e2e-sync-'))
   const second = `--data-dir=${join(data, 'second')}`
@@ -731,14 +775,16 @@ try {
   // Сроки в секундах вместо минут.
   await start('--timers=5,25')
   await send('new')
+  // Вкладка уже на этой странице: ждём новый документ, иначе набранное пропадёт при перезагрузке.
+  await evaluate(await site('/form'), 'window.old = true').catch(() => {})
   await send('navigate', { text: `${base}/form` })
-  await until(async () => !!(await site('/form')))
-  await until(async () => (await evaluate(await site('/form'), `(document.getElementById('f') ?? {}).value = 'набрано'`)) === 'набрано')
+  const typeInto = async (path, id, property, text) =>
+    until(async () => (await evaluate(await site(path), `(() => { const e = document.getElementById('${id}'); if (window.old || document.readyState !== 'complete' || !e) return ''; return e.${property} = '${text}' })()`)) === text)
+  check('в форму набрано', await typeInto('/form', 'f', 'value', 'набрано'))
   // Набранное в редактируемом блоке (как письмо в почте) — тоже черновик.
   await send('new')
   await send('navigate', { text: `${base}/draft` })
-  await until(async () => !!(await site('/draft')))
-  await until(async () => (await evaluate(await site('/draft'), `(document.getElementById('d') ?? {}).textContent = 'письмо'`)) === 'письмо')
+  check('в редактор набрано', await typeInto('/draft', 'd', 'textContent', 'письмо'))
   // Отмеченный сайт не засыпает: тот же сервер под другим именем.
   await send('new')
   await send('navigate', { text: `${base.replace('127.0.0.1', 'localhost')}/b` })

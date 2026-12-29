@@ -288,11 +288,15 @@ pub unsafe fn wire(
     )?;
     let s = shared.clone();
     core.add_SourceChanged(
-        &SourceChangedEventHandler::create(Box::new(move |core, _| {
+        &SourceChangedEventHandler::create(Box::new(move |core, args| {
             if let Some(core) = core {
                 let url = text(|p| core.Source(p));
                 s.url.borrow_mut().clone_from(&url);
-                send(PageEvent::Url(url));
+                let mut new_document = BOOL(1);
+                if let Some(args) = args {
+                    let _ = args.IsNewDocument(&mut new_document);
+                }
+                send(PageEvent::Url(url, new_document.as_bool()));
             }
             Ok(())
         })),

@@ -94,12 +94,20 @@ fn decrypt(key: &[u8], file: &[u8]) -> Option<Ledger> {
     serde_json::from_slice(&text).ok()
 }
 
-/// Где обычно лежит Google Диск: отдельная буква или папка в профиле.
+/// Где обычно лежат Google Диск (отдельная буква или папка в профиле) и OneDrive: личный раньше рабочего.
 fn drive_folders() -> Vec<String> {
     let names = ["My Drive", "Мой диск", "Мій диск"];
     let mut roots: Vec<String> = ('D'..='Z').map(|c| format!("{c}:\\")).collect();
     roots.extend(std::env::var("USERPROFILE").ok());
-    roots.iter().flat_map(|r| names.iter().map(move |n| Path::new(r).join(n))).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).collect()
+    let google = roots.iter().flat_map(|r| names.iter().map(move |n| Path::new(r).join(n)));
+    let one = ["OneDriveConsumer", "OneDrive", "OneDriveCommercial"].into_iter().filter_map(|v| std::env::var(v).ok()).map(PathBuf::from);
+    let mut found: Vec<String> = Vec::new();
+    for dir in google.chain(one).filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()) {
+        if !found.contains(&dir) {
+            found.push(dir);
+        }
+    }
+    found
 }
 
 impl App {

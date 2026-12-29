@@ -204,6 +204,7 @@ impl App {
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
         state["sync"] = self.sync_state();
+        state["downloadDir"] = json!(self.download_dir());
         state["search"] = json!(self.settings.search.name());
         state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
@@ -223,6 +224,7 @@ impl App {
         if self.panel == Some(PanelKind::Downloads) {
             self.send_downloads();
         }
+        state["icons"] = crate::icons::fresh(&self.tabs, &mut self.side_icons);
         unsafe {
             let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
         }
@@ -378,6 +380,7 @@ impl App {
         let word = |key: &str| v[key].as_str().unwrap_or("");
         match word("cmd") {
             "ready" if from == From::Strip => {
+                self.strip_icons.clear();
                 self.ui_ready = true;
                 self.ui_changed = true;
                 if self.tabs.get(self.tabs.active()).is_some_and(|t| t.url.is_empty()) {
@@ -388,9 +391,18 @@ impl App {
                 if let Some(side) = &mut self.side {
                     side.ready = true;
                 }
+                self.side_icons.clear();
                 self.ui_changed = true;
             }
             "activate" => self.activate(id),
+            "moveTab" => {
+                if self.tabs.move_to(id, v["to"].as_u64().unwrap_or(0) as usize) {
+                    (self.session_changed, self.ui_changed) = (true, true);
+                }
+            }
+            "tabMenu" => self.tab_menu(id),
+            "tabAction" => self.tab_action(id, word("action")),
+            "downloadDir" if from == From::Side => self.set_download_dir(word("path")),
             "close" => self.close(id),
             "new" => self.command(Command::New),
             "navigate" => self.navigate(word("text")),

@@ -3,6 +3,7 @@ use crate::filtering::{self, Filtering};
 use crate::page::{self, text, Shared, SharedFiltering};
 use crate::panel::{PanelKind, Side};
 use crate::post;
+use crate::icons;
 use crate::secrets::Secrets;
 use crate::view::Look;
 use base64::Engine as _;
@@ -16,7 +17,7 @@ use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, The
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -37,6 +38,9 @@ const UI_HTML: &str = include_str!("../../../ui/dist/index.html");
 /// Место под верхней панелью, пока интерфейс не сообщил свои размеры (CSS-пиксели).
 const DEFAULT_TOP: f64 = 72.0;
 // SmartScreen не выключаем: это защита от опасных сайтов.
+/// Сколько должен постоять адрес, сменившийся без загрузки страницы.
+const SETTLE: Duration = Duration::from_secs(3);
+
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 
 #[derive(Debug, Clone, Copy)]
@@ -83,7 +87,8 @@ pub enum PageEvent {
     Loading(bool),
     Content,
     Parsed,
-    Url(String),
+    /// Новый адрес и новый ли это документ.
+    Url(String, bool),
     /// Переход не удался; вот что на самом деле открыто.
     Stayed(String),
     /// Переход оказался файлом; вот что осталось на экране.
@@ -165,6 +170,8 @@ struct View {
     fullscreen: bool,
     /// Косметика этой страницы, если нужно искать общие правила по её классам.
     generic: Option<Cosmetic>,
+    /// Адрес, сменившийся внутри страницы и ещё не записанный в историю.
+    pending_visit: Option<(Instant, String)>,
 }
 
 pub struct App {
@@ -185,6 +192,9 @@ pub struct App {
     pub(crate) settings: Settings,
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
+    /// Метки значков, уже отданных верхней и боковой панелям.
+    pub(crate) strip_icons: HashSet<String>,
+    pub(crate) side_icons: HashSet<String>,
     /// Безопасный запуск.
     pub(crate) safe: bool,
     /// Боковая панель: настройки или блокировщик. Живёт, только пока открыта.
@@ -221,7 +231,7 @@ pub struct App {
     pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
-    session_changed: bool,
+    pub(crate) session_changed: bool,
     /// Сменились только названия и значки: страницы меняют их часто, пишем реже.
     titles_changed: bool,
     pub(crate) ui_changed: bool,
@@ -289,6 +299,8 @@ impl App {
             settings,
             look,
             sync: Default::default(),
+            strip_icons: HashSet::new(),
+            side_icons: HashSet::new(),
             safe,
             panel: None,
             side: None,
@@ -842,6 +854,7 @@ impl App {
                 dirty_form: false,
                 fullscreen: false,
                 generic: None,
+                pending_visit: None,
             },
         );
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |code, ctrl| {
@@ -950,7 +963,9 @@ impl App {
                     self.session_changed |= self.titles_changed;
                 }
             }
-            PageEvent::Url(url) => {
+            PageEvent::Url(url, new_document) => {
+                view.pending_visit = None;
+                let mut later = None;
                 if let Some(t) = self.tabs.get_mut(id).filter(|_| url != "about:blank") {
                     if host_of(&t.url) != host_of(&url) {
                         t.icon.clear();
@@ -958,7 +973,14 @@ impl App {
                     t.url = url.clone();
                     self.session_changed = true;
                     let title = t.title.clone();
-                    self.remember_visit(&url, &title);
+                    if new_document {
+                        self.remember_visit(&url, &title);
+                    } else {
+                        later = Some((Instant::now(), url));
+                    }
+                }
+                if let Some(view) = self.views.get_mut(&id) {
+                    view.pending_visit = later;
                 }
             }
             PageEvent::Stayed(url) => {
@@ -1069,12 +1091,12 @@ impl App {
         }
     }
 
-    fn leave_active(&mut self) {
+    pub(crate) fn leave_active(&mut self) {
         self.seen.insert(self.tabs.active(), Instant::now());
     }
 
     /// Активная вкладка сменилась.
-    fn switched(&mut self) {
+    pub(crate) fn switched(&mut self) {
         self.hold = false;
         self.notice.clear();
         self.session_changed = true;
@@ -1259,7 +1281,7 @@ impl App {
                     Some(State::Sleeping) => "sleeping",
                     _ => "unloaded",
                 };
-                json!({ "id": t.id, "title": t.title, "url": t.url, "icon": t.icon, "state": state, "loading": v.is_some_and(|v| v.loading) })
+                json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading) })
             })
             .collect();
         let view = self.views.get(&active);
@@ -1292,6 +1314,7 @@ impl App {
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
             if let Some(core) = self.ui.as_ref().and_then(|u| u.CoreWebView2().ok()) {
+                state["icons"] = icons::fresh(&self.tabs, &mut self.strip_icons);
                 let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
             }
             let _ = SetWindowTextW(self.main, &HSTRING::from(title.map_or("miniweb".into(), |t| format!("{t} — miniweb"))));
@@ -1299,8 +1322,23 @@ impl App {
         self.post_side(state);
     }
 
+    /// Сайты меняют адрес на ходу (карта, прокрутка, фильтры): в историю попадает тот, что постоял.
+    fn settled_visits(&mut self) {
+        let due: Vec<(TabId, String)> = self
+            .views
+            .iter_mut()
+            .filter_map(|(&id, v)| v.pending_visit.take_if(|p| p.0.elapsed() >= SETTLE).map(|p| (id, p.1)))
+            .collect();
+        for (id, url) in due {
+            if let Some(t) = self.tabs.get(id) {
+                self.remember_visit(&url, &t.title);
+            }
+        }
+    }
+
     fn tick(&mut self) {
         self.ticks += 1;
+        self.settled_visits();
         if self.secrets.expire() {
             self.ui_changed = true;
         }
@@ -1342,7 +1380,7 @@ impl App {
     }
 
     /// Сайт вкладки, которую просили не усыплять (мессенджер, почта).
-    fn kept_awake(&self, id: TabId) -> bool {
+    pub(crate) fn kept_awake(&self, id: TabId) -> bool {
         self.tabs.get(id).and_then(|t| host_of(&t.url)).is_some_and(|h| self.storage.setting(&format!("awake:{h}")).ok().flatten().as_deref() == Some("1"))
     }
 

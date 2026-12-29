@@ -73,11 +73,7 @@ fn download_state(op: &ICoreWebView2DownloadOperation) -> (String, i64, &'static
 impl App {
     /// Пишет выгрузку в папку загрузок, не затирая прежние. Возвращает, что сказать человеку.
     pub(crate) fn export(&self, name: &str, kind: &str, content: &str) -> String {
-        let folder = self.ui.as_ref().and_then(|u| {
-            let core = unsafe { u.CoreWebView2() }.ok()?.cast::<ICoreWebView2_13>().ok()?;
-            let profile = unsafe { core.Profile() }.ok()?;
-            Some(PathBuf::from(unsafe { text(|p| profile.DefaultDownloadFolderPath(p)) }))
-        });
+        let folder = self.download_dir().map(PathBuf::from);
         // Скрытое окно проверок чужие папки не трогает.
         let folder = if self.hidden { Some(self.data_dir.clone()) } else { folder };
         let written = folder.and_then(|folder| {
@@ -93,6 +89,24 @@ impl App {
             Some(path) => format!("Сохранено: {}", path.display()),
             None => "Не удалось записать файл".to_string(),
         }
+    }
+
+    fn profile(&self) -> Option<ICoreWebView2Profile> {
+        let core = unsafe { self.ui.as_ref()?.CoreWebView2() }.ok()?.cast::<ICoreWebView2_13>().ok()?;
+        unsafe { core.Profile() }.ok()
+    }
+
+    /// Папка загрузок: её помнит сам профиль WebView2.
+    pub(crate) fn download_dir(&self) -> Option<String> {
+        let profile = self.profile()?;
+        Some(unsafe { text(|p| profile.DefaultDownloadFolderPath(p)) }).filter(|d| !d.is_empty())
+    }
+
+    pub(crate) fn set_download_dir(&mut self, path: &str) {
+        let path = path.trim();
+        let dir = std::path::Path::new(path);
+        let done = dir.is_absolute() && dir.is_dir() && self.profile().is_some_and(|p| unsafe { p.SetDefaultDownloadFolderPath(&windows::core::HSTRING::from(path)) }.is_ok());
+        self.flash(if done { "Папка загрузок изменена" } else { "Такой папки нет" });
     }
 
     pub(crate) fn load_library(&self) {

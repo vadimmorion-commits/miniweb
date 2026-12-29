@@ -32,7 +32,11 @@
   let typed: string | null = $state(null)
   let input: HTMLInputElement
 
+  // Значки приходят по одному разу, дальше по метке.
+  let icon: Record<string, string> = $state({})
+
   host.addEventListener('message', (e: MessageEvent) => {
+    Object.assign(icon, e.data.icons)
     if (e.data.focusAddress) {
       input.focus()
       input.select()
@@ -112,6 +116,37 @@
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
 
+  // Перетаскивание вкладок: порядок меняется на ходу, программе уходит итог.
+  let shifting: { id: number; x: number; y: number; moved: boolean } | null = null
+
+  function take(e: PointerEvent, id: number) {
+    if (e.button !== 0) return
+    shifting = { id, x: e.clientX, y: e.clientY, moved: false }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  function shift(e: PointerEvent) {
+    if (!shifting || (!shifting.moved && Math.hypot(e.clientX - shifting.x, e.clientY - shifting.y) < 8)) return
+    shifting.moved = true
+    const over = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.tab).find(Boolean)
+    const from = s.tabs.findIndex((t) => t.id === shifting!.id)
+    const to = s.tabs.findIndex((t) => String(t.id) === over)
+    if (from < 0 || to < 0 || from === to) return
+    s.tabs.splice(to, 0, ...s.tabs.splice(from, 1))
+  }
+
+  function put() {
+    if (!shifting) return
+    const { id, moved } = shifting
+    shifting = null
+    if (moved) send('moveTab', { id, to: s.tabs.findIndex((t) => t.id === id) })
+  }
+
+  function menu(e: MouseEvent, id: number) {
+    e.preventDefault()
+    send('tabMenu', { id })
+  }
+
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
   const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', shield: 'Блокировщик', search: 'Поиск везде', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
@@ -167,9 +202,9 @@
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
-    <div class="tab" class:active={t.id === s.active} class:idle={t.state !== 'live'}>
-      <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
-        {#if t.loading}<span class="dot">…</span>{:else if t.icon}<img src={t.icon} alt="" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} oncontextmenu={(e) => menu(e, t.id)}>
+      <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)} onpointermove={shift} onpointerup={put} onlostpointercapture={put}>
+        {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
       <button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>

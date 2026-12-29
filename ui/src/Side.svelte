@@ -13,6 +13,7 @@
     palette: string
     themeStatus: string
     awake: boolean
+    downloadDir: string | null
     sync: { dir: string | null; status: string; key: string | null; folders: string[]; locked: number }
     search: string
     searches: [string, string][]
@@ -107,6 +108,9 @@
     input.value = ''
   }
 
+  // Значки приходят по одному разу, дальше по метке.
+  let icon: Record<string, string> = $state({})
+
   let syncDir = $state('')
   let syncKey = $state('')
   let asked = false
@@ -142,6 +146,7 @@
   }
 
   host.addEventListener('message', (e: MessageEvent) => {
+    Object.assign(icon, e.data.icons)
     // Ответы библиотеке разбирает она сама.
     if (e.data.reply) return
     if (!e.data.reveal) return void (s = e.data)
@@ -178,7 +183,7 @@
       {#each found as t, i (t.id)}
         <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked}>
           <button class="name" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
-            {#if t.icon}<img src={t.icon} alt="" />{:else}<i></i>{/if}
+            {#if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
             <span>{label(t)}</span>
           </button>
           <button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>
@@ -277,6 +282,11 @@
       <select id="search-engine" value={s.search} onchange={(e) => set('search', e.currentTarget.value)}>
         {#each s.searches as [key, name] (key)}<option value={key}>{name}</option>{/each}
       </select>
+    </fieldset>
+    <fieldset>
+      <legend>Папка загрузок</legend>
+      <input id="download-dir" value={s.downloadDir ?? ''} onchange={(e) => send('downloadDir', { path: e.currentTarget.value })} spellcheck="false" />
+      <p>Впишите путь и нажмите Enter.</p>
     </fieldset>
     <fieldset>
       <legend>Синхронизация</legend>

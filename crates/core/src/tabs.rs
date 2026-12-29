@@ -94,6 +94,14 @@ impl Tabs {
         self.list[i as usize].id
     }
 
+    /// Переставляет вкладку на место `to` в списке.
+    pub fn move_to(&mut self, id: TabId, to: usize) -> bool {
+        let Some(from) = self.index(id) else { return false };
+        let tab = self.list.remove(from);
+        self.list.insert(to.min(self.list.len()), tab);
+        true
+    }
+
     /// Закрывает вкладку. Последняя закрытая заменяется пустой, окно не закрывается.
     pub fn close(&mut self, id: TabId) -> bool {
         let Some(i) = self.index(id) else { return false };
@@ -167,6 +175,16 @@ mod tests {
         t.close(t.active());
         assert_eq!(urls(&t), [""]);
         assert!(t.reopen().is_none(), "пустые вкладки не запоминаются");
+    }
+
+    #[test]
+    fn tabs_are_reordered() {
+        let mut t = three();
+        t.move_to(t.list()[0].id, 9);
+        assert_eq!(urls(&t), ["b", "c", "a"]);
+        t.move_to(t.list()[2].id, 1);
+        assert_eq!(urls(&t), ["b", "a", "c"]);
+        assert_eq!(t.get(t.active()).unwrap().url, "b");
     }
 
     #[test]
