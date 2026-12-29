@@ -184,6 +184,9 @@ pub struct App {
     pub(crate) insets: Option<[i32; 4]>,
     pub(crate) settings: Settings,
     pub(crate) look: Look,
+    pub(crate) sync: crate::sync::Sync,
+    /// Безопасный запуск.
+    pub(crate) safe: bool,
     /// Боковая панель: настройки или блокировщик. Живёт, только пока открыта.
     pub(crate) panel: Option<PanelKind>,
     pub(crate) side: Option<Side>,
@@ -285,6 +288,8 @@ impl App {
             insets: None,
             settings,
             look,
+            sync: Default::default(),
+            safe,
             panel: None,
             side: None,
             ui_whole: false,
@@ -468,6 +473,7 @@ impl App {
             Msg::Tick => self.tick(),
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
             Msg::Quit => {
+                self.sync_flush();
                 self.clear_clipboard();
                 self.save_on_exit();
                 self.destroy_side();
@@ -1329,6 +1335,7 @@ impl App {
         if !self.hidden && self.settings.auto_update == Switch::On && self.ticks % 3600 == 60 && filtering::stale(&self.data_dir, &self.loaded_lists) {
             self.rebuild(true);
         }
+        self.sync_tick(self.ticks);
         if self.ticks % 10 == 0 {
             self.manage_memory();
         }

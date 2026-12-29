@@ -3,7 +3,7 @@ use windows::core::{factory, w, HSTRING};
 use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HLOCAL, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Cryptography::{
-    BCryptDeriveKeyPBKDF2, BCryptGenRandom, CryptProtectData, CryptUnprotectData, BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+    BCryptDecrypt, BCryptDeriveKeyPBKDF2, BCryptDestroyKey, BCryptEncrypt, BCryptGenRandom, BCryptGenerateSymmetricKey, BCRYPT_AES_GCM_ALG_HANDLE, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_KEY_HANDLE, CryptProtectData, CryptUnprotectData, BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
     CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
 };
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
@@ -41,11 +41,11 @@ fn derive(password: &str, salt: &[u8]) -> Option<[u8; 32]> {
     Some(hash)
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn unhex(text: &str) -> Option<Vec<u8>> {
+pub fn unhex(text: &str) -> Option<Vec<u8>> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok()).collect()
 }
 
@@ -174,4 +174,63 @@ pub fn clear(hwnd: HWND, number: u32) -> bool {
 /// `auto`: без действия пользователя, поэтому набранное не трогаем.
 pub fn fill_script(origin: &str, username: &str, password: &str, auto: bool) -> String {
     format!("{}({})", include_str!("fill.js"), serde_json::json!({ "origin": origin, "username": username, "password": password, "auto": auto }))
+}
+
+pub fn random<const N: usize>() -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    unsafe { BCryptGenRandom(None, &mut out, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok().ok()? };
+    Some(out)
+}
+
+/// Обратное к `seal`.
+pub fn opened(sealed: &str) -> Option<String> {
+    unprotect(&unhex(sealed.strip_prefix("v2:")?)?, None)
+}
+
+const NONCE: usize = 12;
+const TAG: usize = 16;
+
+/// AES-GCM средствами Windows. Подделанное или с чужим ключом не откроется.
+fn aes(key: &[u8], nonce: &[u8], input: &[u8], tag: &mut [u8; TAG], seal: bool) -> Option<Vec<u8>> {
+    let mut handle = BCRYPT_KEY_HANDLE::default();
+    unsafe { BCryptGenerateSymmetricKey(BCRYPT_AES_GCM_ALG_HANDLE, &mut handle, None, key, 0).ok().ok()? };
+    let info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+        cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+        dwInfoVersion: 1,
+        pbNonce: nonce.as_ptr() as *mut u8,
+        cbNonce: nonce.len() as u32,
+        pbTag: tag.as_mut_ptr(),
+        cbTag: TAG as u32,
+        ..Default::default()
+    };
+    let info_ptr = Some(&info as *const _ as *const std::ffi::c_void);
+    let mut out = vec![0u8; input.len()];
+    let mut written = 0;
+    let status = unsafe {
+        if seal {
+            BCryptEncrypt(handle, Some(input), info_ptr, None, Some(&mut out), &mut written, Default::default())
+        } else {
+            BCryptDecrypt(handle, Some(input), info_ptr, None, Some(&mut out), &mut written, Default::default())
+        }
+    };
+    unsafe {
+        let _ = BCryptDestroyKey(handle);
+    }
+    status.ok().ok()?;
+    out.truncate(written as usize);
+    Some(out)
+}
+
+/// Случайное число запуска, метка проверки и шифртекст подряд.
+pub fn aes_seal(key: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    let nonce = random::<NONCE>()?;
+    let mut tag = [0u8; TAG];
+    let sealed = aes(key, &nonce, data, &mut tag, true)?;
+    Some([&nonce[..], &tag, &sealed].concat())
+}
+
+pub fn aes_open(key: &[u8], file: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, rest) = file.split_at_checked(NONCE)?;
+    let (tag, sealed) = rest.split_at_checked(TAG)?;
+    aes(key, nonce, sealed, &mut tag.try_into().ok()?, false)
 }

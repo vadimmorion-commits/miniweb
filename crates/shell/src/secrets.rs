@@ -33,6 +33,10 @@ pub enum After {
     /// Все пароли в файл.
     Export,
     Fill(i64),
+    /// Показать ключ синхронизации.
+    SyncKey,
+    /// Включить синхронизацию: папка и, на втором компьютере, ключ.
+    SyncSetup(String, Option<String>),
     /// Включить или снять защиту мастер-паролем для сайта.
     Protect(String, bool),
     /// Сохранить на защищённый сайт: сайт, имена, пароль.
@@ -234,7 +238,7 @@ impl App {
         }
     }
 
-    fn reload_logins(&mut self) {
+    pub(crate) fn reload_logins(&mut self) {
         // Выключенный модуль записей в памяти не держит.
         let logins = if self.settings.enabled(Module::Passwords) { self.storage.logins() } else { Ok(Vec::new()) };
         match logins {
@@ -245,7 +249,7 @@ impl App {
     }
 
     /// Сайт, пароли которого шифруются и мастер-паролем.
-    fn site_locked(&self, site: &str) -> bool {
+    pub(crate) fn site_locked(&self, site: &str) -> bool {
         self.stored(&format!("lock:{site}")) == "1" || self.secrets.logins.iter().any(|l| l.locked && fits(&l.origin, site))
     }
 
@@ -397,7 +401,7 @@ impl App {
     }
 
     /// Показ и копирование.
-    fn ask(&mut self, after: After, locked: bool) {
+    pub(crate) fn ask(&mut self, after: After, locked: bool) {
         self.ui_changed = true;
         self.secrets.status.clear();
         if self.secrets.key().is_some() {
@@ -429,7 +433,7 @@ impl App {
             vault::OWNER => self.open(after),
             vault::CANCELED => self.secrets.status = "Отменено".into(),
             // Windows Hello на компьютере не настроен: предлагаем мастер-пароль.
-            vault::NO_HELLO => self.secrets.pending = Some(after),
+            vault::NO_HELLO => self.require(after),
             _ => self.secrets.status = "Windows Hello не подтвердил. Попробуйте позже".into(),
         }
     }
@@ -509,6 +513,7 @@ impl App {
     fn open(&mut self, after: After) {
         match after {
             After::Export => self.export_passwords(),
+            after @ (After::SyncKey | After::SyncSetup(..)) => self.sync_allowed(after),
             After::Fill(id) => self.fill(id),
             After::Protect(site, on) => self.protect_site(&site, on),
             After::Save(site, usernames, password) => self.save_one(site, usernames, password),
@@ -518,14 +523,28 @@ impl App {
                 }
             }
             After::Copy(id) => {
-                if let Some(number) = self.password(id).and_then(|p| vault::copy(self.main, &p)) {
-                    self.secrets.copied = Some(number);
-                    self.secrets.status = format!("Скопировано, через {CLIPBOARD_SECONDS} с буфер очистится");
-                    unsafe {
-                        SetTimer(Some(self.main), crate::CLIPBOARD_TIMER, CLIPBOARD_SECONDS * 1000, None);
+                if let Some(password) = self.password(id) {
+                    if self.copy_for_a_while(&password) {
+                        self.secrets.status = format!("Скопировано, через {CLIPBOARD_SECONDS} с буфер очистится");
                     }
                 }
             }
+        }
+    }
+
+    /// Кладёт секрет в буфер обмена и заводит его очистку.
+    fn copy_for_a_while(&mut self, text: &str) -> bool {
+        let Some(number) = vault::copy(self.main, text) else { return false };
+        self.secrets.copied = Some(number);
+        unsafe {
+            SetTimer(Some(self.main), crate::CLIPBOARD_TIMER, CLIPBOARD_SECONDS * 1000, None);
+        }
+        true
+    }
+
+    pub(crate) fn copy_secret(&mut self, text: &str, done: &str) {
+        if self.copy_for_a_while(text) {
+            self.flash(done);
         }
     }
 

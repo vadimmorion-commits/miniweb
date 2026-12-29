@@ -13,6 +13,7 @@
     palette: string
     themeStatus: string
     awake: boolean
+    sync: { dir: string | null; status: string; key: string | null; folders: string[]; locked: number }
     search: string
     searches: [string, string][]
     editView: boolean
@@ -105,6 +106,17 @@
     if (file) send('themeImport', { text: file.size <= 16 * 1024 ? await file.text() : ' '.repeat(16 * 1024 + 1) })
     input.value = ''
   }
+
+  let syncDir = $state('')
+  let syncKey = $state('')
+  let asked = false
+  // Где лежит Google Диск, ищем, только когда открыли настройки.
+  $effect(() => {
+    if (s?.panel !== 'settings' || s.sync.dir || asked) return
+    asked = true
+    send('syncFolders')
+  })
+  let folder = $derived(syncDir || s?.sync.folders[0] || '')
 
   let clearing = $state(false)
   // Выгрузка паролей — со второго нажатия.
@@ -266,6 +278,30 @@
         {#each s.searches as [key, name] (key)}<option value={key}>{name}</option>{/each}
       </select>
     </fieldset>
+    <fieldset>
+      <legend>Синхронизация</legend>
+      {#if s.sync.dir}
+        <p class="path">{s.sync.dir}</p>
+        <button class="wide" id="sync-now" onclick={() => send('syncNow')}>Синхронизировать сейчас</button>
+        {#if s.sync.key}
+          <p>Ключ для второго компьютера. Не кладите его в ту же папку Диска.</p>
+          <p class="code" id="sync-code">{s.sync.key}</p>
+          <button class="wide" onclick={() => send('syncCopyKey')}>Копировать ключ</button>
+        {:else}
+          <button class="wide" id="sync-show" onclick={() => send('syncShowKey')}>Показать ключ</button>
+        {/if}
+        <button class="wide" id="sync-off" onclick={() => send('syncOff')}>Отключить</button>
+        {#if s.sync.locked}<p>Пароли под мастер-паролем ({s.sync.locked}) не переносятся.</p>{/if}
+      {:else}
+        <p>Избранное, настройки и пароли — через папку, например Google Диска.</p>
+        <input id="sync-dir" list="sync-folders" placeholder="Папка, например G:\My Drive" value={folder} oninput={(e) => (syncDir = e.currentTarget.value)} spellcheck="false" />
+        <datalist id="sync-folders">{#each s.sync.folders as dir (dir)}<option value={dir}></option>{/each}</datalist>
+        <button class="wide" id="sync-create" onclick={() => send('syncCreate', { dir: folder })}>Первый компьютер: создать ключ</button>
+        <input id="sync-key" placeholder="Ключ с первого компьютера" bind:value={syncKey} autocomplete="off" spellcheck="false" />
+        <button class="wide" id="sync-join" onclick={() => send('syncJoin', { dir: folder, key: syncKey })}>Второй компьютер: подключить</button>
+      {/if}
+      {#if s.sync.status}<p id="sync-status">{s.sync.status}</p>{/if}
+    </fieldset>
     <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
     <fieldset>
       <legend>Блокировка на всех сайтах</legend>
@@ -336,6 +372,14 @@
 </main>
 
 <style>
+  .path,
+  .code {
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .code {
+    font: 15px monospace;
+  }
   main {
     box-sizing: border-box;
     height: 100vh;

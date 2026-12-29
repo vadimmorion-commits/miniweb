@@ -6,6 +6,7 @@ mod library;
 mod page;
 mod panel;
 mod secrets;
+mod sync;
 mod vault;
 mod view;
 

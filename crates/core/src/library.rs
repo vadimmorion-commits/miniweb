@@ -139,6 +139,15 @@ impl Storage {
         Ok(added)
     }
 
+    /// Заводит ссылку или меняет у имеющейся название и папку.
+    pub fn put_bookmark(&self, url: &str, title: &str, folder: &str, now: i64) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO bookmarks (url, title, folder, added) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (url) DO UPDATE SET title = ?2, folder = ?3",
+            params![url, title, clean(folder), now],
+        )?;
+        self.add_folder(folder)
+    }
+
     pub fn edit_bookmark(&self, id: i64, title: &str, folder: &str) -> Result<()> {
         self.db.execute("UPDATE bookmarks SET title = ?2 WHERE id = ?1", params![id, title.trim()])?;
         self.move_bookmark(id, folder)

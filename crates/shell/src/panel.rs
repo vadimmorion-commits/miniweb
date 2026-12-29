@@ -203,6 +203,7 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["sync"] = self.sync_state();
         state["search"] = json!(self.settings.search.name());
         state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
@@ -275,6 +276,19 @@ impl App {
     }
 
     /// Защита изменилась: подгружаем нужные списки и перезагружаем страницу.
+    /// То же без перезагрузки страницы: правка пришла с другого компьютера, человек может печатать.
+    pub(crate) fn refresh_protection(&mut self) {
+        let mut filtering = self.filtering.borrow_mut();
+        filtering.policy.global = self.settings.level;
+        filtering.version += 1;
+        let stale = filtering::wanted(&self.settings, &filtering.policy) != self.loaded_lists;
+        drop(filtering);
+        if stale {
+            self.rebuild(false);
+        }
+        self.ui_changed = true;
+    }
+
     fn protection_changed(&mut self) {
         self.ui_changed = true;
         self.filtering.borrow_mut().version += 1;
@@ -414,6 +428,11 @@ impl App {
                 }
             }
             "set" => self.set_setting(word("key"), word("value")),
+            cmd if cmd.starts_with("sync") => {
+                if from == From::Side {
+                    self.sync_command(cmd, v);
+                }
+            }
             "viewEdit" | "toolbar" | "palette" | "themeImport" | "lookReset" => self.look_command(word("cmd"), v),
             "siteLevel" => self.set_site_level(Level::parse(word("level"))),
             "pause" => {

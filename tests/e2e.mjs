@@ -2,7 +2,7 @@
 // Управляет панелью и страницами через отладочный порт WebView2.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -536,6 +536,79 @@ try {
   await send('lookReset')
   check('«Вернуть как было»', await until(async () => (await inUi(`!!document.querySelector('.past')`)) && !(await inUi(`!!document.querySelector('.bar.bottom')`)) && ['#f6f7f9', '#2b2d31'].includes(await colour())), await colour())
   await quit()
+
+  // Синхронизация: два «компьютера» с общей папкой.
+  const shared = mkdtempSync(join(tmpdir(), 'miniweb-e2e-sync-'))
+  const second = `--data-dir=${join(data, 'second')}`
+  const text = (id) => inSide(`document.getElementById('${id}')?.textContent.trim() ?? ''`)
+  const openSettings = async () => {
+    if (!(await inSide(`!!document.getElementById('sync-status') || !!document.getElementById('sync-dir') || !!document.getElementById('sync-now')`).catch(() => false))) await send('panel', { kind: 'settings' })
+    return until(() => inSide(`!!document.querySelector('#sync-dir, #sync-now')`))
+  }
+  // Список избранного так, как его получает панель.
+  const marks = async () => {
+    await send('panel')
+    await sleep(300)
+    await send('panel', { kind: 'bookmarks' })
+    return until(() => inSide(`new Promise(ok => { const h = (e) => { if (e.data.reply === 'bookmarks') { chrome.webview.removeEventListener('message', h); ok(e.data.items) } }; chrome.webview.addEventListener('message', h); chrome.webview.postMessage({ cmd: 'libList' }) })`))
+  }
+  const marked = async () => (await marks()).some((b) => b.url === `${base}/a`)
+  const join2 = async (key) => inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'syncJoin', dir: shared, key })})`)
+
+  await start(`--data-dir=${join(data, 'first')}`)
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  await send('bookmark')
+  await send('set', { key: 'theme', value: 'dark' })
+  await send('panel', { kind: 'passwords' })
+  await until(() => inSide(`!!document.querySelector('form')`))
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'pwAdd', url: 'https://sync.test', username: 'me', password: 'sync-secret-pw' })})`)
+  await sleep(500)
+  await send('panel')
+  await openSettings()
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'syncCreate', dir: shared })})`)
+  check('с паролями ключ дают только хозяину', await until(() => inSide(`!!document.getElementById('pw-master')`)))
+  await inSide(`(() => { const put = (id, v) => { const e = document.getElementById(id); if (e) { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })) } }; put('pw-master', 'master-1'); put('pw-repeat', 'master-1') })()`)
+  await clickSide('#pw-unlock')
+  const key = await until(async () => (await text('sync-code')))
+  check('ключ показан после подтверждения', /^([A-Z2-7]{4}-){6}[A-Z2-7]{2}$/.test(key), key)
+  const files = () => readdirSync(join(shared, 'miniweb')).filter((f) => f.endsWith('.sync'))
+  check('в папке появился файл', await until(async () => files().length === 1))
+  const raw = readFileSync(join(shared, 'miniweb', files()[0]))
+  check('в файле нет открытых данных', raw.subarray(0, 4).toString() === 'MWS1' && !raw.includes('sync-secret-pw') && !raw.includes('sync.test') && !raw.includes(base))
+  await quit()
+
+  await start(second)
+  await openSettings()
+  await join2('AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA')
+  check('чужой ключ не принимается', await until(async () => (await text('sync-status')).includes('не подходит')), await text('sync-status'))
+  await join2(key)
+  check('второй компьютер подключился', await until(async () => files().length === 2), await text('sync-status'))
+  check('ссылка приехала', await until(marked))
+  await send('panel')
+  await send('panel', { kind: 'passwords' })
+  check('пароль приехал', await until(async () => (await inSide(`document.body.innerText`)).includes('sync.test')))
+  await send('panel')
+  await openSettings()
+  check('настройка приехала', await until(() => inSide(`document.querySelectorAll('input[name=theme]')[2].checked`)))
+  // Убираем ссылку на втором — на первом она должна пропасть и не вернуться.
+  const doomed = (await marks()).find((b) => b.url === `${base}/a`)?.id
+  await inSide(`chrome.webview.postMessage({ cmd: 'libDelete', id: ${doomed} })`)
+  const removed = await until(async () => !(await marked()))
+  check('ссылка убрана на втором', removed)
+  await quit()
+
+  await start(`--data-dir=${join(data, 'first')}`)
+  await openSettings()
+  await clickSide('#sync-now')
+  await sleep(1500)
+  check('удаление дошло до первого', await until(async () => !(await marked())))
+  await send('panel')
+  await openSettings()
+  await clickSide('#sync-off')
+  check('отключение', await until(() => inSide(`!!document.getElementById('sync-dir')`)))
+  await quit()
+  rmSync(shared, { recursive: true, force: true })
 
   // Избранное, поиск Ctrl+K, история, загрузки.
   await start()

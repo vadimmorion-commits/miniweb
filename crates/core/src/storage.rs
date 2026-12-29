@@ -112,6 +112,12 @@ impl Storage {
         self.db.query_row("SELECT value FROM browser_settings WHERE key = ?1", [key], |r| r.get(0)).optional()
     }
 
+    pub fn all_settings(&self) -> Result<Vec<(String, String)>> {
+        let mut q = self.db.prepare("SELECT key, value FROM browser_settings")?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
         self.db.execute("INSERT OR REPLACE INTO browser_settings VALUES (?1, ?2)", [key, value])?;
         Ok(())
