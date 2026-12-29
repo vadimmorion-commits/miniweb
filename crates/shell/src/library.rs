@@ -18,6 +18,7 @@ use webview2_com::*;
 const SEARCHED: usize = 20_000;
 /// История старше стирается при запуске.
 const KEEP_HISTORY: i64 = 365 * 24 * 3600;
+const HISTORY_SHOWN: usize = 500;
 const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 /// Такие файлы открываем по кнопке; остальное только показываем в папке.
 const HARMLESS: [&str; 20] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "mp4", "mkv", "avi", "zip", "7z", "docx", "xlsx", "pptx", "odt", "csv", "epub"];
@@ -139,10 +140,16 @@ impl App {
         self.post_side_message(json!({ "reply": "similar", "groups": sorting::similar(&list) }));
     }
 
-    fn send_history(&self, query: &str) {
-        let Ok(list) = self.storage.history(SEARCHED) else { return };
-        let all: Vec<Item> = list.iter().map(|v| Item::new(Kind::History, &v.title, &v.url, v.time, 0)).collect();
-        let items: Vec<Value> = search::find(&all, query, 500).iter().map(|i| json!({ "url": i.url, "title": i.title, "time": i.id })).collect();
+    fn send_history(&mut self, query: &str) {
+        // Без запроса хватает последних; для поиска список собирается один раз, пока открыта панель.
+        let items: Vec<Value> = if query.trim().is_empty() {
+            let Ok(list) = self.storage.history(HISTORY_SHOWN) else { return };
+            list.iter().map(|v| json!({ "url": v.url, "title": v.title, "time": v.time })).collect()
+        } else {
+            let storage = &self.storage;
+            let all = self.past.get_or_insert_with(|| storage.history(SEARCHED).unwrap_or_default().iter().map(|v| Item::new(Kind::History, &v.title, &v.url, v.time, 0)).collect());
+            search::find(all, query, HISTORY_SHOWN).iter().map(|i| json!({ "url": i.url, "title": i.title, "time": i.id })).collect()
+        };
         self.post_side_message(json!({ "reply": "history", "items": items }));
     }
 
@@ -319,6 +326,7 @@ impl App {
             }
             "libForget" => {
                 let _ = self.storage.forget(word("url"));
+                self.past = None;
                 self.send_history(word("text"));
             }
             "libClear" => {
@@ -329,6 +337,7 @@ impl App {
                     _ => return,
                 };
                 let _ = self.storage.forget_since(since);
+                self.past = None;
                 self.send_history("");
             }
             "libCancel" => {

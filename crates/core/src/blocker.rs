@@ -4,6 +4,8 @@ use adblock::request::Request;
 use adblock::resources::{PermissionMask, Resource};
 use adblock::Engine;
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
 
 #[derive(Debug)]
 pub struct ListInfo {
@@ -128,6 +130,28 @@ fn engine(text: &str, trusted: bool) -> Engine {
     Engine::new_with_filter_set(set)
 }
 
+/// Меняется, когда меняется способ разбора списков: старые готовые файлы тогда не берём.
+const CACHE_VERSION: u32 = 1;
+
+/// Разобранный список из `dir`, если он от этого же текста; иначе разбирает и сохраняет.
+fn cached_engine(dir: &Path, id: &str, text: &str, trusted: bool) -> Engine {
+    let mut hash = std::hash::DefaultHasher::new();
+    (CACHE_VERSION, trusted, text).hash(&mut hash);
+    let key = hash.finish().to_le_bytes();
+    let path = dir.join(format!("{id}.bin"));
+    if let Some(data) = std::fs::read(&path).ok().as_ref().and_then(|f| f.strip_prefix(&key[..])) {
+        let mut e = Engine::default();
+        if e.deserialize(data).is_ok() {
+            return e;
+        }
+    }
+    let e = engine(text, trusted);
+    // Не вышло записать — в следующий раз разберём снова.
+    let tmp = path.with_extension("tmp");
+    let _ = std::fs::create_dir_all(dir).and_then(|()| std::fs::write(&tmp, [&key[..], &e.serialize()].concat())).and_then(|()| std::fs::rename(&tmp, &path));
+    e
+}
+
 /// Последние две части имени: грубая, но достаточная проверка «тот же сайт».
 fn same_site(a: &str, b: &str) -> bool {
     let tail = |url: &str| {
@@ -141,9 +165,17 @@ fn same_site(a: &str, b: &str) -> bool {
 impl Blocker {
     /// `scriptlets` — библиотека скриптлетов в JSON (см. scripts/build-scriptlets.mjs).
     pub fn new<'a>(lists: impl IntoIterator<Item = (&'static ListInfo, &'a str)>, scriptlets: &str) -> Self {
+        Self::cached(lists, scriptlets, None)
+    }
+
+    /// То же, но разобранные списки хранятся в `cache`: так запуск в десятки раз быстрее.
+    pub fn cached<'a>(lists: impl IntoIterator<Item = (&'static ListInfo, &'a str)>, scriptlets: &str, cache: Option<&Path>) -> Self {
         let resources: Vec<Resource> = serde_json::from_str(scriptlets).unwrap_or_default();
         let build = |(info, text): (&'static ListInfo, &str)| {
-            let mut e = engine(text, info.scripts);
+            let mut e = match cache {
+                Some(dir) => cached_engine(dir, info.id, text, info.scripts),
+                None => engine(text, info.scripts),
+            };
             if info.scripts {
                 e.use_resources(resources.clone());
             }
@@ -175,7 +207,7 @@ impl Blocker {
         }
         let request = Request::new(url, source, kind, "GET").ok()?;
         // Свои правила главнее списков: и запрет, и разрешение.
-        if let Some(Rules(e)) = mine {
+        if let Some(Rules(e, _)) = mine {
             let m = e.check_network_request_subset(&request, false, true);
             if m.exception.is_some() {
                 return None;
@@ -211,29 +243,29 @@ impl Blocker {
             return out;
         }
         out.list_generic = level == Level::Max;
-        for e in self.active(level).map(|(_, e)| e).chain(mine.map(|Rules(e)| e)) {
+        for e in self.active(level).map(|(_, e)| e).chain(mine.map(|Rules(e, _)| e)) {
             let r = e.url_cosmetic_resources(url);
             out.selectors.extend(r.hide_selectors);
             out.exceptions.extend(r.exceptions);
             out.list_generic &= !r.generichide;
         }
         // Свои общие правила действуют и на стандартном уровне, что бы ни говорили списки.
-        out.generic = out.list_generic || mine.is_some();
+        out.generic = out.list_generic || mine.is_some_and(|r| r.1);
         out
     }
 
     pub fn generic(&self, mine: Option<&Rules>, classes: &[String], ids: &[String], page: &Cosmetic, level: Level) -> Vec<String> {
         let lists = self.active(level).map(|(_, e)| e).filter(|_| page.list_generic);
-        lists.chain(mine.map(|Rules(e)| e)).flat_map(|e| e.hidden_class_id_selectors(classes, ids, &page.exceptions)).collect()
+        lists.chain(mine.map(|Rules(e, _)| e)).flat_map(|e| e.hidden_class_id_selectors(classes, ids, &page.exceptions)).collect()
     }
 }
 
 /// Свои правила пользователя в том же формате, что и списки.
-pub struct Rules(Engine);
+pub struct Rules(Engine, bool);
 
 impl Rules {
     pub fn new(text: &str) -> Option<Self> {
-        (!text.trim().is_empty()).then(|| Rules(engine(text, false)))
+        (!text.trim().is_empty()).then(|| Rules(engine(text, false), text.contains("##")))
     }
 }
 
@@ -325,6 +357,21 @@ mod tests {
         assert!(b.scripts("https://www.youtube.com/", Level::Standard).contains("MutationObserver"));
         assert!(b.scripts("https://www.youtube.com/", Level::Basic).is_empty());
         assert!(b.scripts("https://notyoutube.com/", Level::Standard).is_empty());
+    }
+
+    #[test]
+    fn cached_lists_work_the_same() {
+        let dir = std::env::temp_dir().join(format!("miniweb-cache-{}", std::process::id()));
+        let load = |rule: &str| Blocker::cached([(&LISTS[0], rule)], "", Some(&dir));
+        let file = dir.join("easylist.bin");
+        assert!(hit(&load("||ads.example^"), "https://ads.example/a.js", Level::Standard));
+        let first = std::fs::read(&file).unwrap();
+        assert!(hit(&load("||ads.example^"), "https://ads.example/a.js", Level::Standard), "из готового");
+        // Другой текст — другой разбор, а испорченный файл не мешает.
+        assert!(!hit(&load("||other.example^"), "https://ads.example/a.js", Level::Standard));
+        std::fs::write(&file, &first[..first.len() / 2]).unwrap();
+        assert!(hit(&load("||ads.example^"), "https://ads.example/a.js", Level::Standard));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

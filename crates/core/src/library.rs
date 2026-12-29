@@ -154,37 +154,52 @@ impl Storage {
         if recent == 0 {
             self.db.execute("INSERT INTO visits (url, title, time) VALUES (?1, ?2, ?3)", params![url, title, now])?;
         }
+        // Новый заход увеличивает счёт, повторный в тот же срок только освежает время.
+        self.db.execute(
+            "INSERT INTO pages VALUES (?1, ?2, 1, ?3) ON CONFLICT (url) DO UPDATE SET visits = visits + ?4, time = ?3, title = CASE ?4 WHEN 1 THEN ?2 ELSE title END",
+            params![url, title, now, i64::from(recent == 0)],
+        )?;
         Ok(())
     }
 
     /// Название приходит позже адреса.
     pub fn retitle(&self, url: &str, title: &str) -> Result<()> {
         self.db.execute("UPDATE visits SET title = ?2 WHERE id = (SELECT max(id) FROM visits WHERE url = ?1)", [url, title])?;
+        self.db.execute("UPDATE pages SET title = ?2 WHERE url = ?1", [url, title])?;
         Ok(())
     }
 
     /// Адреса по одному разу, свежие первыми.
     pub fn history(&self, limit: usize) -> Result<Vec<Visited>> {
-        // При max() SQLite берёт остальные столбцы из той же строки, то есть свежее название.
-        let mut q = self.db.prepare("SELECT url, title, count(*), max(time) FROM visits GROUP BY url ORDER BY max(time) DESC LIMIT ?1")?;
+        let mut q = self.db.prepare("SELECT url, title, visits, time FROM pages ORDER BY time DESC LIMIT ?1")?;
         let rows = q.query_map([limit as i64], |r| Ok(Visited { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, time: r.get(3)? }))?;
         rows.collect()
     }
 
     pub fn forget(&self, url: &str) -> Result<()> {
         self.db.execute("DELETE FROM visits WHERE url = ?1", [url])?;
+        self.db.execute("DELETE FROM pages WHERE url = ?1", [url])?;
         self.scrub()
     }
 
     /// Стирает посещения начиная с `since` (0 — все).
     pub fn forget_since(&self, since: i64) -> Result<()> {
         self.db.execute("DELETE FROM visits WHERE time >= ?1", [since])?;
+        self.count_pages()?;
         self.scrub()
     }
 
     pub fn forget_before(&self, time: i64) -> Result<()> {
-        self.db.execute("DELETE FROM visits WHERE time < ?1", [time])?;
+        if self.db.execute("DELETE FROM visits WHERE time < ?1", [time])? > 0 {
+            self.count_pages()?;
+        }
         Ok(())
+    }
+
+    /// Пересчитывает сводку после удаления куска истории.
+    fn count_pages(&self) -> Result<()> {
+        // При max() SQLite берёт остальные столбцы из той же строки, то есть свежее название.
+        self.db.execute_batch("BEGIN; DELETE FROM pages; INSERT INTO pages SELECT url, title, count(*), max(time) FROM visits GROUP BY url; COMMIT;")
     }
 
     pub fn add_download(&self, url: &str, path: &str, now: i64) -> Result<i64> {

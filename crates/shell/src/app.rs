@@ -183,6 +183,8 @@ pub struct App {
     pub(crate) running: HashMap<i64, ICoreWebView2DownloadOperation>,
     /// В чём ищет Ctrl+K; есть, только пока поиск открыт.
     pub(crate) index: Option<Vec<miniweb_core::search::Item>>,
+    /// История для поиска в её панели.
+    pub(crate) past: Option<Vec<miniweb_core::search::Item>>,
     /// Запись избранного, которую панель должна открыть на правку.
     pub(crate) editing: Option<i64>,
     pub(crate) filtering: SharedFiltering,
@@ -198,18 +200,20 @@ pub struct App {
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
     session_changed: bool,
+    /// Сменились только названия и значки: страницы меняют их часто, пишем реже.
+    titles_changed: bool,
     pub(crate) ui_changed: bool,
     shown_blocked: u32,
     ticks: u64,
     pub(crate) generation: u32,
 }
 
-fn memory_mb() -> u64 {
+/// Память занята настолько — спящие вкладки выгружаем, не дожидаясь срока.
+const TIGHT_PERCENT: u32 = 85;
+
+fn memory() -> Option<MEMORYSTATUSEX> {
     let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-    match unsafe { GlobalMemoryStatusEx(&mut m) } {
-        Ok(()) => m.ullTotalPhys / (1024 * 1024),
-        Err(_) => u64::MAX,
-    }
+    unsafe { GlobalMemoryStatusEx(&mut m) }.ok().map(|()| m)
 }
 
 impl App {
@@ -229,7 +233,7 @@ impl App {
             hold = false;
             session_changed = true;
         }
-        let mut limits = Limits::for_memory(memory_mb());
+        let mut limits = Limits::for_memory(memory().map_or(u64::MAX, |m| m.ullTotalPhys / (1024 * 1024)));
         if let Some((sleep, unload)) = timers {
             limits.sleep_after = Duration::from_secs(sleep);
             limits.unload_after = Duration::from_secs(unload);
@@ -267,6 +271,7 @@ impl App {
             secrets: Secrets::default(),
             running: HashMap::new(),
             index: None,
+            past: None,
             editing: None,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
@@ -279,6 +284,7 @@ impl App {
             notice: if hold { "Был сбой. Нажмите на вкладку, чтобы загрузить".into() } else { String::new() },
             hold,
             session_changed,
+            titles_changed: false,
             ui_changed: false,
             shown_blocked: 0,
             ticks: 0,
@@ -923,7 +929,7 @@ impl App {
             PageEvent::Title(title) => {
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.title = title.clone();
-                    self.session_changed = true;
+                    self.titles_changed = true;
                     let url = t.url.clone();
                     self.remember_title(&url, &title);
                 }
@@ -935,7 +941,7 @@ impl App {
                     } else {
                         format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
                     };
-                    self.session_changed = true;
+                    self.titles_changed = true;
                 }
             }
             PageEvent::History(back, forward) => (view.back, view.forward) = (back, forward),
@@ -1247,10 +1253,10 @@ impl App {
         if self.views.get(&self.tabs.active()).is_some_and(|v| v.shared.blocked.get() != self.shown_blocked) {
             self.ui_changed = true;
         }
-        if self.session_changed {
+        if self.session_changed || (self.titles_changed && self.ticks % 10 == 0) {
             // Не чаще раза в секунду; при ошибке повторим на следующем такте.
             match self.storage.save_session(&self.tabs) {
-                Ok(()) => self.session_changed = false,
+                Ok(()) => (self.session_changed, self.titles_changed) = (false, false),
                 Err(e) => {
                     self.notice = format!("Сессия не сохраняется: {e}");
                     self.ui_changed = true;
@@ -1289,11 +1295,11 @@ impl App {
                     id,
                     state: v.state,
                     idle: self.seen.get(&id).map(|t| t.elapsed()).unwrap_or_default(),
-                    busy: id == active || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool(),
+                    busy: id == active || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || v.dirty_form && v.state == State::Sleeping,
                 }
             })
             .collect();
-        for action in lifecycle::plan(&tabs, self.limits) {
+        for action in lifecycle::plan(&tabs, self.limits, memory().is_some_and(|m| m.dwMemoryLoad >= TIGHT_PERCENT)) {
             let (id, unload) = match action {
                 Action::Sleep(id) => (id, false),
                 Action::Unload(id) => (id, true),

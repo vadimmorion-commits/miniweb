@@ -45,7 +45,8 @@ pub enum Action {
     Unload(TabId),
 }
 
-pub fn plan(tabs: &[Candidate], limits: Limits) -> Vec<Action> {
+/// `tight`: памяти в системе мало.
+pub fn plan(tabs: &[Candidate], limits: Limits, tight: bool) -> Vec<Action> {
     let mut out = Vec::new();
     for t in tabs.iter().filter(|t| !t.busy && t.state != State::Unloaded) {
         if t.idle >= limits.unload_after {
@@ -53,6 +54,11 @@ pub fn plan(tabs: &[Candidate], limits: Limits) -> Vec<Action> {
         } else if t.state == State::Live && t.idle >= limits.sleep_after {
             out.push(Action::Sleep(t.id));
         }
+    }
+    // Памяти мало: по одной выгружаем самую давнюю из спящих, не дожидаясь срока.
+    if tight {
+        let waiting = tabs.iter().filter(|t| !t.busy && t.state == State::Sleeping && t.idle < limits.unload_after);
+        out.extend(waiting.max_by_key(|t| t.idle).map(|t| Action::Unload(t.id)));
     }
     // Лишние живые усыпляем, начиная с самых давних.
     let gone = |id| out.iter().any(|a| matches!(a, Action::Sleep(i) | Action::Unload(i) if *i == id));
@@ -83,7 +89,7 @@ mod tests {
             c(4, State::Live, 9999, true),
             c(5, State::Unloaded, 9999, false),
         ];
-        assert_eq!(plan(&tabs, l), [Action::Sleep(2), Action::Unload(3)]);
+        assert_eq!(plan(&tabs, l, false), [Action::Sleep(2), Action::Unload(3)]);
     }
 
     #[test]
@@ -96,6 +102,14 @@ mod tests {
             c(4, State::Live, 20, false),
             c(5, State::Live, 30, true),
         ];
-        assert_eq!(plan(&tabs, l), [Action::Sleep(3), Action::Sleep(4)]);
+        assert_eq!(plan(&tabs, l, false), [Action::Sleep(3), Action::Sleep(4)]);
+    }
+
+    #[test]
+    fn tight_memory_unloads_the_oldest_sleeping() {
+        let l = Limits::for_memory(16_000);
+        let tabs = [c(1, State::Sleeping, 400, false), c(2, State::Sleeping, 900, false), c(3, State::Sleeping, 999, true), c(4, State::Live, 10, false)];
+        assert!(plan(&tabs, l, false).is_empty());
+        assert_eq!(plan(&tabs, l, true), [Action::Unload(2)]);
     }
 }

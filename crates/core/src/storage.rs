@@ -30,6 +30,11 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE downloads (id INTEGER PRIMARY KEY, url TEXT NOT NULL, path TEXT NOT NULL, time INTEGER NOT NULL, size INTEGER NOT NULL, state TEXT NOT NULL);
 ", "
     CREATE TABLE folders (path TEXT PRIMARY KEY);
+", "
+    -- Сводка посещений по адресам: чтобы не пересчитывать всю историю на каждый запрос.
+    CREATE TABLE pages (url TEXT PRIMARY KEY, title TEXT NOT NULL, visits INTEGER NOT NULL, time INTEGER NOT NULL);
+    CREATE INDEX pages_time ON pages (time);
+    INSERT INTO pages SELECT url, title, count(*), max(time) FROM visits GROUP BY url;
 "];
 
 /// Запись без пароля.

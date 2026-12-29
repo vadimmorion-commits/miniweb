@@ -97,7 +97,7 @@ pub fn stale(data_dir: &Path, lists: &[usize]) -> bool {
 
 pub fn load(data_dir: &Path, lists: &[usize]) -> Blocker {
     let texts: Vec<_> = lists.iter().map(|&i| current(data_dir, i)).collect();
-    Blocker::new(lists.iter().zip(&texts).map(|(&i, t)| (&LISTS[i], t.as_ref())), SCRIPTLETS)
+    Blocker::cached(lists.iter().zip(&texts).map(|(&i, t)| (&LISTS[i], t.as_ref())), SCRIPTLETS, Some(&data_dir.join("cache")))
 }
 
 fn fetch(url: &str, tmp: &Path) -> Option<String> {
