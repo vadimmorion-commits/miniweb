@@ -250,6 +250,27 @@ mod tests {
         assert_eq!((all[0].url.as_str(), all[1].title.as_str(), all[1].visits), ("https://b.test", "A", 1));
     }
 
+    /// Было и стало на 100 000 посещений: cargo test --release -p miniweb-core history_speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn history_speed() {
+        let s = Storage::in_memory().unwrap();
+        s.db.execute_batch("BEGIN").unwrap();
+        for i in 0..100_000i64 {
+            s.visit(&format!("https://site{}.test/page/{}", i % 300, i % 20_000), "Название страницы для замера", i * 2000).unwrap();
+        }
+        s.db.execute_batch("COMMIT").unwrap();
+        for limit in [500i64, 20_000] {
+            let t = std::time::Instant::now();
+            let mut old = s.db.prepare("SELECT url, title, count(*), max(time) FROM visits GROUP BY url ORDER BY max(time) DESC LIMIT ?1").unwrap();
+            let n = old.query_map([limit], |r| r.get::<_, String>(0)).unwrap().count();
+            println!("было: {n} адресов за {} мс", t.elapsed().as_millis());
+            let t = std::time::Instant::now();
+            let n = s.history(limit as usize).unwrap().len();
+            println!("стало: {n} адресов за {} мс", t.elapsed().as_millis());
+        }
+    }
+
     #[test]
     fn sorting_can_be_undone() {
         let mut s = Storage::in_memory().unwrap();

@@ -222,11 +222,13 @@ struct Args {
     hidden: bool,
     /// Сроки сна и выгрузки в секундах, для проверок.
     timers: Option<(u64, u64)>,
+    /// Для проверок на виртуальном мониторе: показать окно там, не делая его активным.
+    at: Option<(i32, i32)>,
 }
 
 fn args() -> Args {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None };
+    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None };
     for arg in std::env::args().skip(1) {
         if let Some(dir) = arg.strip_prefix("--data-dir=") {
             a.data_dir = PathBuf::from(dir);
@@ -235,6 +237,8 @@ fn args() -> Args {
             a.hidden = true;
         } else if let Some(t) = arg.strip_prefix("--timers=") {
             a.timers = t.split_once(',').and_then(|(s, u)| Some((s.parse().ok()?, u.parse().ok()?)));
+        } else if let Some(at) = arg.strip_prefix("--at=") {
+            a.at = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
         } else if !arg.starts_with('-') {
             a.url = Some(arg);
         }
@@ -306,6 +310,10 @@ fn main() {
         APP.with(|a| {
             if let Some(app) = a.borrow_mut().as_mut() {
                 app.start();
+                if let Some((x, y)) = args.at.filter(|_| args.hidden) {
+                    let _ = SetWindowPos(main, None, x, y, 1280, 800, SWP_NOZORDER | SWP_NOACTIVATE);
+                    let _ = ShowWindow(main, SW_SHOWNOACTIVATE);
+                }
             }
         });
         SetTimer(Some(main), TICK_TIMER, 1000, None);

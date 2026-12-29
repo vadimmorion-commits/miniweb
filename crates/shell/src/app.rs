@@ -681,9 +681,10 @@ impl App {
 
     fn leave_fullscreen(&mut self) {
         let Some((style, mut placement)) = self.fullscreen.take() else { return };
-        // Скрытое окно проверок должно таким и остаться.
+        // Окно проверок остаётся скрытым (или показанным на виртуальном мониторе) и не берёт клавиатуру.
         if self.hidden {
-            placement.showCmd = SW_HIDE.0 as u32;
+            let visible = unsafe { IsWindowVisible(self.main) }.as_bool();
+            placement.showCmd = if visible { SW_SHOWNOACTIVATE.0 } else { SW_HIDE.0 } as u32;
         }
         unsafe {
             SetWindowLongPtrW(self.main, GWL_STYLE, style);

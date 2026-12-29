@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-const exe = resolve(import.meta.dirname, '../target/release/miniweb.exe')
+// Другой exe (например, прежнюю версию) можно дать первым аргументом.
+const exe = resolve(process.argv[2] ?? join(import.meta.dirname, '../target/release/miniweb.exe'))
 const data = mkdtempSync(join(tmpdir(), 'miniweb-measure-'))
 const PORT = 9334
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
