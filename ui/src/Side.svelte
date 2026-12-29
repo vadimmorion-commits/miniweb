@@ -14,7 +14,7 @@
     themeStatus: string
     awake: boolean
     downloadDir: string | null
-    sync: { dir: string | null; status: string; key: string | null; folders: string[]; locked: number }
+    sync: { dir: string | null; status: string; key: string | null; folders: string[]; picked: string; locked: number }
     search: string
     searches: [string, string][]
     editView: boolean
@@ -121,6 +121,10 @@
     send('syncFolders')
   })
   let folder = $derived(syncDir || s?.sync.folders[0] || '')
+  // Выбранное в окне Windows заменяет то, что стояло.
+  $effect(() => {
+    if (s?.sync.picked) syncDir = s.sync.picked
+  })
 
   let clearing = $state(false)
   // Выгрузка паролей — со второго нажатия.
@@ -274,7 +278,8 @@
       {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
       <label><input type="checkbox" id="bar-bottom" checked={s.bar === 'bottom'} onchange={(e) => set('bar', e.currentTarget.checked ? 'bottom' : 'top')} />Адресная панель снизу</label>
       <button class="wide" id="view-edit" onclick={() => send('viewEdit', { on: !s!.editView })}>{s.editView ? 'Закончить изменение' : 'Изменить вид…'}</button>
-      {#if s.editView}<p>Кнопки на панели перетаскиваются мышью, щелчок прячет или возвращает.</p>{/if}
+      {#if s.editView}<p>Тащите кнопки мышью. Крестик прячет кнопку, плюс возвращает. Закрытие настроек заканчивает изменение.</p>{/if}
+      <button class="wide" id="view-all" onclick={() => send('toolbar', { order: '' })}>Показать все кнопки</button>
       <button class="wide" id="view-reset" onclick={() => send('lookReset')}>Вернуть как было</button>
     </fieldset>
     <fieldset>
@@ -285,8 +290,8 @@
     </fieldset>
     <fieldset>
       <legend>Папка загрузок</legend>
-      <input id="download-dir" value={s.downloadDir ?? ''} onchange={(e) => send('downloadDir', { path: e.currentTarget.value })} spellcheck="false" />
-      <p>Впишите путь и нажмите Enter.</p>
+      <p class="path" id="download-dir">{s.downloadDir ?? ''}</p>
+      <button class="wide" id="download-pick" onclick={() => send('pickDownloads')}>Выбрать папку…</button>
     </fieldset>
     <fieldset>
       <legend>Синхронизация</legend>
@@ -304,8 +309,11 @@
         {#if s.sync.locked}<p>Пароли под мастер-паролем ({s.sync.locked}) не переносятся.</p>{/if}
       {:else}
         <p>Избранное, настройки и пароли — через папку, например Google Диска.</p>
-        <input id="sync-dir" list="sync-folders" placeholder="Папка, например G:\My Drive" value={folder} oninput={(e) => (syncDir = e.currentTarget.value)} spellcheck="false" />
-        <datalist id="sync-folders">{#each s.sync.folders as dir (dir)}<option value={dir}></option>{/each}</datalist>
+        <p class="path" id="sync-dir">{folder ? `Папка: ${folder}` : 'Папка не выбрана'}</p>
+        {#each s.sync.folders.filter((d) => d !== folder) as dir (dir)}
+          <button class="wide path" onclick={() => (syncDir = dir)}>Взять {dir}</button>
+        {/each}
+        <button class="wide" id="sync-pick" onclick={() => send('syncPick', { dir: folder })}>Выбрать папку…</button>
         <button class="wide" id="sync-create" onclick={() => send('syncCreate', { dir: folder })}>Первый компьютер: создать ключ</button>
         <input id="sync-key" placeholder="Ключ с первого компьютера" bind:value={syncKey} autocomplete="off" spellcheck="false" />
         <button class="wide" id="sync-join" onclick={() => send('syncJoin', { dir: folder, key: syncKey })}>Второй компьютер: подключить</button>

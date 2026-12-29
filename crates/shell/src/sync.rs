@@ -34,6 +34,8 @@ pub struct Sync {
     status: String,
     reveal: Option<(Instant, String)>,
     folders: Vec<String>,
+    /// Папка, выбранная в окне Windows.
+    pub(crate) picked: String,
 }
 
 fn now_ms() -> u64 {
@@ -123,7 +125,7 @@ impl App {
     pub(crate) fn sync_state(&self) -> Value {
         let locked = self.secrets.logins.iter().filter(|l| l.locked).count();
         let reveal = self.sync.reveal.as_ref().filter(|r| r.0.elapsed() < REVEAL).map(|r| r.1.as_str());
-        json!({ "dir": self.sync_dir(), "status": self.sync.status, "key": reveal, "folders": self.sync.folders, "locked": locked })
+        json!({ "dir": self.sync_dir(), "status": self.sync.status, "key": reveal, "folders": self.sync.folders, "picked": self.sync.picked, "locked": locked })
     }
 
     /// Раз в секунду: забрать ответ фонового потока или начать новую сверку.
@@ -299,6 +301,7 @@ impl App {
         self.ui_changed = true;
         match cmd {
             "syncFolders" => self.sync.folders = drive_folders(),
+            "syncPick" => self.pick_folder(crate::picker::Folder::Sync, word("dir")),
             "syncNow" => {
                 self.sync.written = None;
                 self.sync_start();

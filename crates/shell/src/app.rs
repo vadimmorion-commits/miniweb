@@ -131,6 +131,7 @@ pub enum Msg {
     Verified(usize, isize),
     /// Данные сайтов стёрты (или не вышло).
     DataCleared(bool),
+    FolderPicked,
     /// Экран Windows заблокирован.
     ScreenLocked,
     /// Получилось ли усыпить страницу.
@@ -192,6 +193,8 @@ pub struct App {
     pub(crate) settings: Settings,
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
+    /// Открыто окно выбора папки.
+    pub(crate) picking: Option<crate::picker::Picking>,
     /// Метки значков, уже отданных верхней и боковой панелям.
     pub(crate) strip_icons: HashSet<String>,
     pub(crate) side_icons: HashSet<String>,
@@ -299,6 +302,7 @@ impl App {
             settings,
             look,
             sync: Default::default(),
+            picking: None,
             strip_icons: HashSet::new(),
             side_icons: HashSet::new(),
             safe,
@@ -456,6 +460,7 @@ impl App {
             Msg::EdgeHover => self.edge_hover(),
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
+            Msg::FolderPicked => self.folder_picked(),
             Msg::ScreenLocked => self.lock_secrets(),
             Msg::DataCleared(ok) => {
                 self.flash(if ok { "Данные сайтов очищены" } else { "Не удалось очистить данные сайтов" });

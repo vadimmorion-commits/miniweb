@@ -7,6 +7,7 @@ mod page;
 mod panel;
 mod secrets;
 mod icons;
+mod picker;
 mod sync;
 mod tabmenu;
 mod vault;
@@ -49,6 +50,8 @@ thread_local! {
 const WM_WAKE: u32 = WM_APP + 1;
 /// Ответ Windows Hello: приходит из другого потока.
 pub const WM_VERIFIED: u32 = WM_APP + 2;
+/// Выбрана папка: приходит из потока с окном выбора.
+pub const WM_PICKED: u32 = WM_APP + 3;
 pub const CLIPBOARD_TIMER: usize = 4;
 const TICK_TIMER: usize = 1;
 const EDGE_TIMER: usize = 2;
@@ -162,6 +165,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     match msg {
         WM_WAKE => drain(),
         WM_VERIFIED => post(Msg::Verified(w.0, l.0)),
+        WM_PICKED => post(Msg::FolderPicked),
         WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_LOCK => post(Msg::ScreenLocked),
         WM_NCCALCSIZE if w.0 != 0 && FRAMELESS.get() => return client_area(hwnd, w, l),
         WM_NCHITTEST => return hit_test(hwnd, w, l),

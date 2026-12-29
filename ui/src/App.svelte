@@ -118,6 +118,8 @@
 
   // Перетаскивание вкладок: порядок меняется на ходу, программе уходит итог.
   let shifting: { id: number; x: number; y: number; moved: boolean } | null = null
+  // Какую вкладку сейчас несут: она выделена, чтобы было видно, что происходит.
+  let carried: number | null = $state(null)
 
   function take(e: PointerEvent, id: number) {
     if (e.button !== 0) return
@@ -128,6 +130,7 @@
   function shift(e: PointerEvent) {
     if (!shifting || (!shifting.moved && Math.hypot(e.clientX - shifting.x, e.clientY - shifting.y) < 8)) return
     shifting.moved = true
+    carried = shifting.id
     const over = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.tab).find(Boolean)
     const from = s.tabs.findIndex((t) => t.id === shifting!.id)
     const to = s.tabs.findIndex((t) => String(t.id) === over)
@@ -139,6 +142,7 @@
     if (!shifting) return
     const { id, moved } = shifting
     shifting = null
+    carried = null
     if (moved) send('moveTab', { id, to: s.tabs.findIndex((t) => t.id === id) })
   }
 
@@ -177,11 +181,13 @@
     if (!moving) return
     const { id, moved, list } = moving
     moving = null
-    const item = list.find((t) => t[0] === id)!
-    if (!moved) {
-      if (id === 'address' || id === 'settings') return
-      item[1] = !item[1]
-    }
+    if (!moved) return
+    s.toolbar = list
+    write(list)
+  }
+
+  function toggleTool(id: string) {
+    const list = s.toolbar.map(([t, shown]) => [t, t === id ? !shown : shown] as [string, boolean])
     s.toolbar = list
     write(list)
   }
@@ -202,7 +208,7 @@
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
-    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} oncontextmenu={(e) => menu(e, t.id)}>
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried} oncontextmenu={(e) => menu(e, t.id)}>
       <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)} onpointermove={shift} onpointerup={put} onlostpointercapture={put}>
         {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
@@ -273,7 +279,10 @@
       {@render tool(id)}
       {#if s.editView}
         <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
-        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: тащите; щелчок ${shown ? 'прячет' : 'возвращает'}`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
+        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
+        {#if id !== 'address' && id !== 'settings'}
+          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}>{shown ? '×' : '+'}</button>
+        {/if}
       {/if}
     </div>
   {/each}
@@ -295,7 +304,7 @@
   {#if s.keys > 0 || s.panel === 'passwords'}
     <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}>🔑 {s.keys}</button>
   {/if}
-  {#if s.editView}<button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
+  {#if s.editView}<span class="notice">Изменение вида</span><button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
   {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}
 </div>
 {/snippet}
@@ -366,6 +375,15 @@
   }
   .tab.active {
     background: var(--surface);
+  }
+  .tab.carried {
+    background: var(--field);
+    outline: 2px solid var(--text);
+    outline-offset: -2px;
+  }
+  .tab.carried .name {
+    cursor: grabbing;
+    opacity: 1;
   }
   .tabs.column {
     flex-direction: column;
@@ -512,8 +530,26 @@
   .editing .item.wide {
     flex: 1;
   }
-  .item.hidden {
+  .item.hidden > :global(:not(.badge)) {
     opacity: 0.35;
+  }
+  .editing .item:not(.wide) {
+    margin-right: 6px;
+  }
+  .bar .item .badge {
+    position: absolute;
+    top: -3px;
+    right: -7px;
+    z-index: 1;
+    min-width: 15px;
+    width: 15px;
+    height: 15px;
+    padding: 0;
+    line-height: 13px;
+    border-radius: 8px;
+    background: var(--text);
+    color: var(--surface);
+    cursor: pointer;
   }
   .handle {
     position: absolute;

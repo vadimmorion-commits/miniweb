@@ -1,4 +1,5 @@
 //! Команды интерфейса и боковая панель: настройки и блокировщик.
+use crate::picker::Folder;
 use crate::app::{App, Command, From, Msg};
 use crate::filtering;
 use crate::post;
@@ -73,6 +74,10 @@ impl App {
         }
         self.ui_changed = true;
         self.panel_hover = false;
+        // Ушли из настроек — кнопки снова нажимаются, а не перетаскиваются.
+        if self.panel == Some(PanelKind::Settings) {
+            self.look.editing = false;
+        }
         if self.panel == Some(kind) {
             self.panel = None;
             self.destroy_side();
@@ -403,6 +408,7 @@ impl App {
             "tabMenu" => self.tab_menu(id),
             "tabAction" => self.tab_action(id, word("action")),
             "downloadDir" if from == From::Side => self.set_download_dir(word("path")),
+            "pickDownloads" if from == From::Side => self.pick_folder(Folder::Downloads, self.download_dir().unwrap_or_default()),
             "close" => self.close(id),
             "new" => self.command(Command::New),
             "navigate" => self.navigate(word("text")),
