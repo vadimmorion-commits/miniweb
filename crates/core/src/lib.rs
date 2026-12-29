@@ -8,5 +8,6 @@ pub mod passwords;
 pub mod policy;
 pub mod search;
 pub mod settings;
+pub mod sorting;
 pub mod storage;
 pub mod tabs;

@@ -23,6 +23,61 @@
   let confirm: { text: string; run: () => void } | null = $state(null)
   let asked = 0
 
+  // Разбор по папкам и похожие ссылки: сначала показ, потом действие.
+  type Proposed = { id: number; to: string; why: string }
+  let proposal: Proposed[] | null = $state(null)
+  let unchecked: number[] = $state([])
+  let everything = $state(false)
+  let similar: number[][] | null = $state(null)
+  let canUnsort = $state(false)
+  let chosen = $derived((proposal ?? []).filter((p) => !unchecked.includes(p.id)).map((p) => p.id))
+  let targets = $derived([...new Set((proposal ?? []).map((p) => p.to))].sort())
+  let groups = $derived((similar ?? []).map((g) => marks.filter((m) => g.includes(m.id))).filter((g) => g.length > 1))
+  const mark = (id: number) => marks.find((m) => m.id === id)
+
+  function propose() {
+    similar = null
+    unchecked = []
+    send('libPropose', { all: everything })
+  }
+
+  function sort() {
+    send('libSort', { ids: chosen, all: everything })
+    proposal = null
+  }
+
+  // Перетаскивание ссылки в папку мышью.
+  let drag: { id: number; title: string; x: number; y: number; over: string | null; moved: boolean } | null = $state(null)
+  let dragged = false
+
+  function grab(e: PointerEvent, m: Mark) {
+    dragged = false
+    if (e.button !== 0) return
+    drag = { id: m.id, title: m.title || m.url, x: e.clientX, y: e.clientY, over: null, moved: false }
+  }
+
+  function pull(e: PointerEvent) {
+    if (!drag) return
+    // Дрожание при щелчке перетаскиванием не считается.
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return
+    drag.moved = true
+    drag.x = e.clientX
+    drag.y = e.clientY
+    const under = document.elementFromPoint(e.clientX, e.clientY)
+    drag.over = under?.closest<HTMLElement>('[data-folder]')?.dataset.folder ?? null
+    if (e.clientY < 40) under?.closest('[data-folder]')?.scrollIntoView({ block: 'center' })
+    else if (e.clientY > innerHeight - 40) under?.closest('[data-folder]')?.scrollIntoView({ block: 'center' })
+  }
+
+  function drop() {
+    if (drag?.moved) {
+      dragged = true
+      const from = marks.find((m) => m.id === drag!.id)?.folder
+      if (drag.over !== null && drag.over !== from) send('libMove', { id: drag.id, folder: drag.over })
+    }
+    drag = null
+  }
+
   const kinds = { tab: 'вкладка', bookmark: 'избранное', history: 'история', command: 'команда' }
   const focus = (node: HTMLInputElement) => node.focus()
   const when = (s: number) => new Date(s * 1000).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -50,9 +105,12 @@
         marks = m.items
         folderNames = m.folders
         status = m.status ?? ''
+        canUnsort = m.unsort
         const found = marks.find((x) => x.id === m.edit)
         if (found) edited = { ...found, fresh: '' }
       }
+      else if (m.reply === 'proposal') proposal = m.moves
+      else if (m.reply === 'similar') similar = m.groups
       else if (m.reply === 'history') visits = m.items
       else if (m.reply === 'downloads') loads = m.items
     }
@@ -140,17 +198,55 @@
     <button class="act" id="folder-add" title="Создать папку">+</button>
   </form>
   {#if status}<p id="lib-status">{status}</p>{/if}
+  {#if canUnsort}<button class="wide" id="unsort" onclick={() => send('libUnsort')}>Вернуть, как было до разбора</button>{/if}
+  {#if marks.length > 1}
+    <button class="wide" id="sort-open" onclick={propose}>Разобрать по папкам…</button>
+    <button class="wide" id="similar-open" onclick={() => ((proposal = null), send('libSimilar'))}>Найти похожие ссылки…</button>
+  {/if}
+  {#if proposal}
+    <div class="editor">
+      <label><input type="checkbox" id="sort-all" bind:checked={everything} onchange={propose} /> и те, что уже в папках</label>
+      {#if !proposal.length}<p id="sort-none">Перекладывать нечего: для этих ссылок правила не нашли папку.</p>{/if}
+      {#each targets as to (to)}
+        <div class="target">→ {to}</div>
+        {#each proposal.filter((p) => p.to === to) as p (p.id)}
+          <label class="move">
+            <input type="checkbox" checked={!unchecked.includes(p.id)} onchange={() => (unchecked = unchecked.includes(p.id) ? unchecked.filter((i) => i !== p.id) : [...unchecked, p.id])} />
+            <span>{mark(p.id)?.title || mark(p.id)?.url}<small>{p.why}{mark(p.id)?.folder ? ` · сейчас: ${mark(p.id)?.folder}` : ''}</small></span>
+          </label>
+        {/each}
+      {/each}
+      {#if chosen.length}<button class="wide" id="sort-run" onclick={sort}>Переложить: {chosen.length}</button>{/if}
+      <button class="wide" id="sort-close" onclick={() => (proposal = null)}>Закрыть</button>
+    </div>
+  {/if}
+  {#if similar}
+    <div class="editor">
+      {#if !groups.length}<p id="similar-none">Похожих ссылок нет.</p>{/if}
+      {#each groups as group (group[0].id)}
+        <ul class="group">
+          {#each group as m (m.id)}
+            <li>
+              <span title={m.url}>{m.title || m.url}<small>{m.folder || 'Без папки'} · {m.url}</small></span>
+              <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» (${m.url}) из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
+            </li>
+          {/each}
+        </ul>
+      {/each}
+      <button class="wide" id="similar-close" onclick={() => (similar = null)}>Закрыть</button>
+    </div>
+  {/if}
   {#if !marks.length}<p>Пока пусто. Звёздочка в адресной строке или Ctrl+D добавляет страницу.</p>{/if}
   {#each folders as folder (folder)}
     {@const inside = shown.filter((m) => m.folder === folder)}
-    <details open={!folder || !!query}>
+    <details open={!folder || !!query} data-folder={folder} class:over={drag?.moved && drag.over === folder}>
       <summary>{folder || 'Без папки'} <small>({inside.length})</small></summary>
       {#if folder}<button class="wide here" onclick={() => send('libHere', { folder })}>+ открытую страницу сюда</button>{/if}
       {#if folder && !inside.length && !query}<button class="wide drop" onclick={() => (confirm = { text: `Удалить пустую папку «${folder}»?`, run: () => send('libFolderDelete', { folder }) })}>Удалить папку</button>{/if}
       <ul>
         {#each inside as m (m.id)}
           <li class="mark">
-            <button class="row" title={m.url} onclick={(e) => pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}</span></button>
+            <button class="row" title={m.url} onpointerdown={(e) => grab(e, m)} onclick={(e) => dragged || pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}</span></button>
             <button class="act edit" title="Название и папка" onclick={() => (edited = { ...m, fresh: '' })}>✎</button>
             <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
           </li>
@@ -158,6 +254,7 @@
       </ul>
     </details>
   {/each}
+  {#if drag?.moved}<div class="ghost" style="left: {drag.x + 8}px; top: {drag.y + 8}px">{drag.title}</div>{/if}
   <label class="file">Загрузить HTML из Chrome, Edge или Firefox<input type="file" id="mark-file" accept=".html,.htm" onchange={load} /></label>
 {:else if panel === 'history'}
   <h2>История</h2>
@@ -200,6 +297,8 @@
   </ul>
   {#if loads.length}<button class="wide" id="wipe" onclick={() => (confirm = { text: 'Очистить список загрузок? Сами файлы останутся.', run: () => send('libWipe') })}>Очистить список</button>{/if}
 {/if}
+
+<svelte:window onpointermove={pull} onpointerup={drop} onpointercancel={() => (drag = null)} />
 
 {#snippet asking()}
   {#if confirm}
@@ -304,6 +403,44 @@
   .new .act {
     margin-top: 4px;
     border: 1px solid var(--border);
+  }
+  details.over {
+    outline: 2px dashed var(--border);
+    background: var(--field);
+  }
+  .ghost {
+    position: fixed;
+    max-width: 200px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    pointer-events: none;
+  }
+  .target {
+    padding: 6px 0 2px;
+    font-weight: 600;
+  }
+  .move {
+    display: flex;
+    gap: 6px;
+  }
+  .editor .move {
+    display: flex;
+  }
+  .move span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .group {
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
   }
   .day {
     padding: 8px 6px 2px;

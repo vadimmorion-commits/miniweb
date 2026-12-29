@@ -499,6 +499,29 @@ try {
   await enter('#mark-folder', 'Архив/2026')
   await inSide(`document.getElementById('mark-save').click()`)
   check('перенос в другую папку', await until(async () => (await texts('summary')).includes('Архив/2026')), await texts('summary'))
+  // Перетаскивание мышью: из «Архив/2026» в «Читать».
+  const pointer = (from, to) => inSide(`(() => { const row = [...document.querySelectorAll('.mark')].find(m => m.textContent.includes('${from}')).querySelector('.row');
+    const target = [...document.querySelectorAll('details')].find(d => d.dataset.folder === '${to}').querySelector('summary');
+    document.querySelectorAll('details').forEach(d => d.open = true); target.scrollIntoView({ block: 'center' });
+    const r = target.getBoundingClientRect(), x = r.left + 20, y = r.top + r.height / 2;
+    const fire = (el, type, x, y) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y, pointerId: 1 }));
+    fire(row, 'pointerdown', 0, 0); fire(window, 'pointermove', x, y); fire(window, 'pointerup', x, y) })()`)
+  const inFolder = (name) => inSide(`[...document.querySelectorAll('details')].find(d => d.dataset.folder === '${name}')?.textContent ?? ''`)
+  await pointer('отчёт', 'Читать')
+  check('перетаскивание в папку', await until(async () => (await inFolder('Читать')).includes('отчёт')), await inFolder('Читать'))
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'libImport', text: '<DL><DT><A HREF="https://github.com/x/y">Проект</A><DT><A HREF="http://www.docs.test/report/">Отчёт ещё раз</A></DL>' })})`)
+  await until(() => present('#sort-open'))
+  await inSide(`document.getElementById('sort-open').click()`)
+  check('разбор сначала показывает, что куда', (await until(async () => (await texts('.target')).includes('Разработка'))) && (await inFolder('')).includes('Проект'), await texts('.target'))
+  await inSide(`document.getElementById('sort-run').click()`)
+  check('после согласия перекладывает', await until(async () => (await inFolder('Разработка')).includes('Проект')), await texts('summary'))
+  await clickSide('#unsort')
+  check('разбор отменяется', await until(async () => (await inFolder('')).includes('Проект') && !(await texts('summary')).includes('Разработка')), await texts('summary'))
+  await inSide(`document.getElementById('similar-open').click()`)
+  check('похожие ссылки находятся', await until(async () => (await inSide(`document.querySelectorAll('.group li').length`)) === 2), await texts('.group li'))
+  await inSide(`[...document.querySelectorAll('.group li')].find(l => l.textContent.includes('ещё раз')).querySelector('.del').click()`)
+  await clickSide('#yes')
+  check('лишняя удаляется после вопроса', await until(() => present('#similar-none')), await texts('.group li'))
   await send('panel', { kind: 'search' })
   await until(() => inSide(`!!document.getElementById('find')`))
   const found = () => texts('.row span')

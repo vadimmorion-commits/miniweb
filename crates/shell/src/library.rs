@@ -6,6 +6,7 @@ use crate::post;
 use miniweb_core::address;
 use miniweb_core::bookmarks::{self, Imported};
 use miniweb_core::search::{self, Item, Kind};
+use miniweb_core::sorting;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;
@@ -122,7 +123,20 @@ impl App {
         let (Ok(list), Ok(folders)) = (self.storage.bookmarks(), self.storage.folders()) else { return };
         let items: Vec<Value> = list.iter().map(|b| json!({ "id": b.id, "url": b.url, "title": b.title, "folder": b.folder })).collect();
         let edit = self.editing.take();
-        self.post_side_message(json!({ "reply": "bookmarks", "items": items, "folders": folders, "status": status, "edit": edit }));
+        let unsort = self.storage.can_unsort().unwrap_or(false);
+        self.post_side_message(json!({ "reply": "bookmarks", "items": items, "folders": folders, "status": status, "edit": edit, "unsort": unsort }));
+    }
+
+    /// Что куда переедет и какие ссылки похожи: только показать, ничего не меняя.
+    fn send_proposal(&self, everything: bool) {
+        let Ok(list) = self.storage.bookmarks() else { return };
+        let moves: Vec<Value> = sorting::propose(&list, everything).iter().map(|m| json!({ "id": m.id, "to": m.to, "why": m.why })).collect();
+        self.post_side_message(json!({ "reply": "proposal", "moves": moves }));
+    }
+
+    fn send_similar(&self) {
+        let Ok(list) = self.storage.bookmarks() else { return };
+        self.post_side_message(json!({ "reply": "similar", "groups": sorting::similar(&list) }));
     }
 
     fn send_history(&self, query: &str) {
@@ -270,6 +284,27 @@ impl App {
                     None => Some("Эту страницу в избранное не добавить".to_string()),
                 };
                 self.send_bookmarks(status);
+            }
+            "libMove" => {
+                let status = failed(self.storage.move_bookmark(id, word("folder")));
+                self.send_bookmarks(status);
+            }
+            "libPropose" => self.send_proposal(v["all"].as_bool().unwrap_or(false)),
+            "libSimilar" => self.send_similar(),
+            "libSort" => {
+                // Правила считаем заново: панель присылает только, что из предложенного отмечено.
+                let chosen: Vec<i64> = v["ids"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+                let mut moves = sorting::propose(&self.storage.bookmarks().unwrap_or_default(), v["all"].as_bool().unwrap_or(false));
+                moves.retain(|m| chosen.contains(&m.id));
+                let status = match self.storage.sort_bookmarks(&moves) {
+                    Ok(n) => format!("Переложено: {n}"),
+                    Err(_) => "Не удалось сохранить".to_string(),
+                };
+                self.send_bookmarks(Some(status));
+            }
+            "libUnsort" => {
+                let status = failed(self.storage.unsort_bookmarks()).unwrap_or_else(|| "Возвращено как было".to_string());
+                self.send_bookmarks(Some(status));
             }
             "libImport" => {
                 let html = word("text");

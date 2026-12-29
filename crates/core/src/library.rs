@@ -1,5 +1,6 @@
 //! Избранное, история и загрузки в той же базе. Время — секунды с 1970 года.
 use crate::bookmarks::Imported;
+use crate::sorting::Move;
 use crate::storage::Storage;
 use rusqlite::{params, OptionalExtension, Result};
 
@@ -32,6 +33,15 @@ pub struct Download {
     pub state: String,
 }
 
+/// Что было до последнего разбора: ссылки (номер, откуда, куда) и заведённые им папки.
+const UNDO: &str = "sort_undo";
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Undo {
+    moves: Vec<(i64, String, String)>,
+    folders: Vec<String>,
+}
+
 /// «/ a // b /» → «a/b».
 fn clean(folder: &str) -> String {
     folder.split('/').map(str::trim).filter(|p| !p.is_empty()).collect::<Vec<_>>().join("/")
@@ -62,6 +72,50 @@ impl Storage {
     pub fn move_bookmark(&self, id: i64, folder: &str) -> Result<()> {
         self.db.execute("UPDATE bookmarks SET folder = ?2 WHERE id = ?1", params![id, clean(folder)])?;
         self.add_folder(folder)
+    }
+
+    fn undo(&self) -> Result<Undo> {
+        Ok(self.setting(UNDO)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+    }
+
+    pub fn can_unsort(&self) -> Result<bool> {
+        Ok(!self.undo()?.moves.is_empty())
+    }
+
+    /// Перекладывает разом и запоминает, как было. Возвращает число переложенных.
+    pub fn sort_bookmarks(&self, moves: &[Move]) -> Result<usize> {
+        let existing = self.folders()?;
+        let marks = self.bookmarks()?;
+        let mut undo = Undo::default();
+        let tx = self.db.unchecked_transaction()?;
+        for m in moves {
+            let Some(mark) = marks.iter().find(|b| b.id == m.id) else { continue };
+            self.move_bookmark(m.id, &m.to)?;
+            undo.moves.push((m.id, mark.folder.clone(), clean(&m.to)));
+            if !existing.contains(&clean(&m.to)) && !undo.folders.contains(&clean(&m.to)) {
+                undo.folders.push(clean(&m.to));
+            }
+        }
+        if !undo.moves.is_empty() {
+            self.set_setting(UNDO, &serde_json::to_string(&undo).unwrap_or_default())?;
+        }
+        tx.commit()?;
+        Ok(undo.moves.len())
+    }
+
+    /// Возвращает как было. Переложенное после разбора руками не трогает.
+    pub fn unsort_bookmarks(&self) -> Result<()> {
+        let undo = self.undo()?;
+        let tx = self.db.unchecked_transaction()?;
+        for (id, from, to) in &undo.moves {
+            self.db.execute("UPDATE bookmarks SET folder = ?2 WHERE id = ?1 AND folder = ?3", params![id, from, to])?;
+            self.add_folder(from)?;
+        }
+        for folder in &undo.folders {
+            self.delete_folder(folder)?;
+        }
+        self.set_setting(UNDO, "")?;
+        tx.commit()
     }
 
     pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
@@ -179,6 +233,24 @@ mod tests {
         s.forget_since(5000).unwrap();
         let all = s.history(10).unwrap();
         assert_eq!((all[0].url.as_str(), all[1].title.as_str(), all[1].visits), ("https://b.test", "A", 1));
+    }
+
+    #[test]
+    fn sorting_can_be_undone() {
+        let mut s = Storage::in_memory().unwrap();
+        let one = |url: &str| Imported { url: url.into(), title: String::new(), folder: String::new() };
+        s.add_bookmarks(&[one("https://github.com/a"), one("https://github.com/b")], 1).unwrap();
+        let moves = crate::sorting::propose(&s.bookmarks().unwrap(), false);
+        assert_eq!(s.sort_bookmarks(&moves).unwrap(), 2);
+        assert!(s.can_unsort().unwrap());
+        // Одну после разбора переложили руками: отмена её не трогает.
+        let hand = s.bookmarked("https://github.com/b").unwrap().unwrap();
+        s.move_bookmark(hand, "Своё").unwrap();
+        s.unsort_bookmarks().unwrap();
+        let folders: Vec<String> = s.bookmarks().unwrap().into_iter().map(|b| b.folder).collect();
+        assert_eq!(folders, ["", "Своё"]);
+        assert_eq!(s.folders().unwrap(), ["Своё"]);
+        assert!(!s.can_unsort().unwrap());
     }
 
     #[test]
