@@ -2,12 +2,14 @@
 // Управляет панелью и страницами через отладочный порт WebView2.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const exe = resolve(import.meta.dirname, '../target/release/miniweb.exe')
 const data = mkdtempSync(join(tmpdir(), 'miniweb-e2e-'))
+// Свой раздел реестра для проверки установки; в конце удаляется целиком.
+const registryRoot = `Software\\miniweb-e2e-${process.pid}`
 const PORT = 9333
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const hits = {}
@@ -941,6 +943,38 @@ try {
   check('со сменой страницы вопрос снимается', await until(async () => !(await question())), await question())
   await quit()
 
+  // Установка: всё уводим в папку проверки и свой раздел реестра, настоящие не трогаем.
+  const installRoot = join(data, 'install')
+  const overrides = [`--install-root=${installRoot}`, `--registry-root=${registryRoot}`]
+  const installed = join(installRoot, 'Programs', 'miniweb', 'miniweb.exe')
+  const shortcut = join(installRoot, 'menu', 'miniweb.lnk')
+  const registry = (key) => {
+    try {
+      return execFileSync('reg', ['query', `HKCU\\${registryRoot}\\${key}`], { stdio: ['ignore', 'pipe', 'ignore'] }).toString()
+    } catch {
+      return ''
+    }
+  }
+  const page2 = join(data, 'Страница с диска #1.html')
+  writeFileSync(page2, '<!doctype html><meta charset=utf-8><title>DiskPage</title>')
+  const profile = join(data, 'installing')
+  // Путь к файлу, как его передаёт Windows браузеру по умолчанию.
+  await start(`--data-dir=${profile}`, ...overrides, page2)
+  check('файл с диска открывается по пути', await until(async () => (await titles()) === 'DiskPage'), `${await titles()} ${(await state()).address}`)
+  await send('panel', { kind: 'settings' })
+  check('установку предлагают кнопкой', await until(() => inSide(`!!document.getElementById('install') && !document.getElementById('default-app')`)))
+  check('пока не нажали, ничего не установлено', !existsSync(installed) && !registry('Clients'))
+  await clickSide('#install')
+  check('установка прошла', await until(async () => (await inSide(`document.getElementById('install-status')?.textContent ?? ''`)).includes('Установлено')), await inSide(`document.getElementById('install-status')?.textContent ?? ''`))
+  check('программа и ярлык на месте', existsSync(installed) && existsSync(shortcut))
+  check('в реестре браузер и запись для удаления', registry('Clients\\StartMenuInternet\\miniweb\\Capabilities\\URLAssociations').includes('miniwebURL') && registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb').includes('--uninstall') && registry('Classes\\miniwebURL\\shell\\open\\command').includes('%1'))
+  check('после установки можно выбрать по умолчанию', await until(() => inSide(`!!document.getElementById('default-app')`)))
+  await quit()
+  execFileSync(installed, ['--uninstall', '--hidden', `--data-dir=${profile}`, ...overrides])
+  check('удаление убирает программу', await until(async () => !existsSync(installed) && !existsSync(shortcut), 20000))
+  check('и записи в реестре', !registry('Clients\\StartMenuInternet\\miniweb') && !registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb') && !registry('Classes\\miniwebURL') && !registry('RegisteredApplications').includes('miniweb  '))
+  check('а данные пользователя остаются', existsSync(join(profile, 'webview')))
+
   // Приватная вкладка: отдельный профиль, чтобы в нём искать следы на диске.
   const incognito = join(data, 'incognito')
   await start(`--data-dir=${incognito}`)
@@ -1070,6 +1104,9 @@ try {
     await kill()
   } catch {}
   server.close()
+  try {
+    execFileSync('reg', ['delete', `HKCU\\${registryRoot}`, '/f'], { stdio: 'ignore' })
+  } catch {} // Проверка установки до реестра не дошла.
   await sleep(1000)
   try {
     rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 500 })

@@ -22,6 +22,7 @@
     modules: [string, string, boolean][]
     offerSave: boolean
     permissions?: [number, string, string, boolean][]
+    install?: { here: boolean; present: boolean; status: string }
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
     private: boolean
     active: number
@@ -313,6 +314,20 @@
       <p class="path" id="download-dir">{s.downloadDir ?? ''}</p>
       <button class="wide" id="download-pick" onclick={() => send('pickDownloads')}>Выбрать папку…</button>
     </fieldset>
+    {#if s.install}
+    <fieldset>
+      <legend>Программа на этом компьютере</legend>
+      {#if !s.install.here}
+        <p>Появится в меню «Пуск», можно будет сделать браузером по умолчанию. Права администратора не нужны.</p>
+        <button class="wide" id="install" onclick={() => send('install')}>{s.install.present ? 'Заменить установленную этой' : 'Установить на этот компьютер'}</button>
+      {/if}
+      {#if s.install.present}
+        <button class="wide" id="default-app" onclick={() => send('defaultApp')}>Сделать браузером по умолчанию…</button>
+        <p>Удалить можно в «Параметры Windows → Приложения». Избранное и пароли при этом останутся.</p>
+      {/if}
+      {#if s.install.status}<p id="install-status">{s.install.status}</p>{/if}
+    </fieldset>
+    {/if}
     <fieldset>
       <legend>Синхронизация</legend>
       {#if s.sync.dir}

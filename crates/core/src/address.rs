@@ -26,6 +26,26 @@ pub fn resolve(input: &str, search: &str) -> Option<String> {
     Some(search.replace("{}", &encode(s)))
 }
 
+/// Адрес файла на диске или в сети.
+pub fn file_url(path: &str) -> String {
+    let (start, rest) = match path.strip_prefix(r"\\") {
+        Some(network) => ("file://", network),
+        None => ("file:///", path),
+    };
+    let mut out = start.to_string();
+    for c in rest.chars() {
+        match c {
+            '\\' => out.push('/'),
+            '%' => out.push_str("%25"),
+            '#' => out.push_str("%23"),
+            '?' => out.push_str("%3F"),
+            ' ' => out.push_str("%20"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn host_part(s: &str) -> &str {
     let authority = s.split(['/', '?', '#']).next().unwrap_or("");
     if authority.starts_with('[') {
@@ -115,6 +135,12 @@ mod tests {
         assert_eq!(r("a@b.com"), "s:a%40b.com");
         assert_eq!(r("что"), "s:%D1%87%D1%82%D0%BE");
         assert!(resolve("   ", "s:{}").is_none());
+    }
+
+    #[test]
+    fn files() {
+        assert_eq!(file_url(r"C:\Мои файлы\a #1.html"), "file:///C:/Мои%20файлы/a%20%231.html");
+        assert_eq!(file_url(r"\\server\share\x.htm"), "file://server/share/x.htm");
     }
 
     #[test]

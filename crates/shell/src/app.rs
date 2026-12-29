@@ -202,6 +202,8 @@ pub struct App {
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
     pub(crate) permissions: Permissions,
+    /// Что вышло из нажатия «Установить».
+    pub(crate) install_status: String,
     /// Открыто окно выбора папки.
     pub(crate) picking: Option<crate::picker::Picking>,
     /// Метки значков, уже отданных верхней и боковой панелям.
@@ -312,6 +314,7 @@ impl App {
             look,
             sync: Default::default(),
             permissions: Default::default(),
+            install_status: String::new(),
             picking: None,
             strip_icons: HashSet::new(),
             side_icons: HashSet::new(),

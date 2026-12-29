@@ -2,6 +2,7 @@
 //! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
 mod app;
 mod filtering;
+mod install;
 mod library;
 mod page;
 mod panel;
@@ -238,11 +239,13 @@ struct Args {
     at: Option<(i32, i32)>,
     /// Безопасный вид: на этот запуск всё оформление обычное, сохранённое не трогается.
     safe: bool,
+    /// Запущено из списка программ Windows ради удаления.
+    uninstall: bool,
 }
 
 fn args() -> Args {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None, safe: false };
+    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None, safe: false, uninstall: false };
     for arg in std::env::args().skip(1) {
         if let Some(dir) = arg.strip_prefix("--data-dir=") {
             a.data_dir = PathBuf::from(dir);
@@ -255,8 +258,12 @@ fn args() -> Args {
             a.at = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
         } else if arg == "--safe" {
             a.safe = true;
+        } else if arg == "--uninstall" {
+            a.uninstall = true;
         } else if !arg.starts_with('-') {
-            a.url = Some(arg);
+            // Браузеру по умолчанию Windows передаёт путь к файлу, а не адрес.
+            let path = std::path::Path::new(&arg);
+            a.url = Some(if path.is_absolute() && path.is_file() { miniweb_core::address::file_url(&arg) } else { arg });
         }
     }
     a
@@ -278,6 +285,20 @@ unsafe fn hand_over(class: &HSTRING, url: Option<&str>) {
     }
 }
 
+/// Удаление: спрашиваем человека (в проверках окно скрыто) и не трогаем работающий браузер.
+unsafe fn uninstall(class: &HSTRING, hidden: bool) {
+    let ask = |text: PCWSTR, buttons| hidden || MessageBoxW(None, text, w!("miniweb"), buttons) != IDNO;
+    if FindWindowW(class, PCWSTR::null()).is_ok() {
+        ask(w!("Сначала закройте miniweb, потом удалите его ещё раз."), MB_ICONWARNING);
+        return;
+    }
+    let Some(places) = install::Places::new() else { return };
+    if ask(w!("Удалить miniweb с этого компьютера?\n\nИзбранное, пароли и настройки останутся."), MB_YESNO | MB_ICONQUESTION) {
+        places.uninstall();
+        ask(w!("miniweb удалён."), MB_ICONINFORMATION);
+    }
+}
+
 fn fatal(text: &str) -> ! {
     unsafe {
         MessageBoxW(None, &HSTRING::from(text), w!("miniweb"), MB_ICONERROR);
@@ -294,6 +315,12 @@ fn main() {
     args.data_dir.to_string_lossy().to_lowercase().hash(&mut hasher);
     let class = HSTRING::from(format!("miniweb-{:x}", hasher.finish()));
     unsafe {
+        if args.uninstall {
+            return uninstall(&class, args.hidden);
+        }
+        if let Some(places) = install::Places::new().filter(|p| p.running_installed()) {
+            places.tidy();
+        }
         let _mutex = CreateMutexW(None, false, &class);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             hand_over(&class, args.url.as_deref());
@@ -309,6 +336,8 @@ fn main() {
             hInstance: instance,
             lpszClassName: PCWSTR(class.as_ptr()),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            // Значок из icon.res под номером 1.
+            hIcon: LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default(),
             ..Default::default()
         };
         RegisterClassW(&wc);

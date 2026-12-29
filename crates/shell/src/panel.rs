@@ -210,6 +210,9 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        if let Some(places) = crate::install::Places::new().filter(|_| self.panel == Some(PanelKind::Settings)) {
+            state["install"] = json!({ "here": places.running_installed(), "present": places.exe().is_file(), "status": self.install_status });
+        }
         if self.panel == Some(PanelKind::Settings) {
             state["permissions"] = self.permission_list();
         }
@@ -369,6 +372,18 @@ impl App {
         self.ui_changed = true;
     }
 
+    fn install(&mut self) {
+        let Some(places) = crate::install::Places::new() else { return };
+        self.install_status = match places.install() {
+            Ok(()) => {
+                places.open_default_apps();
+                "Установлено: miniweb есть в меню «Пуск».".into()
+            }
+            Err(why) => why,
+        };
+        self.ui_changed = true;
+    }
+
     /// Cookies, кэш и хранилища сайтов. Свои пароли, избранное и история остаются.
     fn clear_site_data(&mut self) {
         let profile = self.ui.as_ref().and_then(|u| unsafe { u.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast::<ICoreWebView2Profile2>().ok() });
@@ -482,6 +497,12 @@ impl App {
                 }
             }
             "clearData" if from == From::Side => self.clear_site_data(),
+            "install" if from == From::Side => self.install(),
+            "defaultApp" if from == From::Side => {
+                if let Some(places) = crate::install::Places::new() {
+                    places.open_default_apps();
+                }
+            }
             "allow" => {
                 let domain = word("domain");
                 if !domain.is_empty() && domain.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c)) {
