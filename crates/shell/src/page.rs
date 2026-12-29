@@ -411,8 +411,11 @@ pub unsafe fn wire(
     )?;
     if let Ok(c) = core.cast::<ICoreWebView2_4>() {
         c.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            &DownloadStartingEventHandler::create(Box::new(move |core, args| {
                 let Some(args) = args else { return Ok(()) };
+                if let Some(core) = core {
+                    send(PageEvent::File(text(|p| core.Source(p))));
+                }
                 let op = args.DownloadOperation()?;
                 send(PageEvent::Download(true));
                 post(Msg::DownloadStarted(op.clone()));

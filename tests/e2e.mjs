@@ -39,6 +39,12 @@ const server = createServer((q, r) => {
     r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="miniweb-e2e-file.bin"' })
     return r.end('x'.repeat(2048))
   }
+  // Медленная большая загрузка: 30 МБ кусками, чтобы успеть отменить.
+  if (q.url === '/slow.bin') {
+    r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': 30 * 1024 * 1024, 'content-disposition': 'attachment; filename="miniweb-e2e-slow.bin"' })
+    const timer = setInterval(() => r.write(Buffer.alloc(64 * 1024)), 100)
+    return r.on('close', () => clearInterval(timer))
+  }
   r.writeHead(body ? 200 : 404, { 'content-type': body ? 'text/html' : 'text/plain', 'cache-control': 'no-store' })
   r.end(body || '')
 })
@@ -586,7 +592,25 @@ try {
   check('и отмечена законченной', await until(async () => (await inSide(`!!document.querySelector('.load [title="Показать в папке"]')`))), await texts('.load small'))
   const file = join(homedir(), 'Downloads', 'miniweb-e2e-file.bin')
   if (existsSync(file)) rmSync(file)
+  // Отмена идущей загрузки.
+  await send('new')
+  await send('navigate', { text: `${base}/slow.bin` })
+  check('виден ход большой загрузки', await until(async () => /из 30/.test(await texts('.load small')), 15000), await texts('.load small'))
+  await clickSide('.load .cancel')
+  check('загрузка отменяется', await until(async () => (await texts('.load small')).includes('не скачано')), await texts('.load small'))
   await send('panel')
+  const asked = hits['/slow.bin']
+  const address = async () => (await state()).address
+  check('адрес файла не остаётся в строке вкладки', await until(async () => !(await address()).includes('slow.bin')), await address())
+  await sleep(1500)
+  await quit()
+  await start()
+  await sleep(3000)
+  check('после перезапуска файл не качается снова', hits['/slow.bin'] === asked, `${asked} ${hits['/slow.bin']}`)
+  rmSync(join(homedir(), 'Downloads', 'miniweb-e2e-slow.bin'), { force: true })
+  // Убираем добавленную вкладку: дальше считают по номерам.
+  await inUi(`document.querySelector('.tab.active .x')?.click()`)
+  await sleep(1500)
   await quit()
 
   // Сроки в секундах вместо минут.

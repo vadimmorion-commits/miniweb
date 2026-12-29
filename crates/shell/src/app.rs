@@ -84,6 +84,8 @@ pub enum PageEvent {
     Url(String),
     /// Переход не удался; вот что на самом деле открыто.
     Stayed(String),
+    /// Переход оказался файлом; вот что осталось на экране.
+    File(String),
     Title(String),
     History(bool, bool),
     Zoom(u32),
@@ -937,6 +939,16 @@ impl App {
                 if let Some(t) = self.tabs.get_mut(id).filter(|t| !url.is_empty() && url != "about:blank" && t.url != url) {
                     t.url = url;
                     self.session_changed = true;
+                }
+            }
+            // Иначе после перезапуска файл скачался бы ещё раз.
+            PageEvent::File(shown) => {
+                if let Some(t) = self.tabs.get_mut(id) {
+                    let shown = if shown == "about:blank" { String::new() } else { shown };
+                    if t.url != shown {
+                        t.url = shown;
+                        self.session_changed = true;
+                    }
                 }
             }
             PageEvent::Title(title) => {
