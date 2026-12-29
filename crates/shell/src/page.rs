@@ -6,7 +6,6 @@ use miniweb_core::address::host_of;
 use miniweb_core::passwords::origin;
 use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -26,13 +25,16 @@ pub struct Shared {
     pub hidden: Cell<bool>,
     /// Когда на странице последний раз нажали среднюю кнопку.
     middle: Cell<Option<Instant>>,
-    /// Скрипты, заранее заданные странице: по имени сайта, с номером регистрации.
-    scripts: RefCell<HashMap<String, Option<String>>>,
+    /// Скрипты, заранее заданные странице: по имени сайта, с номером регистрации. Нужные недавно — в конце.
+    scripts: RefCell<Vec<(String, Option<String>)>>,
     scripts_version: Cell<u64>,
 }
 
-/// Сайты, чьи скрипты задаются сразу: YouTube бывает и в рамках на других сайтах.
-const PREPARED: [&str; 4] = ["www.youtube.com", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com"];
+/// Сайты, чьи скрипты задаются сразу: проигрыватель YouTube бывает в рамках на других сайтах (только с этих
+/// двух адресов). Остальные получают скрипты при переходе на них.
+const PREPARED: [&str; 2] = ["www.youtube.com", "www.youtube-nocookie.com"];
+/// Скрипты скольких прочих сайтов помнит вкладка: давние снимаются, чтобы не копились.
+const KEPT: usize = 8;
 
 type Then = Box<dyn FnOnce()>;
 
@@ -43,26 +45,45 @@ const MIDDLE_FOR: Duration = Duration::from_secs(2);
 pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, mut then: Option<Then>) {
     let version = filtering.borrow().version;
     if shared.scripts_version.replace(version) != version {
-        for id in shared.scripts.borrow_mut().drain().filter_map(|(_, id)| id) {
+        for id in shared.scripts.borrow_mut().drain(..).filter_map(|(_, id)| id) {
             let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
         }
     }
-    let script = host_of(url).filter(|h| !shared.scripts.borrow().contains_key(h)).map(|host| {
+    let new = host_of(url).filter(|host| {
+        let mut scripts = shared.scripts.borrow_mut();
+        let Some(at) = scripts.iter().position(|(h, _)| h == host) else { return true };
+        let used = scripts.remove(at);
+        scripts.push(used);
+        false
+    });
+    let script = new.map(|host| {
         let page = format!("https://{host}/");
         let f = filtering.borrow();
         let body = f.blocker.as_ref().map(|b| b.scripts(&page, f.level(&page))).unwrap_or_default();
         (host, body)
     });
     let registered = script.is_some_and(|(host, body)| {
-        shared.scripts.borrow_mut().insert(host.clone(), None);
+        let old = {
+            let mut scripts = shared.scripts.borrow_mut();
+            scripts.push((host.clone(), None));
+            let extra = scripts.len() > PREPARED.len() + KEPT;
+            extra.then(|| scripts.iter().position(|(h, _)| !PREPARED.contains(&h.as_str()))).flatten().map(|at| scripts.remove(at))
+        };
+        if let Some((_, Some(id))) = old {
+            let _ = core.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+        }
         if body.is_empty() {
             return false;
         }
         let js = format!("(() => {{ if (location.hostname !== {}) return; const scriptletGlobals = {{}};\n{body}\n}})()", serde_json::json!(host));
-        let shared = shared.clone();
+        let (shared, page) = (shared.clone(), core.clone());
         let then = then.take();
         let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
-            shared.scripts.borrow_mut().insert(host, Some(id));
+            // Пока скрипт ставился, его могли вытеснить или списки сменились: тогда сразу снимаем.
+            let kept = shared.scripts.borrow_mut().iter_mut().find(|(h, n)| *h == host && n.is_none()).map(|e| e.1 = Some(id.clone())).is_some();
+            if !kept {
+                let _ = page.RemoveScriptToExecuteOnDocumentCreated(&HSTRING::from(id));
+            }
             if let Some(then) = then {
                 then();
             }
