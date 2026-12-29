@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { flip } from 'svelte/animate'
   import { host, send } from './host'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean }
@@ -116,34 +117,51 @@
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
 
-  // Перетаскивание вкладок: порядок меняется на ходу, программе уходит итог.
-  let shifting: { id: number; x: number; y: number; moved: boolean } | null = null
-  // Какую вкладку сейчас несут: она выделена, чтобы было видно, что происходит.
-  let carried: number | null = $state(null)
+  // Перетаскивание вкладок: копия едет под мышью, остальные расступаются. Программе уходит итог.
+  type Carry = { id: number; pointer: number; x: number; y: number; dx: number; dy: number; box: DOMRect; area: DOMRect; strip: HTMLElement }
+  let grabbed: Carry | null = null
+  // Что сейчас несут и где оно нарисовано.
+  let carried: { id: number; left: number; top: number; width: number; height: number } | null = $state(null)
+  let ghost = $derived(s.tabs.find((t) => t.id === carried?.id))
 
   function take(e: PointerEvent, id: number) {
     if (e.button !== 0) return
-    shifting = { id, x: e.clientX, y: e.clientY, moved: false }
-    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+    const tab = (e.currentTarget as HTMLElement).parentElement!
+    const strip = tab.parentElement!
+    const box = tab.getBoundingClientRect()
+    grabbed = { id, pointer: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top, box, area: strip.getBoundingClientRect(), strip }
   }
 
   function shift(e: PointerEvent) {
-    if (!shifting || (!shifting.moved && Math.hypot(e.clientX - shifting.x, e.clientY - shifting.y) < 8)) return
-    shifting.moved = true
-    carried = shifting.id
-    const over = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.tab).find(Boolean)
-    const from = s.tabs.findIndex((t) => t.id === shifting!.id)
-    const to = s.tabs.findIndex((t) => String(t.id) === over)
-    if (from < 0 || to < 0 || from === to) return
-    s.tabs.splice(to, 0, ...s.tabs.splice(from, 1))
+    const g = grabbed
+    if (!g || e.pointerId !== g.pointer) return
+    if (!carried) {
+      if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return
+      // Держим за саму полосу: вкладка в списке переезжает, и захват на ней бы слетел.
+      try {
+        g.strip.setPointerCapture(g.pointer)
+      } catch {}
+    }
+    // Копия не уходит за пределы полосы: выше и ниже уже страница.
+    const fit = (v: number, from: number, to: number) => Math.min(Math.max(v, from), Math.max(from, to))
+    const row = s.tabsAt === 'top'
+    const left = row ? fit(e.clientX - g.dx, g.area.left, g.area.right - g.box.width) : g.box.left
+    const top = row ? g.box.top : fit(e.clientY - g.dy, g.area.top, g.area.bottom - g.box.height)
+    carried = { id: g.id, left, top, width: g.box.width, height: g.box.height }
+    // Место меняется, когда копия прошла середину соседа.
+    const centre = row ? left + g.box.width / 2 : top + g.box.height / 2
+    const places = [...g.strip.querySelectorAll<HTMLElement>('[data-tab]')].map((n) => (row ? n.offsetLeft + n.offsetWidth / 2 : n.offsetTop - g.strip.scrollTop + n.offsetHeight / 2))
+    const from = s.tabs.findIndex((t) => t.id === g.id)
+    let to = from
+    while (to > 0 && centre < places[to - 1]) to--
+    while (to < places.length - 1 && centre > places[to + 1]) to++
+    if (from >= 0 && to !== from) s.tabs.splice(to, 0, ...s.tabs.splice(from, 1))
   }
 
   function put() {
-    if (!shifting) return
-    const { id, moved } = shifting
-    shifting = null
+    if (carried) send('moveTab', { id: carried.id, to: s.tabs.findIndex((t) => t.id === carried!.id) })
+    grabbed = null
     carried = null
-    if (moved) send('moveTab', { id, to: s.tabs.findIndex((t) => t.id === id) })
   }
 
   function menu(e: MouseEvent, id: number) {
@@ -193,7 +211,7 @@
   }
 </script>
 
-<svelte:window onkeydown={escape} />
+<svelte:window onkeydown={escape} onpointermove={shift} onpointerup={put} onpointercancel={put} />
 
 {#snippet windowButtons()}
   <!-- Пустое место тянет окно, двойной щелчок разворачивает. -->
@@ -208,8 +226,8 @@
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
-    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried} oncontextmenu={(e) => menu(e, t.id)}>
-      <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)} onpointermove={shift} onpointerup={put} onlostpointercapture={put}>
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
+      <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
         {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
@@ -225,6 +243,13 @@
   <!-- Край колонки: тянуть, двойной щелчок сворачивает в значки и обратно. -->
   <div class="grip" role="separator" title="Ширина вкладок" onpointerdown={grab} onpointermove={pull} onpointerup={drop} onlostpointercapture={drop} ondblclick={toggle}></div>
 {/snippet}
+
+{#if carried && ghost}
+  <div class="ghost" class:icons style:left={`${carried.left}px`} style:top={`${carried.top}px`} style:width={`${carried.width}px`} style:height={`${carried.height}px`}>
+    {#if icon[ghost.icon]}<img src={icon[ghost.icon]} alt="" draggable="false" />{:else if icons}<b>{label(ghost)[0].toUpperCase()}</b>{/if}
+    {#if !icons}<span>{label(ghost)}</span>{/if}
+  </div>
+{/if}
 
 {#if s.tabsAt === 'top'}{@render tabStrip()}{/if}
 
@@ -376,14 +401,36 @@
   .tab.active {
     background: var(--surface);
   }
+  /* На месте несомой вкладки остаётся пустое гнездо, сама она едет под мышью. */
   .tab.carried {
-    background: var(--field);
-    outline: 2px solid var(--text);
-    outline-offset: -2px;
+    visibility: hidden;
   }
-  .tab.carried .name {
-    cursor: grabbing;
-    opacity: 1;
+  .ghost {
+    position: fixed;
+    z-index: 5;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+    pointer-events: none;
+    background: var(--field);
+    border: 1px solid var(--text);
+    border-radius: var(--radius);
+    box-shadow: 0 2px 10px #0008;
+  }
+  .ghost.icons {
+    justify-content: center;
+    padding: 0;
+  }
+  .ghost span {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  :global(body:has(.ghost)),
+  :global(body:has(.ghost) *) {
+    cursor: grabbing !important;
   }
   .tabs.column {
     flex-direction: column;

@@ -555,6 +555,16 @@ try {
   const [first, last] = [(await tabIds())[0], (await tabIds()).at(-1)]
   await send('moveTab', { id: last, to: 0 })
   check('вкладка переставляется', await until(async () => (await titles()).startsWith('B,A')), await titles())
+  // Мышью: тащим первую за середину последней; пока несём, под мышью едет копия.
+  const dragTab = (stage) => inUi(`(() => { const tabs = [...document.querySelectorAll('.tab')]; const name = tabs[0].querySelector('.name'); const a = name.getBoundingClientRect(), b = tabs.at(-1).getBoundingClientRect()
+    const fire = (el, type, x) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, clientX: x, clientY: a.top + 5, pointerId: 1 }))
+    ${stage === 'take' ? "fire(name, 'pointerdown', a.left + 5); fire(window, 'pointermove', b.right - 5)" : "fire(window, 'pointerup', 0)"} })()`)
+  await dragTab('take')
+  check('несомая вкладка видна под мышью', await until(() => inUi(`!!document.querySelector('.ghost') && document.querySelector('.ghost').textContent.includes('B')`)))
+  await dragTab('put')
+  check('перетаскивание меняет порядок', await until(async () => (await titles()).startsWith('A,B') && !(await inUi(`!!document.querySelector('.ghost')`))), await titles())
+  await send('moveTab', { id: last, to: 0 })
+  await until(async () => (await titles()).startsWith('B,A'))
   await send('tabAction', { id: last, action: 'duplicate' })
   check('дублирование встаёт рядом', await until(async () => (await titles()).startsWith('B,B,A')), await titles())
   await send('tabAction', { id: first, action: 'others' })
