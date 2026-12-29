@@ -21,7 +21,8 @@
     autofill: boolean
     modules: [string, string, boolean][]
     offerSave: boolean
-    tabs: { id: number; title: string; url: string; icon: string }[]
+    tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
+    private: boolean
     active: number
     theme: string
     tabsAt: string
@@ -61,8 +62,8 @@
     send('panel')
   }
 
-  function open() {
-    send('new')
+  function open(cmd = 'new') {
+    send(cmd)
     send('panel')
   }
 
@@ -186,15 +187,16 @@
     <ul>
       {#each found as t, i (t.id)}
         <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked}>
-          <button class="name" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
-            {#if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
+          <button class="name" title={t.private ? `Приватная: ${t.url}` : t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
+            {#if t.private}<i class="mask">🕶</i>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
             <span>{label(t)}</span>
           </button>
           <button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>
         </li>
       {/each}
     </ul>
-    <button class="wide" id="new-tab" onclick={open}>+ Новая вкладка</button>
+    <button class="wide" id="new-tab" onclick={() => open()}>+ Новая вкладка</button>
+    <button class="wide" id="new-private" title="Ctrl+Shift+N: без истории, паролей и следов после закрытия" onclick={() => open('newPrivate')}>🕶 Приватная вкладка</button>
   {:else if s?.panel === 'passwords'}
     <h2>Пароли</h2>
     {#snippet rows(list: Login[])}
@@ -229,6 +231,7 @@
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
       {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
       {#if here.length > 1}<p>Записей несколько: сами не подставляются, выберите нужную.</p>{/if}
+      {#if !s.private}
       <label><input type="checkbox" id="pw-lock" checked={s.passwords.siteLocked} onclick={(e) => (e.preventDefault(), send('pwProtect', { on: !s?.passwords?.siteLocked }))} />Только с мастер-паролем</label>
       <label class="pick">Подставлять сам на этом сайте
         <select id="pw-autofill" value={s.passwords.siteAutofill} onchange={(e) => send('pwSite', { autofill: e.currentTarget.value })}>
@@ -238,6 +241,7 @@
         </select>
       </label>
       <label><input type="checkbox" id="pw-nosave" checked={s.passwords.noSave} onchange={(e) => send('pwNoSave', { on: e.currentTarget.checked })} />Не предлагать сохранять здесь</label>
+      {/if}
     {/if}
     {#if logins.length > here.length}
       <h3>Остальные</h3>
@@ -363,7 +367,10 @@
     <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>
-    {#if s.site}
+    {#if s.site && s.private}
+      <p>Приватная вкладка: настройки этого сайта не меняются и не запоминаются.</p>
+      <p>Заблокировано на странице: {s.blocked}</p>
+    {:else if s.site}
       <p><b>{s.siteRule ? s.siteRule[0] : s.site}</b> и поддомены</p>
       <select id="site-level" value={s.siteRule?.[1] ?? ''} onchange={(e) => send('siteLevel', { level: e.currentTarget.value })}>
         <option value="">Как в настройках</option>
@@ -455,6 +462,7 @@
     width: 16px;
     height: 16px;
     flex: none;
+    font-style: normal;
   }
   form input,
   #pw-search {

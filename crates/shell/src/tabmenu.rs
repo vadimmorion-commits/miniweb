@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
-const ACTIONS: [&str; 6] = ["duplicate", "awake", "close", "others", "right", "reopen"];
+const ACTIONS: [&str; 7] = ["duplicate", "awake", "close", "others", "right", "reopen", "private"];
 
 impl App {
     pub(crate) fn tab_menu(&mut self, id: TabId) {
@@ -18,10 +18,13 @@ impl App {
         let count = self.tabs.list().len();
         let flag = |on: bool, f| if on { f } else { MF_STRING };
         let empty = self.tabs.get(id).is_some_and(|t| t.url.is_empty());
+        // «Не усыплять» пишет имя сайта на диск: из приватной вкладки нельзя.
+        let private = self.tabs.is_private(id);
         let chosen = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED), 1, w!("Дублировать"));
-            let _ = AppendMenuW(menu, flag(empty, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
+            let _ = AppendMenuW(menu, flag(empty || private, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
+            let _ = AppendMenuW(menu, MF_STRING, 7, w!("Новая приватная вкладка\tCtrl+Shift+N"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, 3, w!("Закрыть\tCtrl+W"));
             let _ = AppendMenuW(menu, flag(count < 2, MF_GRAYED), 4, w!("Закрыть остальные"));
@@ -45,12 +48,17 @@ impl App {
             "duplicate" => {
                 if let Some(url) = self.tabs.get(id).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
                     self.leave_active();
-                    self.tabs.open(&url, Some(id), true);
+                    if self.tabs.is_private(id) {
+                        self.tabs.open_private(&url, Some(id), true);
+                    } else {
+                        self.tabs.open(&url, Some(id), true);
+                    }
                     self.switched();
                 }
             }
+            "private" => self.command(Command::NewPrivate),
             "awake" => {
-                if let Some(host) = self.tabs.get(id).and_then(|t| host_of(&t.url)) {
+                if let Some(host) = self.tabs.get(id).filter(|t| !t.private).and_then(|t| host_of(&t.url)) {
                     let value = if self.kept_awake(id) { "0" } else { "1" };
                     if self.storage.set_setting(&format!("awake:{host}"), value).is_err() {
                         self.notice = "Не удалось сохранить настройку".into();

@@ -2,7 +2,7 @@
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
 
-  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean }
+  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean }
   type State = {
     tabs: Tab[]
     active: number
@@ -226,8 +226,9 @@
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
-    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
-      <button class="name" title={label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
+      <button class="name" title={t.private ? `Приватная: ${label(t)}` : label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
+        {#if t.private}<i class="mask">🕶</i>{/if}
         {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
@@ -245,7 +246,7 @@
 {/snippet}
 
 {#if carried && ghost}
-  <div class="ghost" class:icons style:left={`${carried.left}px`} style:top={`${carried.top}px`} style:width={`${carried.width}px`} style:height={`${carried.height}px`}>
+  <div class="ghost" class:icons class:private={ghost.private} style:left={`${carried.left}px`} style:top={`${carried.top}px`} style:width={`${carried.width}px`} style:height={`${carried.height}px`}>
     {#if icon[ghost.icon]}<img src={icon[ghost.icon]} alt="" draggable="false" />{:else if icons}<b>{label(ghost)[0].toUpperCase()}</b>{/if}
     {#if !icons}<span>{label(ghost)}</span>{/if}
   </div>
@@ -265,14 +266,15 @@
       <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
     {/if}
   {:else if id === 'address'}
-    <form onsubmit={go}>
+    <form onsubmit={go} class:private={tab?.private}>
+      {#if tab?.private}<span class="incognito" title="История, вкладка и пароли после закрытия не сохраняются">🕶 Приватная</span>{/if}
       <input
         bind:this={input}
         value={typed ?? tab?.url ?? ''}
         oninput={(e) => (typed = e.currentTarget.value)}
         onfocus={(e) => e.currentTarget.select()}
         onkeydown={keydown}
-        placeholder="Адрес или поиск"
+        placeholder={tab?.private ? 'Приватная вкладка: история и пароли не сохраняются' : 'Адрес или поиск'}
         spellcheck="false"
       />
     </form>
@@ -400,6 +402,35 @@
   }
   .tab.active {
     background: var(--surface);
+  }
+  /* Приватную видно сразу в любой теме: свой цвет и значок. */
+  .tab.private,
+  .ghost.private,
+  .incognito {
+    background: #5b3a8e;
+    color: #fff;
+  }
+  .tab.private.active {
+    background: #7a4fc0;
+  }
+  .mask {
+    flex: none;
+    font-style: normal;
+  }
+  .icons .tab.private .name img,
+  .icons .tab.private .name b {
+    display: none;
+  }
+  .incognito {
+    align-self: center;
+    flex: none;
+    margin-right: 4px;
+    padding: 2px 8px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+  form.private input {
+    border: 2px solid #7a4fc0;
   }
   /* На месте несомой вкладки остаётся пустое гнездо, сама она едет под мышью. */
   .tab.carried {

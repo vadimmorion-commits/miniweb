@@ -31,6 +31,10 @@ const pages = {
   '/cosmetic': page('Cosmetic', '<div id=a class=ad-box>реклама</div><div id=b class=my-generic>реклама</div><div id=c>текст</div><script src="/my-block.js"></script>'),
   '/popup': page('Popup', '<script>opener && opener.postMessage("hi", "*")</script>'),
   '/opener': page('Opener', '<script>window.got="";onmessage=e=>got=e.data</script>'),
+  // По этим меткам потом ищут следы приватной вкладки на диске.
+  '/private-mark': page('PrivateTitleMark', '<form onsubmit="return false"><input id=u autocomplete=username><input id=p type=password></form>'),
+  '/normal-mark': page('NormalTitleMark'),
+  '/private-asleep': page('Asleep'),
 }
 const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
@@ -788,6 +792,92 @@ try {
   await sleep(1500)
   await quit()
 
+  // Приватная вкладка: отдельный профиль, чтобы в нём искать следы на диске.
+  const incognito = join(data, 'incognito')
+  await start(`--data-dir=${incognito}`)
+  const count2 = (css) => inUi(`document.querySelectorAll('${css}').length`)
+  await send('navigate', { text: `${base}/normal-mark` })
+  await until(async () => (await activeTitle()) === 'NormalTitleMark')
+  const privateDir = join(data, 'private-loads')
+  mkdirSync(privateDir, { recursive: true })
+  await send('panel', { kind: 'settings' })
+  await until(() => inSide(`!!document.getElementById('download-dir')`))
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'downloadDir', path: privateDir })})`)
+  await until(async () => (await inSide(`document.getElementById('download-dir').textContent`)).toLowerCase() === privateDir.toLowerCase())
+  await send('panel')
+  await send('newPrivate')
+  check('приватная вкладка открывается и видна', await until(async () => (await count2('.tab.private.active')) === 1 && (await inUi(`!!document.querySelector('.incognito')`))))
+  await send('navigate', { text: `${base}/private-mark` })
+  check('в приватной открываются сайты', await until(async () => (await activeTitle()) === 'PrivateTitleMark'), await titles())
+  await evaluate(await site('/private-mark'), `document.cookie = 'seen=PRIVATECOOKIE; max-age=3600'; localStorage.setItem('mark', 'PRIVATESTORE')`)
+  await send('new')
+  await send('navigate', { text: `${base}/b` })
+  await until(async () => (await activeTitle()) === 'B')
+  const traces = await evaluate(await site('/b'), `document.cookie + '|' + localStorage.getItem('mark')`)
+  check('обычная вкладка не видит cookies и память приватной', traces === '|null', traces)
+  check('обычная вкладка не помечена приватной', (await count2('.tab.private.active')) === 0 && !(await inUi(`!!document.querySelector('.incognito')`)))
+  const privateId = () => inUi(`+document.querySelector('.tab.private').dataset.tab`)
+  await send('activate', { id: await privateId() })
+  await evaluate(await site('/private-mark'), `u.value = 'ghost'; p.value = 'ghost-pw'; document.querySelector('form').requestSubmit()`)
+  await evaluate(await site('/private-mark'), `chrome.webview.postMessage({ miniweb: 'login', u: 'ghost', p: 'ghost-pw' })`)
+  await sleep(800)
+  check('в приватной пароль сохранить не предлагают', !(await inUi(`!!document.querySelector('.offer')`)))
+  await send('panel', { kind: 'blocker' })
+  check('настройки сайта из приватной не меняются', await until(async () => (await inSide(`document.body.innerText`)).includes('не меняются') && !(await inSide(`!!document.getElementById('site-level') || !!document.getElementById('awake')`))))
+  await send('siteLevel', { level: 'off' })
+  await send('awake', { on: true })
+  await send('panel')
+  await evaluate(await site('/private-mark'), `open('${base}/popup'); 1`)
+  check('окно из приватной тоже приватное', await until(async () => (await count2('.tab.private')) === 2 && (await count2('.tab')) === 4), await titles())
+  await evaluate(await site('/popup'), 'window.close()')
+  await until(async () => (await count2('.tab')) === 3)
+  await send('activate', { id: await privateId() })
+  await send('tabAction', { id: await privateId(), action: 'duplicate' })
+  check('копия приватной тоже приватная', await until(async () => (await count2('.tab.private')) === 2), await titles())
+  await inUi(`document.querySelector('.tab.private.active .x').click()`)
+  await until(async () => (await count2('.tab')) === 3)
+  await send('activate', { id: await privateId() })
+  await send('navigate', { text: `${base}/file.bin` })
+  check('загрузка из приватной идёт в ту же папку', await until(async () => existsSync(join(privateDir, 'miniweb-e2e-file.bin')), 15000))
+  await send('panel', { kind: 'downloads' })
+  await until(() => inSide(`!!document.querySelector('h2')`))
+  await sleep(800)
+  check('но в список загрузок не попадает', (await inSide(`document.querySelectorAll('.load').length`)) === 0)
+  await send('panel', { kind: 'history' })
+  await until(() => inSide(`!!document.querySelector('.visit')`))
+  const visited = await inSide(`[...document.querySelectorAll('.visit .row span')].map(e => e.textContent).join('|')`)
+  check('приватной нет в истории', visited.includes('NormalTitleMark') && !visited.includes('PrivateTitleMark'), visited)
+  await send('panel')
+  // Закрытую приватную не вернуть.
+  await send('navigate', { text: `${base}/private-mark?again` })
+  await sleep(800)
+  await inUi(`document.querySelector('.tab.private.active .x').click()`)
+  await until(async () => (await count2('.tab.private')) === 0)
+  await send('tabAction', { id: await inUi(`+document.querySelector('.tab').dataset.tab`), action: 'reopen' })
+  await sleep(800)
+  check('закрытая приватная не возвращается', (await count2('.tab')) === 2 && !(await titles()).includes('Private'), await titles())
+  // Выходим с открытой и активной приватной.
+  await send('newPrivate')
+  await send('navigate', { text: `${base}/private-mark` })
+  await until(async () => (await activeTitle()) === 'PrivateTitleMark')
+  await sleep(2500)
+  await quit()
+  await start(`--data-dir=${incognito}`)
+  check('после перезапуска приватных вкладок нет', (await count2('.tab')) === 2 && (await count2('.tab.private')) === 0 && !(await titles()).includes('Private'), await titles())
+  await quit()
+  // Ищем метки во всех файлах профиля, в том числе у самого WebView2.
+  const found2 = (mark) => readdirSync(incognito, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name)).filter((path) => {
+    try {
+      const bytes = readFileSync(path)
+      return bytes.includes(mark) || bytes.includes(Buffer.from(mark, 'utf16le'))
+    } catch {
+      return false
+    }
+  })
+  check('поиск по диску вообще что-то находит', found2('normal-mark').length > 0)
+  const left = ['private-mark', 'PrivateTitleMark', 'PRIVATECOOKIE', 'PRIVATESTORE', 'ghost-pw'].flatMap((m) => found2(m).map((f) => `${m}: ${f}`))
+  check('приватная не оставила на диске ничего', left.length === 0, left.join('; '))
+
   // Сроки в секундах вместо минут.
   await start('--timers=5,25')
   await send('new')
@@ -806,12 +896,17 @@ try {
   await send('navigate', { text: `${base.replace('127.0.0.1', 'localhost')}/b` })
   await until(async () => (await activeTitle()) === 'B')
   await send('awake', { on: true })
+  // Приватная может уснуть, но не выгружается: иначе пропал бы вход на сайт.
+  await send('newPrivate')
+  await send('navigate', { text: `${base}/private-asleep` })
+  await until(async () => (await activeTitle()) === 'Asleep')
   await send('new')
   await send('navigate', { text: `${base}/a` })
   await until(async () => !!(await site('/a')))
   check('неактивная вкладка засыпает', await until(async () => (await state()).tabs[2].idle, 30000))
   check('уснувшая потом выгружается', await until(async () => !(await site('/b')) && !!(await site('/a')), 60000))
   await sleep(12000)
+  check('приватная не выгружается', !!(await site('/private-asleep')))
   check('с набранным в форме не выгружается', !!(await site('/form')))
   check('с черновиком в редакторе не выгружается', !!(await site('/draft')))
   check('отмеченный «не усыплять» остаётся', (await targets()).some((t) => t.url === `${base.replace('127.0.0.1', 'localhost')}/b`))

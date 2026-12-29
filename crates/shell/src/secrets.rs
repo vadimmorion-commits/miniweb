@@ -155,7 +155,7 @@ impl App {
     /// Сообщение страницы о форме входа. Сайт берётся из адреса отправителя.
     pub(crate) fn page_form(&mut self, id: TabId, source: &str, json: &str) {
         let (Some(site), Ok(v)) = (origin(source), serde_json::from_str::<Value>(json)) else { return };
-        if !self.settings.enabled(Module::Passwords) {
+        if !self.settings.enabled(Module::Passwords) || self.tabs.is_private(id) {
             return;
         }
         match v["miniweb"].as_str() {
@@ -577,6 +577,10 @@ impl App {
     pub(crate) fn password_command(&mut self, cmd: &str, v: &Value) {
         let id = v["id"].as_i64().unwrap_or(0);
         let word = |key: &str| v[key].as_str().unwrap_or("");
+        // Настройки сайта из приватной вкладки не запоминаются: это след на диске.
+        if matches!(cmd, "pwSite" | "pwNoSave") && self.tabs.is_private(self.tabs.active()) {
+            return;
+        }
         match cmd {
             "pwImport" => self.import(word("text")),
             "pwExport" => self.ask(After::Export, self.secrets.logins.iter().any(|l| l.locked)),

@@ -332,7 +332,7 @@ impl App {
 
     /// Уровень для текущего сайта; `None` — как в настройках.
     fn set_site_level(&mut self, level: Option<Level>) {
-        let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) else { return };
+        let Some(host) = self.tabs.get(self.tabs.active()).filter(|t| !t.private).and_then(|t| host_of(&t.url)) else { return };
         let domain = {
             let filtering = self.filtering.borrow();
             match (level, filtering.policy.rule_for(&host)) {
@@ -411,6 +411,7 @@ impl App {
             "pickDownloads" if from == From::Side => self.pick_folder(Folder::Downloads, self.download_dir().unwrap_or_default()),
             "close" => self.close(id),
             "new" => self.command(Command::New),
+            "newPrivate" => self.command(Command::NewPrivate),
             "navigate" => self.navigate(word("text")),
             "reload" => self.command(Command::Reload),
             "print" => self.command(Command::Print),
@@ -460,7 +461,7 @@ impl App {
                 }
             }
             "awake" => {
-                if let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) {
+                if let Some(host) = self.tabs.get(self.tabs.active()).filter(|t| !t.private).and_then(|t| host_of(&t.url)) {
                     let value = if v["on"].as_bool().unwrap_or(false) { "1" } else { "0" };
                     if self.storage.set_setting(&format!("awake:{host}"), value).is_err() {
                         self.notice = "Не удалось сохранить настройку".into();

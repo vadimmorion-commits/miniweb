@@ -18,6 +18,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub struct Shared {
     pub url: RefCell<String>,
     pub blocked: Cell<u32>,
+    /// Приватная вкладка: в список загрузок и в базу от неё ничего не идёт.
+    pub private: Cell<bool>,
     /// Скрипты, заранее заданные странице: по имени сайта, с номером регистрации.
     scripts: RefCell<HashMap<String, Option<String>>>,
     scripts_version: Cell<u64>,
@@ -114,6 +116,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         };
     }
     Some(match vk {
+        VK_N if shift => NewPrivate,
         VK_T if shift => Reopen,
         VK_T => New,
         VK_A if shift => TabList,
@@ -414,6 +417,7 @@ pub unsafe fn wire(
         &mut token,
     )?;
     if let Ok(c) = core.cast::<ICoreWebView2_4>() {
+        let shared = shared.clone();
         c.add_DownloadStarting(
             &DownloadStartingEventHandler::create(Box::new(move |core, args| {
                 let Some(args) = args else { return Ok(()) };
@@ -422,7 +426,10 @@ pub unsafe fn wire(
                 }
                 let op = args.DownloadOperation()?;
                 send(PageEvent::Download(true));
-                post(Msg::DownloadStarted(op.clone()));
+                // Из приватной вкладки в наш список не пишем: файл в папке, ход виден в окошке WebView2.
+                if !shared.private.get() {
+                    post(Msg::DownloadStarted(op.clone()));
+                }
                 let mut token = 0;
                 op.add_StateChanged(
                     &StateChangedEventHandler::create(Box::new(move |op, _| {

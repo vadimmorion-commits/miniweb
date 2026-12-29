@@ -46,6 +46,7 @@ const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
 #[derive(Debug, Clone, Copy)]
 pub enum Command {
     New,
+    NewPrivate,
     CloseActive,
     Reopen,
     Step(isize),
@@ -790,16 +791,24 @@ impl App {
     /// Тема общая для профиля: её видят и панель, и сайты (prefers-color-scheme).
     pub(crate) fn apply_theme(&self) {
         self.apply_title_bar();
-        let scheme = match self.settings.theme {
+        let scheme = self.color_scheme();
+        // Приватные вкладки живут в отдельном профиле.
+        let private = self.views.iter().find(|(_, v)| v.shared.private.get()).and_then(|(_, v)| v.ctrl.as_ref()).map(|c| &c.0);
+        for ctrl in self.ui.as_ref().into_iter().chain(private) {
+            let profile = unsafe { ctrl.CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_13>()?.Profile()) };
+            if let Ok(profile) = profile {
+                unsafe {
+                    let _ = profile.SetPreferredColorScheme(scheme);
+                }
+            }
+        }
+    }
+
+    fn color_scheme(&self) -> COREWEBVIEW2_PREFERRED_COLOR_SCHEME {
+        match self.settings.theme {
             Theme::System => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
             Theme::Light => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
             Theme::Dark => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
-        };
-        let profile = self.ui.as_ref().and_then(|u| unsafe { u.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok() });
-        if let Some(profile) = profile {
-            unsafe {
-                let _ = profile.SetPreferredColorScheme(scheme);
-            }
         }
     }
 
@@ -843,13 +852,16 @@ impl App {
         let Some(env) = self.env.clone() else { return };
         self.generation += 1;
         let gen = self.generation;
+        let private = self.tabs.is_private(id);
+        let shared = Rc::new(Shared::default());
+        shared.private.set(private);
         self.views.insert(
             id,
             View {
                 gen,
                 ctrl: None,
                 popup,
-                shared: Rc::new(Shared::default()),
+                shared,
                 state: State::Live,
                 loading: true,
                 back: false,
@@ -866,7 +878,19 @@ impl App {
             post(Msg::Created(id, gen, code.ok().and(ctrl)));
             Ok(())
         }));
-        if unsafe { env.CreateCoreWebView2Controller(self.main, &handler) }.is_err() {
+        // Приватная не открывается обычной ни при какой ошибке: лучше не открыться вовсе.
+        let started = unsafe {
+            if private {
+                env.cast::<ICoreWebView2Environment10>().and_then(|env| {
+                    let options = env.CreateCoreWebView2ControllerOptions()?;
+                    options.SetIsInPrivateModeEnabled(true)?;
+                    env.CreateCoreWebView2ControllerWithOptions(self.main, &options, &handler)
+                })
+            } else {
+                env.CreateCoreWebView2Controller(self.main, &handler)
+            }
+        };
+        if started.is_err() {
             post(Msg::Created(id, gen, None));
         }
         self.ui_changed = true;
@@ -888,12 +912,24 @@ impl App {
         let active = self.tabs.active() == id;
         let (_, rest) = self.areas();
         let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
+        let private = self.tabs.is_private(id);
+        // У приватного профиля свои настройки: тема и папка загрузок берутся заново.
+        let download_dir = private.then(|| self.download_dir()).flatten();
+        let scheme = self.color_scheme();
         let Some(view) = self.views.get_mut(&id) else { return };
         let popup = view.popup.take();
         let shared = view.shared.clone();
         let result = ctrl.ok_or_else(windows::core::Error::empty).and_then(|ctrl| unsafe {
             let core = ctrl.CoreWebView2()?;
             page::wire(&ctrl, &core, &env, id, gen, shared, filtering)?;
+            if private {
+                if let Ok(profile) = core.cast::<ICoreWebView2_13>().and_then(|c| c.Profile()) {
+                    let _ = profile.SetPreferredColorScheme(scheme);
+                    if let Some(dir) = &download_dir {
+                        let _ = profile.SetDefaultDownloadFolderPath(&HSTRING::from(dir.as_str()));
+                    }
+                }
+            }
             ctrl.SetBounds(rest)?;
             ctrl.SetIsVisible(active)?;
             Ok((ctrl, core))
@@ -915,7 +951,8 @@ impl App {
                         }
                     }
                 });
-                let forms = self.settings.enabled(Module::Passwords);
+                // В приватной вход на сайт не отслеживается и сохранить пароль не предлагают.
+                let forms = self.settings.enabled(Module::Passwords) && !private;
                 unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, forms, go) };
                 view.ctrl = Some((ctrl, core));
                 self.keep_ui_below();
@@ -955,6 +992,7 @@ impl App {
             PageEvent::Parsed => return self.collect_classes(id),
             _ => {}
         }
+        let private = self.tabs.is_private(id);
         let Some(view) = self.views.get_mut(&id) else { return };
         self.ui_changed = true;
         match event {
@@ -978,7 +1016,9 @@ impl App {
                     t.url = url.clone();
                     self.session_changed = true;
                     let title = t.title.clone();
-                    if new_document {
+                    if private {
+                        // История приватную не видит.
+                    } else if new_document {
                         self.remember_visit(&url, &title);
                     } else {
                         later = Some((Instant::now(), url));
@@ -1009,7 +1049,9 @@ impl App {
                     t.title = title.clone();
                     self.titles_changed = true;
                     let url = t.url.clone();
-                    self.remember_title(&url, &title);
+                    if !private {
+                        self.remember_title(&url, &title);
+                    }
                 }
             }
             PageEvent::Icon(png) => {
@@ -1087,7 +1129,12 @@ impl App {
         if !background {
             self.leave_active();
         }
-        let id = self.tabs.open(&url, Some(opener), !background);
+        // Окно из приватной вкладки тоже приватное: иначе WebView2 не примет его и следы останутся.
+        let id = if self.tabs.is_private(opener) {
+            self.tabs.open_private(&url, Some(opener), !background)
+        } else {
+            self.tabs.open(&url, Some(opener), !background)
+        };
         self.seen.insert(id, Instant::now());
         self.create(id, Some(popup));
         self.session_changed = true;
@@ -1179,6 +1226,11 @@ impl App {
             Command::New => {
                 self.leave_active();
                 self.tabs.open("", None, true);
+                self.switched();
+            }
+            Command::NewPrivate => {
+                self.leave_active();
+                self.tabs.open_private("", None, true);
                 self.switched();
             }
             Command::CloseActive => self.close(self.tabs.active()),
@@ -1286,7 +1338,7 @@ impl App {
                     Some(State::Sleeping) => "sleeping",
                     _ => "unloaded",
                 };
-                json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading) })
+                json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private })
             })
             .collect();
         let view = self.views.get(&active);
@@ -1296,6 +1348,7 @@ impl App {
         let mut state = json!({
             "tabs": tabs,
             "active": active,
+            "private": self.tabs.is_private(active),
             "bookmarked": tab.is_some_and(|t| self.is_bookmarked(&t.url)),
             "back": view.is_some_and(|v| v.back),
             "forward": view.is_some_and(|v| v.forward),
@@ -1322,7 +1375,8 @@ impl App {
                 state["icons"] = icons::fresh(&self.tabs, &mut self.strip_icons);
                 let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
             }
-            let _ = SetWindowTextW(self.main, &HSTRING::from(title.map_or("miniweb".into(), |t| format!("{t} — miniweb"))));
+            let mark = if self.tabs.is_private(active) { " (приватно)" } else { "" };
+            let _ = SetWindowTextW(self.main, &HSTRING::from(title.map_or(format!("miniweb{mark}"), |t| format!("{t} — miniweb{mark}"))));
         }
         self.post_side(state);
     }
@@ -1417,7 +1471,8 @@ impl App {
             };
             let Some(v) = self.views.get(&id) else { continue };
             match (v.state, unload) {
-                (State::Sleeping, true) if !v.dirty_form => {
+                // Приватную не выгружаем: вместе с ней пропали бы вход на сайт и путь «назад».
+                (State::Sleeping, true) if !v.dirty_form && !v.shared.private.get() => {
                     self.destroy(id);
                     self.ui_changed = true;
                 }
@@ -1537,7 +1592,8 @@ fn hide(core: &ICoreWebView2, selectors: &[String]) {
 /// Адрес извне занимает пустую активную вкладку или открывается в новой.
 fn open_external(tabs: &mut Tabs, url: &str) {
     match tabs.get_mut(tabs.active()) {
-        Some(t) if t.url.is_empty() => t.url = url.to_string(),
+        // Ссылка извне в приватную не попадает.
+        Some(t) if t.url.is_empty() && !t.private => t.url = url.to_string(),
         _ => {
             tabs.open(url, None, true);
         }

@@ -12,6 +12,8 @@ pub struct Tab {
     pub title: String,
     /// Значок сайта как data:-адрес.
     pub icon: String,
+    /// Приватная: живёт только в памяти — ни сессии, ни списка закрытых.
+    pub private: bool,
 }
 
 #[derive(Debug)]
@@ -79,6 +81,19 @@ impl Tabs {
         id
     }
 
+    /// Новая приватная вкладка; в остальном как `open`.
+    pub fn open_private(&mut self, url: &str, after: Option<TabId>, activate: bool) -> TabId {
+        let id = self.open(url, after, activate);
+        if let Some(t) = self.get_mut(id) {
+            t.private = true;
+        }
+        id
+    }
+
+    pub fn is_private(&self, id: TabId) -> bool {
+        self.get(id).is_some_and(|t| t.private)
+    }
+
     pub fn activate(&mut self, id: TabId) -> bool {
         let known = self.index(id).is_some();
         if known {
@@ -106,7 +121,7 @@ impl Tabs {
     pub fn close(&mut self, id: TabId) -> bool {
         let Some(i) = self.index(id) else { return false };
         let tab = self.list.remove(i);
-        if !tab.url.is_empty() {
+        if !tab.url.is_empty() && !tab.private {
             self.closed.push((i, tab));
             if self.closed.len() > CLOSED_LIMIT {
                 self.closed.remove(0);
@@ -185,6 +200,15 @@ mod tests {
         t.move_to(t.list()[2].id, 1);
         assert_eq!(urls(&t), ["b", "a", "c"]);
         assert_eq!(t.get(t.active()).unwrap().url, "b");
+    }
+
+    #[test]
+    fn private_tabs_are_not_remembered_as_closed() {
+        let mut t = three();
+        let id = t.open_private("secret", None, true);
+        assert!(t.is_private(id) && !t.is_private(t.list()[0].id));
+        t.close(id);
+        assert!(t.reopen().is_none());
     }
 
     #[test]

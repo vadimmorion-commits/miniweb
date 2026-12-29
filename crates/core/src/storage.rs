@@ -79,10 +79,13 @@ impl Storage {
     pub fn save_session(&mut self, tabs: &Tabs) -> Result<()> {
         let tx = self.db.transaction()?;
         tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs;")?;
-        for (pos, t) in tabs.list().iter().enumerate() {
+        // Приватные на диск не идут. Если активна приватная, после запуска откроется соседняя обычная.
+        let at = tabs.active_index();
+        let active = tabs.list()[..=at].iter().rev().find(|t| !t.private).or_else(|| tabs.list()[at..].iter().find(|t| !t.private)).map(|t| t.id);
+        for (pos, t) in tabs.list().iter().filter(|t| !t.private).enumerate() {
             tx.execute(
                 "INSERT INTO tabs VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![pos, t.url, t.title, t.icon, t.id == tabs.active()],
+                params![pos, t.url, t.title, t.icon, Some(t.id) == active],
             )?;
         }
         for (pos, t) in tabs.closed().enumerate() {
@@ -92,7 +95,7 @@ impl Storage {
     }
 
     pub fn load_session(&self) -> Result<Tabs> {
-        let tab = |r: &rusqlite::Row| Ok(Tab { id: 0, url: r.get(0)?, title: r.get(1)?, icon: r.get(2)? });
+        let tab = |r: &rusqlite::Row| Ok(Tab { id: 0, url: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, private: false });
         let mut active = 0;
         let mut list = Vec::new();
         let mut q = self.db.prepare("SELECT url, title, icon, active FROM tabs ORDER BY pos")?;
@@ -215,6 +218,19 @@ mod tests {
         for ext in ["db", "db-wal", "db-shm"] {
             let _ = std::fs::remove_file(path.with_extension(ext));
         }
+    }
+
+    #[test]
+    fn private_tabs_are_not_saved() {
+        let mut s = Storage::in_memory().unwrap();
+        let mut tabs = s.load_session().unwrap();
+        tabs.get_mut(tabs.active()).unwrap().url = "https://a.test".into();
+        tabs.open("https://b.test", None, false);
+        tabs.open_private("https://secret.test", Some(tabs.list()[0].id), true);
+        s.save_session(&tabs).unwrap();
+        let back = s.load_session().unwrap();
+        assert_eq!(back.list().iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://a.test", "https://b.test"]);
+        assert_eq!(back.get(back.active()).unwrap().url, "https://a.test");
     }
 
     #[test]
