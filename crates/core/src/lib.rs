@@ -13,3 +13,4 @@ pub mod sorting;
 pub mod storage;
 pub mod sync;
 pub mod tabs;
+pub mod update;

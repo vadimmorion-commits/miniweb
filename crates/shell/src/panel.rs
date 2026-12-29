@@ -497,6 +497,7 @@ impl App {
                 }
             }
             "clearData" if from == From::Side => self.clear_site_data(),
+            "appCheck" | "appApply" | "appRestart" if from == From::Side => self.update_command(word("cmd")),
             "install" if from == From::Side => self.install(),
             "defaultApp" if from == From::Side => {
                 if let Some(places) = crate::install::Places::new() {

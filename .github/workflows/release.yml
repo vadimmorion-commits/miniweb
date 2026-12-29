@@ -1,0 +1,47 @@
+# Выпуск по тегу v*: программа берёт из него miniweb.exe при обновлении.
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check tag matches Cargo.toml and CHANGELOG
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
+          $lines = Get-Content CHANGELOG.md -Encoding UTF8
+          $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($ver))\b" | Select-Object -First 1).LineNumber
+          if (-not $start) { throw "CHANGELOG.md has no section for $ver" }
+          $body = @()
+          for ($i = $start; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^## ') { break }; $body += $lines[$i] }
+          $body -join "`n" | Set-Content -Path release-notes.md -Encoding UTF8
+      - name: Build interface and filter lists
+        shell: pwsh
+        run: |
+          Push-Location ui; npm ci; npm run build; Pop-Location
+          ./scripts/fetch-lists.ps1
+      - name: Test and build
+        run: |
+          cargo test --release --locked -p miniweb-core
+          cargo build --release --locked -p miniweb
+      - name: Create release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" target/release/miniweb.exe --title "miniweb ${{ github.ref_name }}" --notes-file release-notes.md

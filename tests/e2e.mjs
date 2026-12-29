@@ -2,7 +2,8 @@
 // Управляет панелью и страницами через отладочный порт WebView2.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, existsSync, readFileSync, readdirSync, writeFileSync, copyFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir, homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -40,8 +41,17 @@ const pages = {
   '/perm': page('Perm'),
   '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p>'),
 }
+// Поддельный выпуск для проверки обновления. Настоящую программу по голому HTTP антивирус обрывает,
+// поэтому «новая версия» здесь — пустышка с заголовком программы; перед перезапуском кладём настоящую.
+const fresh = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(300 * 1024), Buffer.from('NEW-VERSION')])
+let release = null
 const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
+  if (q.url === '/release/latest') {
+    r.writeHead(release ? 200 : 404, { 'content-type': 'application/json' })
+    return r.end(release ? JSON.stringify(release) : '{"message":"Not Found"}')
+  }
+  if (q.url === '/release/miniweb.exe') return r.end(fresh)
   const body = pages[q.url]
   if (q.url === '/boxed') r.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms')
   if (q.url === '/file.bin') {
@@ -124,8 +134,10 @@ const titles = async () => (await state()).tabs.map((t) => t.title).join(',')
 const activeTitle = async () => (await state()).tabs.find((t) => t.active)?.title
 
 let proc
+// Обновление проверяется на копии exe: настоящий файл не заменяется.
+let program = exe
 function start(...args) {
-  proc = spawn(exe, ['--hidden', `--data-dir=${data}`, ...args], {
+  proc = spawn(program, ['--hidden', `--data-dir=${data}`, ...args], {
     env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--mute-audio --remote-debugging-port=${PORT}` },
     stdio: 'ignore',
   })
@@ -974,6 +986,47 @@ try {
   check('удаление убирает программу', await until(async () => !existsSync(installed) && !existsSync(shortcut), 20000))
   check('и записи в реестре', !registry('Clients\\StartMenuInternet\\miniweb') && !registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb') && !registry('Classes\\miniwebURL') && !registry('RegisteredApplications').includes('miniweb  '))
   check('а данные пользователя остаются', existsSync(join(profile, 'webview')))
+
+  // Обновление: копия программы, свой сервер вместо GitHub.
+  const portable = join(data, 'portable', 'miniweb.exe')
+  mkdirSync(join(data, 'portable'), { recursive: true })
+  copyFileSync(exe, portable)
+  program = portable
+  const updating = [`--data-dir=${join(data, 'updating')}`, `--update-url=${base}/release/latest`]
+  await start(...updating)
+  const updateStatus = () => inSide(`document.getElementById('update-status')?.textContent ?? ''`)
+  await send('panel', { kind: 'settings' })
+  await clickSide('#app-check')
+  check('выпусков нет (404) — без ошибок', await until(async () => (await updateStatus()) === 'Новых версий нет'), await updateStatus())
+  const offered = (digest) => ({ tag_name: 'v99.0.0', body: '- что-то новое', assets: [{ name: 'miniweb.exe', size: fresh.length, digest, browser_download_url: `${base}/release/miniweb.exe` }] })
+  release = offered(`sha256:${'0'.repeat(64)}`)
+  await clickSide('#app-check')
+  check('новая версия предлагается', await until(() => inSide(`!!document.getElementById('app-apply')`)), await updateStatus())
+  check('но сама не скачивается', !hits['/release/miniweb.exe'])
+  await clickSide('#app-apply')
+  check('чужой отпечаток не ставится', await until(async () => (await updateStatus()).includes('не совпадает'), 20000), await updateStatus())
+  check('и программа не тронута', readFileSync(portable).equals(readFileSync(exe)))
+  release = offered(`sha256:${createHash('sha256').update(fresh).digest('hex')}`)
+  // Новый отпечаток берётся новой проверкой: прежняя находка сбрасывается перезапуском.
+  await quit()
+  await start(...updating)
+  await send('panel', { kind: 'settings' })
+  await clickSide('#app-check')
+  await clickSide('#app-apply')
+  check('новый файл на месте', await until(async () => (await updateStatus()).includes('на месте'), 20000) && readFileSync(portable).equals(fresh), await updateStatus())
+  check('прежний отодвинут', existsSync(join(data, 'portable', 'miniweb.old.exe')))
+  await send('panel')
+  check('в панели есть кнопка «Обновление»', await until(() => inUi(`!!document.querySelector('.fresh')`)))
+  await send('panel', { kind: 'settings' })
+  copyFileSync(exe, portable)
+  await clickSide('#app-restart')
+  check('перезапуск закрывает старую', await gone())
+  check('и открывает новую', await until(async () => (await state()).tabs.length, 20000))
+  check('новая убирает прежний файл', await until(async () => !existsSync(join(data, 'portable', 'miniweb.old.exe')), 20000))
+  // Новую запустили не мы: находим по пути и закрываем.
+  execFileSync('pwsh', ['-NoProfile', '-Command', `Get-Process miniweb | Where-Object Path -eq '${portable}' | ForEach-Object { taskkill /PID $_.Id | Out-Null }`])
+  await until(async () => !(await targets().then(() => true).catch(() => false)))
+  program = exe
 
   // Приватная вкладка: отдельный профиль, чтобы в нём искать следы на диске.
   const incognito = join(data, 'incognito')

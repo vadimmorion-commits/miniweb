@@ -12,6 +12,7 @@ mod icons;
 mod picker;
 mod sync;
 mod tabmenu;
+mod update;
 mod vault;
 mod view;
 
@@ -47,6 +48,8 @@ thread_local! {
     static HOVERING: Cell<bool> = const { Cell::new(false) };
     /// Открыта боковая панель или список вкладок: тогда Esc на странице закрывает их.
     static PANEL_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Что запустить после выхода: обновлённую программу.
+    static RESTART: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
 const WM_WAKE: u32 = WM_APP + 1;
@@ -86,6 +89,12 @@ pub fn set_panel_open(open: bool) {
 
 pub fn panel_open() -> bool {
     PANEL_OPEN.get()
+}
+
+/// Выйти, сохранив всё, и запустить `exe` с теми же ключами запуска.
+pub fn restart(exe: PathBuf) {
+    RESTART.set(Some(exe));
+    post(Msg::Quit);
 }
 
 pub fn set_hover(width: i32) {
@@ -318,13 +327,14 @@ fn main() {
         if args.uninstall {
             return uninstall(&class, args.hidden);
         }
-        if let Some(places) = install::Places::new().filter(|p| p.running_installed()) {
-            places.tidy();
-        }
-        let _mutex = CreateMutexW(None, false, &class);
+        let mutex = CreateMutexW(None, false, &class);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             hand_over(&class, args.url.as_deref());
             return;
+        }
+        update::tidy();
+        if let Some(places) = install::Places::new().filter(|p| p.running_installed()) {
+            places.refresh_version();
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
@@ -368,5 +378,12 @@ fn main() {
             DispatchMessageW(&msg);
         }
         APP.with(|a| a.borrow_mut().take());
+        // Новый запуск не должен принять нас за работающий браузер.
+        if let Ok(mutex) = mutex {
+            let _ = CloseHandle(mutex);
+        }
+        if let Some(exe) = RESTART.take() {
+            let _ = std::process::Command::new(exe).args(std::env::args_os().skip(1).filter(|a| a.to_string_lossy().starts_with("--"))).spawn();
+        }
     }
 }

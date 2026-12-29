@@ -202,6 +202,7 @@ pub struct App {
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
     pub(crate) permissions: Permissions,
+    pub(crate) update: crate::update::Update,
     /// Что вышло из нажатия «Установить».
     pub(crate) install_status: String,
     /// Открыто окно выбора папки.
@@ -314,6 +315,7 @@ impl App {
             look,
             sync: Default::default(),
             permissions: Default::default(),
+            update: Default::default(),
             install_status: String::new(),
             picking: None,
             strip_icons: HashSet::new(),
@@ -1412,6 +1414,7 @@ impl App {
             "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
             "offer": self.offer_state(),
             "ask": self.permission_state(),
+            "update": self.update_state(),
             "panel": self.panel.map(PanelKind::name),
             "off": MODULES.iter().filter(|m| !self.settings.enabled(m.0)).map(|m| m.1).collect::<Vec<_>>(),
             "bar": self.settings.bar.name(),
@@ -1482,6 +1485,7 @@ impl App {
             self.rebuild(true);
         }
         self.sync_tick(self.ticks);
+        self.update_tick(self.ticks);
         if self.ticks % 10 == 0 {
             self.manage_memory();
         }

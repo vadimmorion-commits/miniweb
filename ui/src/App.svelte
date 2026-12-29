@@ -18,6 +18,7 @@
     keys: number
     offer: { site: string; username: string; update: boolean } | null
     ask: { id: number; site: string; what: string } | null
+    update?: { found: string | null; ready: boolean } | null
     bookmarked: boolean
     frame: 'tabs' | 'system'
     maximized: boolean
@@ -335,6 +336,9 @@
       <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}>✕</button>
     </span>
   {/if}
+  {#if (s.update?.found || s.update?.ready) && s.panel !== 'settings'}
+    <button class="fresh" title="Подробности в настройках" onclick={() => send('panel', { kind: 'settings' })}>⬆ Обновление</button>
+  {/if}
   {#if s.ask}
     <span class="offer ask" title={`Сайт ${s.ask.site} хочет ${s.ask.what}`}>
       <span><b>{s.ask.site}</b> хочет {s.ask.what}</span>
@@ -613,6 +617,11 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .fresh {
+    flex: none;
+    padding: 0 10px;
+    border: 1px solid var(--warning);
   }
   /* Вопрос сайта должен бросаться в глаза. */
   .ask {

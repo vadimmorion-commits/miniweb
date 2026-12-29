@@ -23,6 +23,7 @@
     offerSave: boolean
     permissions?: [number, string, string, boolean][]
     install?: { here: boolean; present: boolean; status: string }
+    update?: { current: string; found: string | null; notes: string | null; ready: boolean; status: string; busy: boolean } | null
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
     private: boolean
     active: number
@@ -278,6 +279,23 @@
     </form>
   {:else if s?.panel === 'settings'}
     <h2>Настройки</h2>
+    {#snippet updates(u: NonNullable<State['update']>)}
+      <fieldset id="update">
+        <legend>Обновление</legend>
+        <p>Стоит версия {u.current}.</p>
+        {#if u.status}<p id="update-status">{u.status}</p>{/if}
+        {#if u.ready}
+          <button class="wide" id="app-restart" onclick={() => send('appRestart')}>Перезапустить сейчас</button>
+        {:else if u.found}
+          {#if u.notes}<p class="notes">{u.notes}</p>{/if}
+          <button class="wide" id="app-apply" disabled={u.busy} onclick={() => send('appApply')}>Скачать и установить {u.found}</button>
+        {:else}
+          <button class="wide" id="app-check" disabled={u.busy} onclick={() => send('appCheck')}>Проверить обновление</button>
+        {/if}
+      </fieldset>
+    {/snippet}
+    <!-- Есть что ставить — это наверху, иначе ждёт внизу списка. -->
+    {#if s.update && (s.update.found || s.update.ready)}{@render updates(s.update)}{/if}
     <fieldset>
       <legend>Тема</legend>
       {#each themes as [value, text] (value)}
@@ -406,6 +424,7 @@
     </fieldset>
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     {/if}
+    {#if s.update && !s.update.found && !s.update.ready}{@render updates(s.update)}{/if}
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
     <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
   {:else if s?.panel === 'blocker'}
@@ -440,6 +459,9 @@
 </main>
 
 <style>
+  .notes {
+    white-space: pre-line;
+  }
   .path,
   .code {
     overflow-wrap: anywhere;

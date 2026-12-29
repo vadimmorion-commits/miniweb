@@ -56,6 +56,11 @@ impl Places {
         let _ = std::fs::remove_file(self.exe().with_extension("old.exe"));
     }
 
+    /// После обновления в списке программ должна стоять новая версия.
+    pub fn refresh_version(&self) {
+        let _ = self.set(r"Microsoft\Windows\CurrentVersion\Uninstall\miniweb", "DisplayVersion", env!("CARGO_PKG_VERSION"));
+    }
+
     fn copy_self(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.folder)?;
         if self.running_installed() {
