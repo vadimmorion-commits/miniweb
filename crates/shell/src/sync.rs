@@ -269,16 +269,16 @@ impl App {
     }
 
     /// Ключи паролей, которые сейчас под мастер-паролем.
-    fn locked_keys(&self) -> Option<HashSet<String>> {
+    pub(crate) fn locked_keys(&self) -> Option<HashSet<String>> {
         Some(self.storage.logins().ok()?.into_iter().filter(|l| l.locked).map(|l| format!("p\t{}\t{}", l.origin, l.username)).collect())
     }
 
-    fn under_master(&self, key: &str, locked: &HashSet<String>) -> bool {
+    pub(crate) fn under_master(&self, key: &str, locked: &HashSet<String>) -> bool {
         key.strip_prefix("p\t").and_then(|r| r.split_once('\t')).is_some_and(|(site, _)| locked.contains(key) || self.site_locked(site))
     }
 
     /// Всё переносимое здесь и пароли, которые есть, но не расшифровались.
-    fn sync_local(&self) -> Option<(BTreeMap<String, String>, HashSet<String>)> {
+    pub(crate) fn sync_local(&self) -> Option<(BTreeMap<String, String>, HashSet<String>)> {
         let mut local = self.storage.sync_snapshot().ok()?;
         let mut broken = HashSet::new();
         if self.settings.enabled(Module::Passwords) {
@@ -415,7 +415,7 @@ impl App {
     }
 
     /// Пишет чужие изменения в базу. Возвращает ключи тех, что не записались.
-    fn sync_write_changes(&mut self, changes: &BTreeMap<String, Option<String>>) -> Vec<String> {
+    pub(crate) fn sync_write_changes(&mut self, changes: &BTreeMap<String, Option<String>>) -> Vec<String> {
         let mut failed = Vec::new();
         for (key, value) in changes {
             let value = value.as_deref();
@@ -437,7 +437,7 @@ impl App {
     }
 
     /// Записанное в базу доводим до программы.
-    fn sync_applied(&mut self, changes: &BTreeMap<String, Option<String>>) {
+    pub(crate) fn sync_applied(&mut self, changes: &BTreeMap<String, Option<String>>) {
         let any = |kind: &str| changes.keys().any(|k| k.starts_with(kind));
         if any("p\t") {
             let _ = self.storage.scrub();

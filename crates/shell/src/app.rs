@@ -202,6 +202,8 @@ pub struct App {
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
     pub(crate) permissions: Permissions,
+    /// Что вышло из копии или восстановления.
+    pub(crate) backup_status: String,
     pub(crate) update: crate::update::Update,
     /// Что вышло из нажатия «Установить».
     pub(crate) install_status: String,
@@ -315,6 +317,7 @@ impl App {
             look,
             sync: Default::default(),
             permissions: Default::default(),
+            backup_status: String::new(),
             update: Default::default(),
             install_status: String::new(),
             picking: None,

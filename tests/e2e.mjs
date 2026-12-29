@@ -1028,6 +1028,82 @@ try {
   await until(async () => !(await targets().then(() => true).catch(() => false)))
   program = exe
 
+  // Копия всех данных: сохранить в одном профиле, восстановить в другом.
+  const copyFrom = join(data, 'copy-a')
+  const copyTo = join(data, 'copy-b')
+  const post = (message) => inSide(`chrome.webview.postMessage(${JSON.stringify(message)})`)
+  const settingsPanel = async () => {
+    await send('panel', { kind: 'settings' })
+    await until(() => inSide(`!!document.getElementById('backup')`))
+  }
+  const passwordsPanel = async () => {
+    await send('panel', { kind: 'passwords' })
+    await until(() => inSide(`!!document.querySelector('form')`))
+  }
+  const unlockMaster = async () => {
+    if (!(await until(() => inSide(`!!document.getElementById('pw-master')`), 2500))) return false
+    await inSide(`(() => { for (const id of ['pw-master', 'pw-repeat']) { const e = document.getElementById(id); if (e) { e.value = 'master-1'; e.dispatchEvent(new Event('input', { bubbles: true })) } } })()`)
+    await clickSide('#pw-unlock')
+    return true
+  }
+  const backupStatus = () => inSide(`document.getElementById('bk-status')?.textContent ?? ''`)
+  const logins = () => inSide(`document.body.innerText`)
+  await start(`--data-dir=${copyFrom}`)
+  await sleep(3000)
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  await send('bookmark')
+  await send('set', { key: 'theme', value: 'dark' })
+  await passwordsPanel()
+  await post({ cmd: 'pwAdd', url: 'https://copy.test', username: 'me', password: 'copy-secret-pw' })
+  await post({ cmd: 'pwAdd', url: base, username: 'guarded-user', password: 'guarded-secret-pw' })
+  await sleep(500)
+  await post({ cmd: 'pwProtect', on: true })
+  await unlockMaster()
+  await until(async () => (await inSide(`document.getElementById('pw-status')?.textContent ?? ''`)) !== '')
+  await send('panel')
+  await settingsPanel()
+  await post({ cmd: 'bkSave', password: 'short' })
+  check('короткий пароль копии не принимается', await until(async () => (await backupStatus()).includes('не меньше')), await backupStatus())
+  await post({ cmd: 'bkSave', password: 'copy-pass-1' })
+  await unlockMaster()
+  check('копия сохранена', await until(async () => (await backupStatus()).includes('паролей: 2')), await backupStatus())
+  const copyFile = join(copyFrom, 'miniweb-copy.mwb')
+  const copied = readFileSync(copyFile, 'utf8')
+  check('в копии нет открытых данных', copied.startsWith('MWB1') && !['copy-secret-pw', 'guarded-secret-pw', 'copy.test', base].some((m) => copied.includes(m) || Buffer.from(copied.split('\n')[2], 'base64').includes(m)))
+  await send('panel')
+  await quit()
+
+  await start(`--data-dir=${copyTo}`)
+  await sleep(3000)
+  // Свой другой пароль той же записи: восстановление не должно его затереть.
+  await passwordsPanel()
+  await post({ cmd: 'pwAdd', url: 'https://copy.test', username: 'me', password: 'other-own-pw' })
+  await sleep(500)
+  await send('panel')
+  await settingsPanel()
+  await post({ cmd: 'bkLoad', password: 'wrong-pass-1', text: copied })
+  check('с чужим паролем копия не открывается', await until(async () => (await backupStatus()).includes('не подходит')), await backupStatus())
+  // Выбор файла в панели: так же, как это сделал бы человек.
+  await inSide(`(() => { const p = document.getElementById('bk-pass'); p.value = 'copy-pass-1'; p.dispatchEvent(new Event('input', { bubbles: true }))
+    const f = document.getElementById('bk-file'); const t = new DataTransfer(); t.items.add(new File([${JSON.stringify(copied)}], 'miniweb-copy.mwb')); f.files = t.files; f.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  check('перед защищёнными паролями спрашивают мастер-пароль', await unlockMaster())
+  check('восстановление прошло', await until(async () => (await backupStatus()).includes('Восстановлено')), await backupStatus())
+  check('тема из копии вернулась', await until(async () => (await inSide(`document.querySelector('input[name=theme]:checked')?.parentElement.textContent`))?.includes('Тёмная')))
+  await send('panel')
+  await send('panel', { kind: 'bookmarks' })
+  check('избранное из копии на месте', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('A'))`)), await logins())
+  await send('panel')
+  await passwordsPanel()
+  const all = async () => {
+    const text = await logins()
+    return ['copy.test', '(второй пароль)', 'guarded-user'].every((m) => text.includes(m))
+  }
+  check('пароли из копии на месте, свой не затёрт', await until(all), await logins())
+  check('защищённый остался под мастер-паролем', await until(() => inSide(`[...document.querySelectorAll('.login')].some(l => l.textContent.includes('guarded-user') && l.textContent.includes('🔒'))`)), await inSide(`[...document.querySelectorAll('.login')].map(l => l.textContent).join('|')`))
+  await send('panel')
+  await quit()
+
   // Приватная вкладка: отдельный профиль, чтобы в нём искать следы на диске.
   const incognito = join(data, 'incognito')
   await start(`--data-dir=${incognito}`)
@@ -1150,6 +1226,9 @@ try {
   check('выгруженная восстанавливается', await until(async () => (await activeTitle()) === 'A'))
   await send('window', { action: 'close' })
   check('кнопка закрытия выходит из браузера', await gone())
+} catch (error) {
+  // Без этого упавшая на полпути проверка сообщала бы, что всё прошло.
+  check('проверки дошли до конца', false, error.stack)
 } finally {
   check('проверки не отняли клавиатуру у других программ', watcher.exitCode === null)
   watcher.kill()

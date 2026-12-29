@@ -41,6 +41,10 @@ pub enum After {
     Protect(String, bool),
     /// Сохранить на защищённый сайт: сайт, имена, пароль.
     Save(String, Vec<String>, String),
+    /// Копия всех данных под этим паролем.
+    Backup(String),
+    /// Восстановить копию, в которой есть пароли под мастер-паролем.
+    Restore(crate::backup::Contents),
 }
 
 /// Что предложено сохранить после входа на сайт.
@@ -77,7 +81,7 @@ impl Secrets {
         self.status.clear();
     }
 
-    fn key(&self) -> Option<Key> {
+    pub(crate) fn key(&self) -> Option<Key> {
         self.key.filter(|(_, at)| at.elapsed() < KEY_LIFE).map(|(k, _)| k)
     }
 
@@ -349,7 +353,7 @@ impl App {
     }
 
     /// `None` и тогда, когда запись под мастер-паролем, а он не введён.
-    fn password(&self, id: i64) -> Option<String> {
+    pub(crate) fn password(&self, id: i64) -> Option<String> {
         let key = if self.locked(id) { Some(self.secrets.key()?) } else { None };
         vault::unprotect(&self.storage.secret(id).ok()??, key.as_ref())
     }
@@ -521,6 +525,8 @@ impl App {
     fn open(&mut self, after: After) {
         match after {
             After::Export => self.export_passwords(),
+            After::Backup(password) => self.backup_save(&password),
+            After::Restore(contents) => self.restore(contents),
             after @ (After::SyncKey | After::SyncSetup(..)) => self.sync_allowed(after),
             After::Fill(id) => self.fill(id),
             After::Protect(site, on) => self.protect_site(&site, on),

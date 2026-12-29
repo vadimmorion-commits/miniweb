@@ -22,6 +22,7 @@
     modules: [string, string, boolean][]
     offerSave: boolean
     permissions?: [number, string, string, boolean][]
+    backup?: string
     install?: { here: boolean; present: boolean; status: string }
     update?: { current: string; found: string | null; notes: string | null; ready: boolean; status: string; busy: boolean } | null
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
@@ -140,6 +141,31 @@
     if (open && !listed) send('permList')
     listed = !!open
   })
+
+  // Копия своих данных: пароль не остаётся в поле дольше, чем нужен.
+  let copy = $state('')
+  let again = $state('')
+  let differ = $state('')
+  function saveCopy() {
+    if (copy !== again) return void (differ = 'Пароли в двух полях разные')
+    differ = ''
+    send('bkSave', { password: copy })
+    copy = again = ''
+  }
+  async function loadCopy(e: Event & { currentTarget: HTMLInputElement }) {
+    const input = e.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    if (!copy) {
+      differ = 'Сначала впишите пароль копии в первое поле'
+    } else {
+      differ = ''
+      send('bkLoad', { password: copy, text: file.size <= 20 * 1024 * 1024 ? await file.text() : '' })
+      copy = again = ''
+    }
+    // Тот же файл можно выбрать ещё раз.
+    input.value = ''
+  }
 
   let clearing = $state(false)
   // Выгрузка паролей — со второго нажатия.
@@ -385,6 +411,16 @@
         {/each}
       </ul>
     </fieldset>
+    <fieldset id="backup">
+      <legend>Копия всех данных</legend>
+      <p>Избранное, настройки и пароли — в один файл под вашим паролем: на случай поломки или для другого компьютера.</p>
+      <input id="bk-pass" type="password" placeholder="Пароль копии (от 8 знаков)" bind:value={copy} autocomplete="new-password" />
+      <input id="bk-repeat" type="password" placeholder="Ещё раз, для новой копии" bind:value={again} autocomplete="new-password" />
+      <button class="wide" id="bk-save" onclick={saveCopy}>Сохранить копию в «Загрузки»</button>
+      <label class="file">Восстановить из копии…<input type="file" id="bk-file" accept=".mwb" onchange={loadCopy} /></label>
+      <p>Для восстановления впишите пароль копии в первое поле и выберите файл. Своё при этом не удаляется. История в копию не входит.</p>
+      {#if differ || s.backup}<p id="bk-status">{differ || s.backup}</p>{/if}
+    </fieldset>
     <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
     <fieldset>
       <legend>Блокировка на всех сайтах</legend>
@@ -529,6 +565,7 @@
     flex: none;
     font-style: normal;
   }
+  #backup input[type='password'],
   form input,
   #pw-search {
     box-sizing: border-box;

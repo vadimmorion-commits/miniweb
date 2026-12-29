@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
 mod app;
+mod backup;
 mod filtering;
 mod install;
 mod library;

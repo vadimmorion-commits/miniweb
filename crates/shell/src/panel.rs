@@ -210,6 +210,7 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["backup"] = json!(self.backup_status);
         if let Some(places) = crate::install::Places::new().filter(|_| self.panel == Some(PanelKind::Settings)) {
             state["install"] = json!({ "here": places.running_installed(), "present": places.exe().is_file(), "status": self.install_status });
         }
@@ -497,6 +498,7 @@ impl App {
                 }
             }
             "clearData" if from == From::Side => self.clear_site_data(),
+            "bkSave" | "bkLoad" if from == From::Side => self.backup_command(word("cmd"), v),
             "appCheck" | "appApply" | "appRestart" if from == From::Side => self.update_command(word("cmd")),
             "install" if from == From::Side => self.install(),
             "defaultApp" if from == From::Side => {
