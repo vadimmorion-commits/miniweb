@@ -8,6 +8,14 @@
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads'
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     off: string[]
+    bar: string
+    palettes: [string, string][]
+    palette: string
+    themeStatus: string
+    awake: boolean
+    search: string
+    searches: [string, string][]
+    editView: boolean
     autofill: boolean
     modules: [string, string, boolean][]
     offerSave: boolean
@@ -91,6 +99,14 @@
     master = repeat = ''
   }
 
+  async function loadTheme(e: Event & { currentTarget: HTMLInputElement }) {
+    const input = e.currentTarget
+    const file = input.files?.[0]
+    if (file) send('themeImport', { text: file.size <= 16 * 1024 ? await file.text() : ' '.repeat(16 * 1024 + 1) })
+    input.value = ''
+  }
+
+  let clearing = $state(false)
   // Выгрузка паролей — со второго нажатия.
   let exporting = $state(false)
   async function load(e: Event & { currentTarget: HTMLInputElement }) {
@@ -232,6 +248,24 @@
         <label><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => set('tabs', value)} />{text}</label>
       {/each}
     </fieldset>
+    <fieldset>
+      <legend>Вид</legend>
+      <select id="palette" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
+        {#each s.palettes as [key, name] (key)}<option value={key}>{name}</option>{/each}
+      </select>
+      <label class="file">Загрузить тему из файла<input type="file" id="theme-file" accept=".json" onchange={loadTheme} /></label>
+      {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
+      <label><input type="checkbox" id="bar-bottom" checked={s.bar === 'bottom'} onchange={(e) => set('bar', e.currentTarget.checked ? 'bottom' : 'top')} />Адресная панель снизу</label>
+      <button class="wide" id="view-edit" onclick={() => send('viewEdit', { on: !s!.editView })}>{s.editView ? 'Закончить изменение' : 'Изменить вид…'}</button>
+      {#if s.editView}<p>Кнопки на панели перетаскиваются мышью, щелчок прячет или возвращает.</p>{/if}
+      <button class="wide" id="view-reset" onclick={() => send('lookReset')}>Вернуть как было</button>
+    </fieldset>
+    <fieldset>
+      <legend>Поиск из адресной строки</legend>
+      <select id="search-engine" value={s.search} onchange={(e) => set('search', e.currentTarget.value)}>
+        {#each s.searches as [key, name] (key)}<option value={key}>{name}</option>{/each}
+      </select>
+    </fieldset>
     <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
     <fieldset>
       <legend>Блокировка на всех сайтах</legend>
@@ -272,6 +306,7 @@
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     {/if}
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
+    <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>
     {#if s.site}
@@ -282,6 +317,7 @@
       </select>
       <label><input type="checkbox" id="pause" checked={s.paused} onchange={(e) => send('pause', { on: e.currentTarget.checked })} />Пауза до перезапуска</label>
       <p>Заблокировано на странице: {s.blocked}</p>
+      <label><input type="checkbox" id="awake" checked={s.awake} onchange={(e) => send('awake', { on: e.currentTarget.checked })} />Не усыплять этот сайт (мессенджер, почта)</label>
     {:else}
       <p>Откройте сайт, чтобы настроить защиту для него.</p>
     {/if}

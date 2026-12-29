@@ -30,6 +30,10 @@ choice!(Switch { On = "on", Off = "off" });
 choice!(Autofill { Off = "off", On = "on" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });
+// Где панель с адресом и кнопками.
+choice!(BarAt { Top = "top", Bottom = "bottom" });
+// Порядок как в `address::SEARCH_ENGINES`.
+choice!(Search { Google = "google", DuckDuckGo = "duckduckgo", Bing = "bing" });
 
 /// Отключаемые части браузера. Выключенная не ставит скриптов на страницы, не держит данных
 /// в памяти и ничего не пишет; уже сохранённое остаётся в базе.
@@ -83,6 +87,8 @@ pub struct Settings {
     pub lists: [Switch; LISTS.len()],
     pub auto_update: Switch,
     pub frame: Frame,
+    pub bar: BarAt,
+    pub search: Search,
     pub tabs_width: TabsWidth,
     pub autofill: Autofill,
     pub offer_save: Switch,
@@ -94,7 +100,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "tabs_width", "autofill", "offer_save"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -114,6 +120,8 @@ impl Settings {
             "level" => put(&mut self.level, Level::parse(value)),
             "auto_update" => put(&mut self.auto_update, Switch::parse(value)),
             "frame" => put(&mut self.frame, Frame::parse(value)),
+            "bar" => put(&mut self.bar, BarAt::parse(value)),
+            "search" => put(&mut self.search, Search::parse(value)),
             "tabs_width" => put(&mut self.tabs_width, TabsWidth::parse(value)),
             "autofill" => put(&mut self.autofill, Autofill::parse(value)),
             "offer_save" => put(&mut self.offer_save, Switch::parse(value)),

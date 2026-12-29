@@ -4,13 +4,15 @@ use crate::page::{self, text, Shared, SharedFiltering};
 use crate::panel::{PanelKind, Side};
 use crate::post;
 use crate::secrets::Secrets;
+use crate::view::Look;
 use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
 use miniweb_core::blocker::Level;
 use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
+use miniweb_core::look;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{Frame, Module, Settings, Switch, TabsAt, Theme, MODULES};
+use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -122,6 +124,8 @@ pub enum Msg {
     PageFocused,
     ClosePanel,
     Verified(usize, isize),
+    /// Данные сайтов стёрты (или не вышло).
+    DataCleared(bool),
     /// Экран Windows заблокирован.
     ScreenLocked,
     /// Получилось ли усыпить страницу.
@@ -179,6 +183,7 @@ pub struct App {
     /// Сколько панель занимает слева, сверху, справа и снизу, в пикселях экрана.
     pub(crate) insets: Option<[i32; 4]>,
     pub(crate) settings: Settings,
+    pub(crate) look: Look,
     /// Боковая панель: настройки или блокировщик. Живёт, только пока открыта.
     pub(crate) panel: Option<PanelKind>,
     pub(crate) side: Option<Side>,
@@ -231,7 +236,7 @@ fn memory() -> Option<MEMORYSTATUSEX> {
 }
 
 impl App {
-    pub fn new(main: HWND, data_dir: PathBuf, url: Option<String>, hidden: bool, timers: Option<(u64, u64)>) -> std::result::Result<Self, String> {
+    pub fn new(main: HWND, data_dir: PathBuf, url: Option<String>, hidden: bool, timers: Option<(u64, u64)>, safe: bool) -> std::result::Result<Self, String> {
         let db = |e| format!("Ошибка базы данных: {e}");
         let storage = Storage::open(&data_dir.join("miniweb.db")).map_err(db)?;
         let mut tabs = storage.load_session().map_err(db)?;
@@ -239,10 +244,15 @@ impl App {
         storage.set_setting("clean_exit", "0").map_err(db)?;
         let sites = storage.site_levels().map_err(db)?;
         let custom_rules = storage.setting("custom_rules").map_err(db)?.unwrap_or_default();
-        let settings = Settings::load(&storage).map_err(db)?;
+        let mut settings = Settings::load(&storage).map_err(db)?;
+        if safe {
+            let plain = Settings::default();
+            (settings.theme, settings.tabs, settings.frame, settings.bar, settings.tabs_width) = (plain.theme, plain.tabs, plain.frame, plain.bar, plain.tabs_width);
+        }
+        let look = Look::load(&storage, safe);
         let mut hold = crashed && tabs.get(tabs.active()).is_some_and(|t| !t.url.is_empty());
         let mut session_changed = false;
-        if let Some(url) = url.and_then(|u| address::resolve(&u, address::DEFAULT_SEARCH)) {
+        if let Some(url) = url.and_then(|u| address::resolve(&u, address::SEARCH_ENGINES[settings.search as usize].2)) {
             open_external(&mut tabs, &url);
             hold = false;
             session_changed = true;
@@ -274,6 +284,7 @@ impl App {
             ui: None,
             insets: None,
             settings,
+            look,
             panel: None,
             side: None,
             ui_whole: false,
@@ -392,7 +403,7 @@ impl App {
             Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
             Msg::Classes(id, gen, json) => self.hide_generic(id, gen, &json),
             Msg::External(url) => {
-                if let Some(url) = address::resolve(&url, address::DEFAULT_SEARCH) {
+                if let Some(url) = address::resolve(&url, self.search_url()) {
                     self.leave_active();
                     open_external(&mut self.tabs, &url);
                     self.switched();
@@ -429,6 +440,10 @@ impl App {
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
             Msg::ScreenLocked => self.lock_secrets(),
+            Msg::DataCleared(ok) => {
+                self.flash(if ok { "Данные сайтов очищены" } else { "Не удалось очистить данные сайтов" });
+                self.command(Command::Reload);
+            }
             // Отказ: на странице что-то идёт (отправка файла, звонок), выгружать её нельзя.
             Msg::Suspended(id, gen, false) => {
                 if let Some(v) = self.views.get_mut(&id).filter(|v| v.gen == gen && v.state == State::Sleeping) {
@@ -478,7 +493,7 @@ impl App {
     /// Панель растягивается на всё окно только ради боковых вкладок: её площадь стоит
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
-        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right)
+        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom
     }
 
     fn controllers(&self) -> Vec<ICoreWebView2Controller> {
@@ -608,7 +623,7 @@ impl App {
     /// Сообщает окну, рисовать ли заголовок Windows, и перестраивает рамку.
     pub(crate) fn apply_frame(&self) {
         let edge = 4 * unsafe { GetDpiForWindow(self.main) }.max(96) as i32 / 96;
-        crate::set_frame(self.frameless(), edge, self.settings.tabs == TabsAt::Top);
+        crate::set_frame(self.frameless(), edge, self.settings.tabs == TabsAt::Top || self.settings.bar == BarAt::Bottom);
         unsafe {
             let _ = SetWindowPos(self.main, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
             let _ = InvalidateRect(Some(self.main), None, true);
@@ -740,7 +755,8 @@ impl App {
 
     /// Заголовок окна и фон под пустой вкладкой в цвет темы.
     fn apply_title_bar(&self) {
-        crate::set_dark(self.dark());
+        let colors = if self.dark() { &self.look.palette.dark } else { &self.look.palette.light };
+        crate::set_colors(colors[look::SURFACE], colors[look::FRAME]);
         let dark = BOOL::from(self.dark());
         unsafe {
             let _ = InvalidateRect(Some(self.main), None, true);
@@ -923,6 +939,9 @@ impl App {
                 view.loading = on;
                 if on {
                     view.dirty_form = false;
+                } else {
+                    // Страница загрузилась: её название и значок пишем сразу, а не через 10 секунд.
+                    self.session_changed |= self.titles_changed;
                 }
             }
             PageEvent::Url(url) => {
@@ -1082,8 +1101,12 @@ impl App {
         }
     }
 
+    fn search_url(&self) -> &'static str {
+        address::SEARCH_ENGINES[self.settings.search as usize].2
+    }
+
     pub(crate) fn navigate(&mut self, input: &str) {
-        let Some(url) = address::resolve(input, address::DEFAULT_SEARCH) else { return };
+        let Some(url) = address::resolve(input, self.search_url()) else { return };
         let id = self.tabs.active();
         if let Some(t) = self.tabs.get_mut(id) {
             t.url.clone_from(&url);
@@ -1237,7 +1260,7 @@ impl App {
         let tab = self.tabs.get(active);
         self.shown_blocked = view.map_or(0, |v| v.shared.blocked.get());
         let protected = tab.and_then(|t| host_of(&t.url)).map(|h| self.filtering.borrow().policy.level(&h) != Level::Off);
-        let state = json!({
+        let mut state = json!({
             "tabs": tabs,
             "active": active,
             "bookmarked": tab.is_some_and(|t| self.is_bookmarked(&t.url)),
@@ -1256,7 +1279,10 @@ impl App {
             "offer": self.offer_state(),
             "panel": self.panel.map(PanelKind::name),
             "off": MODULES.iter().filter(|m| !self.settings.enabled(m.0)).map(|m| m.1).collect::<Vec<_>>(),
+            "bar": self.settings.bar.name(),
+            "awake": self.kept_awake(active),
         });
+        self.look.state(&mut state);
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
             if let Some(core) = self.ui.as_ref().and_then(|u| u.CoreWebView2().ok()) {
@@ -1308,6 +1334,11 @@ impl App {
         }
     }
 
+    /// Сайт вкладки, которую просили не усыплять (мессенджер, почта).
+    fn kept_awake(&self, id: TabId) -> bool {
+        self.tabs.get(id).and_then(|t| host_of(&t.url)).is_some_and(|h| self.storage.setting(&format!("awake:{h}")).ok().flatten().as_deref() == Some("1"))
+    }
+
     fn manage_memory(&mut self) {
         let active = self.tabs.active();
         self.seen.insert(active, Instant::now());
@@ -1325,7 +1356,7 @@ impl App {
                     id,
                     state: v.state,
                     idle: self.seen.get(&id).map(|t| t.elapsed()).unwrap_or_default(),
-                    busy: id == active || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || v.dirty_form && v.state == State::Sleeping,
+                    busy: id == active || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
                 }
             })
             .collect();

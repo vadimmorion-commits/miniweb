@@ -1,6 +1,12 @@
 //! Что сделать с текстом из адресной строки: открыть адрес или искать.
 
 pub const DEFAULT_SEARCH: &str = "https://www.google.com/search?q={}";
+/// Поисковики на выбор: ключ настройки, имя, адрес.
+pub const SEARCH_ENGINES: [(&str, &str, &str); 3] = [
+    ("google", "Google", DEFAULT_SEARCH),
+    ("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q={}"),
+    ("bing", "Bing", "https://www.bing.com/search?q={}"),
+];
 
 pub fn resolve(input: &str, search: &str) -> Option<String> {
     let s = input.trim();

@@ -10,7 +10,7 @@ use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
-use windows::core::{w, HSTRING};
+use windows::core::{w, Interface, HSTRING};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -149,7 +149,7 @@ impl App {
         let Some(side) = &self.side else { return };
         let (all, page) = self.areas();
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
-        let below = (all.bottom - page.top).max(0);
+        let below = (page.bottom - page.top).max(0);
         // Список вкладок слева, поиск посередине, остальное справа.
         let (width, height) = match self.panel {
             Some(PanelKind::Tabs) => (TABS_WIDTH, below),
@@ -203,6 +203,8 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["search"] = json!(self.settings.search.name());
+        state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
         state["lists"] = json!(lists);
         state["status"] = json!(self.update_status);
@@ -284,13 +286,13 @@ impl App {
         }
     }
 
-    fn set_setting(&mut self, key: &str, value: &str) {
+    pub(crate) fn set_setting(&mut self, key: &str, value: &str) {
         match self.settings.set(&self.storage, key, value) {
             Ok(true) => {
                 self.filtering.borrow_mut().policy.global = self.settings.level;
                 match key {
                     "theme" => self.apply_theme(),
-                    "frame" | "tabs" => {
+                    "frame" | "tabs" | "bar" => {
                         self.apply_frame();
                         self.layout();
                     }
@@ -339,6 +341,22 @@ impl App {
             self.command(Command::Reload);
         }
         self.ui_changed = true;
+    }
+
+    /// Cookies, кэш и хранилища сайтов. Свои пароли, избранное и история остаются.
+    fn clear_site_data(&mut self) {
+        let profile = self.ui.as_ref().and_then(|u| unsafe { u.CoreWebView2().ok()?.cast::<ICoreWebView2_13>().ok()?.Profile().ok()?.cast::<ICoreWebView2Profile2>().ok() });
+        let started = profile.is_some_and(|p| {
+            let done = ClearBrowsingDataCompletedHandler::create(Box::new(|code| {
+                post(Msg::DataCleared(code.is_ok()));
+                Ok(())
+            }));
+            let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0);
+            unsafe { p.ClearBrowsingData(kinds, &done) }.is_ok()
+        });
+        if !started {
+            self.flash("Не удалось очистить данные сайтов");
+        }
     }
 
     pub(crate) fn from_ui(&mut self, from: From, v: &Value) {
@@ -396,6 +414,7 @@ impl App {
                 }
             }
             "set" => self.set_setting(word("key"), word("value")),
+            "viewEdit" | "toolbar" | "palette" | "themeImport" | "lookReset" => self.look_command(word("cmd"), v),
             "siteLevel" => self.set_site_level(Level::parse(word("level"))),
             "pause" => {
                 if let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) {
@@ -403,6 +422,16 @@ impl App {
                     self.protection_changed();
                 }
             }
+            "awake" => {
+                if let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) {
+                    let value = if v["on"].as_bool().unwrap_or(false) { "1" } else { "0" };
+                    if self.storage.set_setting(&format!("awake:{host}"), value).is_err() {
+                        self.notice = "Не удалось сохранить настройку".into();
+                    }
+                    self.ui_changed = true;
+                }
+            }
+            "clearData" if from == From::Side => self.clear_site_data(),
             "allow" => {
                 let domain = word("domain");
                 if !domain.is_empty() && domain.chars().all(|c| c.is_alphanumeric() || ".-_".contains(c)) {

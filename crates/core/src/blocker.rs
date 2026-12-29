@@ -152,12 +152,14 @@ fn cached_engine(dir: &Path, id: &str, text: &str, trusted: bool) -> Engine {
     e
 }
 
-/// Последние две части имени: грубая, но достаточная проверка «тот же сайт».
+/// Две последние части имени, а для `*.com.ua` и подобных — три: грубая, но достаточная проверка «тот же сайт».
 fn same_site(a: &str, b: &str) -> bool {
     let tail = |url: &str| {
         let host = crate::address::host_of(url).unwrap_or_default();
-        let parts: Vec<&str> = host.rsplit('.').take(2).collect();
-        parts.join(".")
+        let parts: Vec<&str> = host.rsplit('.').take(3).collect();
+        // «com.ua», «co.uk», «kiev.ua» — это ещё не сайт, а зона.
+        let zone = parts.len() > 2 && parts[0].len() == 2 && ["com", "net", "org", "co", "gov", "edu", "in", "kiev", "lviv"].contains(&parts[1]);
+        parts[..parts.len().min(if zone { 3 } else { 2 })].join(".")
     };
     tail(a) == tail(b)
 }
@@ -300,6 +302,13 @@ mod tests {
         assert!(hit(&b, "https://tracker.example/a.js", Level::Standard));
         assert!(!hit(&b, "https://site.test/banner_ads/a.js", Level::Basic), "своё не трогаем");
         assert!(hit(&b, "https://site.test/banner_ads/a.js", Level::Standard));
+    }
+
+    #[test]
+    fn country_zones_are_not_one_site() {
+        assert!(!same_site("https://ads.com.ua/x", "https://news.com.ua/"));
+        assert!(same_site("https://img.news.com.ua/x", "https://www.news.com.ua/"));
+        assert!(same_site("https://cdn.site.test/x", "https://site.test/"));
     }
 
     #[test]

@@ -21,9 +21,12 @@
     maximized: boolean
     tabsWidth: number
     off: string[]
+    bar: 'top' | 'bottom'
+    toolbar: [string, boolean][]
+    editView: boolean
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [] })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -84,7 +87,7 @@
 
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа).
   $effect(() => {
-    void [s.tabsAt, s.panel]
+    void [s.tabsAt, s.panel, s.bar]
     report()
   })
 
@@ -108,6 +111,45 @@
   }
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
+
+  // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', shield: 'Блокировщик', search: 'Поиск везде', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
+  // Кнопки выключенных модулей не показываются вовсе.
+  let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
+  const write = (list: [string, boolean][]) => send('toolbar', { order: list.map(([id, shown]) => (shown ? id : `-${id}`)).join(',') })
+
+  function lift(e: PointerEvent, id: string) {
+    moving = { id, x: e.clientX, moved: false, list: s.toolbar.map((t) => [...t] as [string, boolean]) }
+    ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+  }
+
+  function carry(e: PointerEvent) {
+    if (!moving || (!moving.moved && Math.abs(e.clientX - moving.x) < 6)) return
+    moving.moved = true
+    const over = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.tool).find((id) => id && id !== moving!.id)
+    if (!over) return
+    const list = moving.list
+    const from = list.findIndex((t) => t[0] === moving!.id)
+    const to = list.findIndex((t) => t[0] === over)
+    // Переносим, только пройдя середину соседа: иначе широкая адресная строка заставляет кнопки прыгать.
+    const box = document.querySelector(`[data-tool="${over}"]`)!.getBoundingClientRect()
+    if (from < to ? e.clientX < box.left + box.width / 2 : e.clientX > box.left + box.width / 2) return
+    list.splice(to, 0, ...list.splice(from, 1))
+  }
+
+  function release() {
+    if (!moving) return
+    const { id, moved, list } = moving
+    moving = null
+    const item = list.find((t) => t[0] === id)!
+    if (!moved) {
+      if (id === 'address' || id === 'settings') return
+      item[1] = !item[1]
+    }
+    s.toolbar = list
+    write(list)
+  }
 </script>
 
 <svelte:window onkeydown={escape} />
@@ -145,26 +187,61 @@
 
 {#if s.tabsAt === 'top'}{@render tabStrip()}{/if}
 
-<div class="bar">
-  <button title="Назад (Alt+←)" disabled={!s.back} onclick={() => send('back')}>←</button>
-  <button title="Вперёд (Alt+→)" disabled={!s.forward} onclick={() => send('forward')}>→</button>
-  {#if tab?.loading}
-    <button title="Остановить" onclick={() => send('stop')}>✕</button>
-  {:else}
-    <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
+{#snippet tool(id: string)}
+  {#if id === 'back'}
+    <button title="Назад (Alt+←)" disabled={!s.back} onclick={() => send('back')}>←</button>
+  {:else if id === 'forward'}
+    <button title="Вперёд (Alt+→)" disabled={!s.forward} onclick={() => send('forward')}>→</button>
+  {:else if id === 'reload'}
+    {#if tab?.loading}
+      <button title="Остановить" onclick={() => send('stop')}>✕</button>
+    {:else}
+      <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
+    {/if}
+  {:else if id === 'address'}
+    <form onsubmit={go}>
+      <input
+        bind:this={input}
+        value={typed ?? tab?.url ?? ''}
+        oninput={(e) => (typed = e.currentTarget.value)}
+        onfocus={(e) => e.currentTarget.select()}
+        onkeydown={keydown}
+        placeholder="Адрес или поиск"
+        spellcheck="false"
+      />
+    </form>
+  {:else if id === 'star'}
+    <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
+  {:else if id === 'shield'}
+    {#if s.protected !== null || s.editView}
+      <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>
+        🛡 {s.protected ? s.blocked : 'выкл'}
+      </button>
+    {/if}
+  {:else if id === 'search'}
+    <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
+  {:else if id === 'bookmarks'}
+    <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
+  {:else if id === 'history'}
+    <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}>🕘</button>
+  {:else if id === 'downloads'}
+    <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}>⭳</button>
+  {:else if id === 'settings'}
+    <button title="Настройки (Ctrl+,)" class="gear" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
   {/if}
-  <form onsubmit={go}>
-    <input
-      bind:this={input}
-      value={typed ?? tab?.url ?? ''}
-      oninput={(e) => (typed = e.currentTarget.value)}
-      onfocus={(e) => e.currentTarget.select()}
-      onkeydown={keydown}
-      placeholder="Адрес или поиск"
-      spellcheck="false"
-    />
-  </form>
-  <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
+{/snippet}
+
+{#snippet toolbar()}
+<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView}>
+  {#each tools as [id, shown] (id)}
+    <div class="item" class:wide={id === 'address'} class:hidden={!shown}>
+      {@render tool(id)}
+      {#if s.editView}
+        <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
+        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: тащите; щелчок ${shown ? 'прячет' : 'возвращает'}`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
+      {/if}
+    </div>
+  {/each}
   {#if s.tabsAt === 'hidden'}
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
   {/if}
@@ -183,18 +260,15 @@
   {#if s.keys > 0 || s.panel === 'passwords'}
     <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}>🔑 {s.keys}</button>
   {/if}
-  {#if s.protected !== null}
-    <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>
-      🛡 {s.protected ? s.blocked : 'выкл'}
-    </button>
-  {/if}
-  <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
-  <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
-  {#if !s.off.includes('history')}<button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}>🕘</button>{/if}
-  {#if !s.off.includes('downloads')}<button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}>⭳</button>{/if}
-  <button title="Настройки (Ctrl+,)" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
-  {#if s.frame === 'tabs' && s.tabsAt !== 'top'}{@render windowButtons()}{/if}
+  {#if s.editView}<button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
+  {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}
 </div>
+{/snippet}
+
+<!-- Панель снизу: наверху остаётся полоска с кнопками окна. -->
+{#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'bottom'}<div class="tabs caption">{@render windowButtons()}</div>{/if}
+
+{#if s.bar === 'top'}{@render toolbar()}{/if}
 
 <div class="middle">
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
@@ -202,6 +276,8 @@
   {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
   {#if s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
 </div>
+
+{#if s.bar === 'bottom'}{@render toolbar()}{/if}
 
 <style>
   :global(body) {
@@ -388,6 +464,35 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  .item {
+    display: contents;
+  }
+  .editing .item {
+    display: flex;
+    position: relative;
+    outline: 1px dashed var(--border);
+    border-radius: 6px;
+  }
+  .editing .item.wide {
+    flex: 1;
+  }
+  .item.hidden {
+    opacity: 0.35;
+  }
+  .handle {
+    position: absolute;
+    inset: 0;
+    cursor: grab;
+    touch-action: none;
+  }
+  .done {
+    flex: none;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+  }
+  .caption {
+    justify-content: flex-end;
   }
   .shield.off {
     color: var(--danger);

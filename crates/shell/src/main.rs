@@ -7,6 +7,7 @@ mod page;
 mod panel;
 mod secrets;
 mod vault;
+mod view;
 
 use app::{App, Msg};
 use std::cell::{Cell, RefCell};
@@ -28,7 +29,8 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static QUEUE: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
     static MAIN: Cell<isize> = const { Cell::new(0) };
-    static DARK: Cell<bool> = const { Cell::new(false) };
+    /// Цвета поверхности и рамки текущей темы (COLORREF: синий, зелёный, красный).
+    static COLORS: Cell<(u32, u32)> = const { Cell::new((0x00f9_f7f6, 0x00e5_e1df)) };
     /// Своё оформление вместо заголовка Windows и высота полоски сверху для изменения размера.
     static FRAMELESS: Cell<bool> = const { Cell::new(false) };
     static EDGE: Cell<i32> = const { Cell::new(0) };
@@ -59,8 +61,9 @@ pub fn post(msg: Msg) {
     }
 }
 
-pub fn set_dark(dark: bool) {
-    DARK.set(dark);
+pub fn set_colors(surface: [u8; 3], frame: [u8; 3]) {
+    let reference = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
+    COLORS.set((reference(surface), reference(frame)));
 }
 
 pub fn set_frame(frameless: bool, edge: i32, top_tabs: bool) {
@@ -124,17 +127,17 @@ unsafe fn hit_test(hwnd: HWND, w: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
-/// Цвет `--surface` из темы панели (COLORREF: синий, зелёный, красный).
+/// Цвет `--surface` из темы панели.
 unsafe fn erase(hwnd: HWND, dc: HDC) {
-    let color = if DARK.get() { 0x0031_2d2b } else { 0x00f9_f7f6 };
-    let brush = CreateSolidBrush(COLORREF(color));
+    let (surface, frame) = COLORS.get();
+    let brush = CreateSolidBrush(COLORREF(surface));
     let mut r = RECT::default();
     let _ = GetClientRect(hwnd, &mut r);
     FillRect(dc, &r, brush);
     let _ = DeleteObject(brush.into());
     if FRAMELESS.get() && TOP_TABS.get() {
         // `--frame` из темы панели.
-        let brush = CreateSolidBrush(COLORREF(if DARK.get() { 0x0022_1f1e } else { 0x00e5_e1df }));
+        let brush = CreateSolidBrush(COLORREF(frame));
         r.bottom = EDGE.get();
         FillRect(dc, &r, brush);
         let _ = DeleteObject(brush.into());
@@ -224,11 +227,13 @@ struct Args {
     timers: Option<(u64, u64)>,
     /// Для проверок на виртуальном мониторе: показать окно там, не делая его активным.
     at: Option<(i32, i32)>,
+    /// Безопасный вид: на этот запуск всё оформление обычное, сохранённое не трогается.
+    safe: bool,
 }
 
 fn args() -> Args {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None };
+    let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None, safe: false };
     for arg in std::env::args().skip(1) {
         if let Some(dir) = arg.strip_prefix("--data-dir=") {
             a.data_dir = PathBuf::from(dir);
@@ -239,6 +244,8 @@ fn args() -> Args {
             a.timers = t.split_once(',').and_then(|(s, u)| Some((s.parse().ok()?, u.parse().ok()?)));
         } else if let Some(at) = arg.strip_prefix("--at=") {
             a.at = at.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+        } else if arg == "--safe" {
+            a.safe = true;
         } else if !arg.starts_with('-') {
             a.url = Some(arg);
         }
@@ -302,7 +309,7 @@ fn main() {
         // Чтобы узнать о блокировке экрана: тогда забываем мастер-пароль.
         let _ = WTSRegisterSessionNotification(main, NOTIFY_FOR_THIS_SESSION);
         MAIN.set(main.0 as isize);
-        let app = match App::new(main, args.data_dir, args.url, args.hidden, args.timers) {
+        let app = match App::new(main, args.data_dir, args.url, args.hidden, args.timers, args.safe) {
             Ok(app) => app,
             Err(e) => fatal(&e),
         };

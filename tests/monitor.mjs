@@ -1,5 +1,6 @@
 // Проверка на втором (виртуальном) мониторе: node tests/monitor.mjs X Y ШИРИНА ВЫСОТА [папка для снимков]
 // Окно показывается только там и не становится активным.
+// Мониторы сами не подключаем: переключение дёргает экран владельца. Запускать, только если второй уже есть.
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -76,6 +77,11 @@ try {
   console.log(`   настройки: ${same()}, жив ${proc.exitCode === null}`)
   check('после смены вида и настроек окно на месте', same().startsWith(`${l},${t}`), same())
   shot('settings')
+  await send('viewEdit', { on: true })
+  await send('set', { key: 'bar', value: 'bottom' })
+  await send('palette', { key: 'warm' })
+  await sleep(2500)
+  shot('edit')
 } finally {
   execFileSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' })
   server.close()

@@ -3,6 +3,7 @@ pub mod address;
 pub mod blocker;
 pub mod bookmarks;
 pub mod library;
+pub mod look;
 pub mod lifecycle;
 pub mod passwords;
 pub mod policy;
