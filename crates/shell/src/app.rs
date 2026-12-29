@@ -154,6 +154,8 @@ pub enum Msg {
     Quit,
     /// Страница просит камеру, место и тому подобное.
     Permission(TabId, u32, String, COREWEBVIEW2_PERMISSION_KIND, Waiting),
+    /// «Открыть в новой вкладке» из меню страницы.
+    OpenLink(TabId, String),
     Permissions(Saved),
     PermissionsChanged,
 }
@@ -433,6 +435,7 @@ impl App {
                     self.permission_asked(id, site, kind, waiting);
                 }
             }
+            Msg::OpenLink(opener, url) => self.open_link(opener, url),
             Msg::Permissions(saved) => self.permissions_read(saved),
             Msg::PermissionsChanged => self.permissions_changed(),
             Msg::Command(c) => self.command(c),
@@ -876,6 +879,7 @@ impl App {
         let private = self.tabs.is_private(id);
         let shared = Rc::new(Shared::default());
         shared.private.set(private);
+        shared.hidden.set(self.hidden);
         self.views.insert(
             id,
             View {
@@ -1167,6 +1171,21 @@ impl App {
         if !background {
             self.show_active();
         }
+    }
+
+    /// Ссылка из меню открывается в фоне, как в других браузерах; из приватной — приватной.
+    fn open_link(&mut self, opener: TabId, url: String) {
+        if self.tabs.get(opener).is_none() {
+            return;
+        }
+        let id = if self.tabs.is_private(opener) {
+            self.tabs.open_private(&url, Some(opener), false)
+        } else {
+            self.tabs.open(&url, Some(opener), false)
+        };
+        self.seen.insert(id, Instant::now());
+        self.create(id, None);
+        (self.session_changed, self.ui_changed) = (true, true);
     }
 
     pub(crate) fn leave_active(&mut self) {

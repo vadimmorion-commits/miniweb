@@ -36,6 +36,7 @@ const pages = {
   '/normal-mark': page('NormalTitleMark'),
   '/private-asleep': page('Asleep'),
   '/perm': page('Perm'),
+  '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p>'),
 }
 const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
@@ -69,6 +70,19 @@ async function until(f, ms = 10000) {
     if (v || Date.now() > end) return v
     await sleep(150)
   }
+}
+
+// Нажатие мышью внутри страницы: окно скрыто, настоящий указатель не двигается.
+async function press(target, button, x, y) {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)))
+  let id = 0
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    const reply = new Promise((ok) => (ws.onmessage = ok))
+    ws.send(JSON.stringify({ id: ++id, method: 'Input.dispatchMouseEvent', params: { type, button, x, y, clickCount: 1 } }))
+    await Promise.race([reply, sleep(3000)])
+  }
+  ws.close()
 }
 
 const targets = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter((t) => t.type === 'page')
@@ -833,9 +847,35 @@ try {
   await sleep(1500)
   await quit()
 
+  // Ссылки средней и правой кнопкой, меню страницы.
+  await start(`--data-dir=${join(data, 'links')}`)
+  await sleep(3000)
+  await send('navigate', { text: `${base}/links` })
+  await until(async () => (await activeTitle()) === 'Links')
+  const links = async () => site('/links')
+  await press(await links(), 'middle', 50, 25)
+  check('средняя кнопка открывает вкладку в фоне', await until(async () => (await titles()) === 'Links,A' && (await activeTitle()) === 'Links'), `${await titles()} ${await activeTitle()}`)
+  const menu = async (y) => {
+    await evaluate(await links(), 'window.__menu = null')
+    await press(await links(), 'right', 50, y)
+    return (await until(async () => (await evaluate(await links(), 'window.__menu'))?.join())) || ''
+  }
+  let items = await menu(65)
+  check('в меню ссылки — «в новой вкладке» вместо «в новом окне»', !items.includes('openLinkInNewWindow') && items.includes('copyLinkLocation'), items)
+  check('пункт открывает вкладку в фоне', await until(async () => (await titles()).split(',').length === 3 && (await titles()).includes('B') && (await activeTitle()) === 'Links'), await titles())
+  items = await menu(105)
+  check('в меню картинки есть «сохранить» и «копировать»', items.includes('saveImageAs') && items.includes('copyImage'), items)
+  items = await menu(145)
+  check('в поле ввода есть «вставить»', items.includes('paste'), items)
+  items = await menu(185)
+  check('на пустом месте есть «назад», «обновить», «печать»', ['back', 'reload', 'print'].every((n) => items.includes(n)), items)
+  await quit()
+
   // Разрешения сайтов: вопрос в нашей панели, ответ запоминается на сайт.
   const perms = join(data, 'perms')
   await start(`--data-dir=${perms}`)
+  // У нового профиля списки разбираются после запуска, и страница может перезагрузиться: ждём, иначе вопрос снимется.
+  await sleep(3000)
   const open3 = async () => {
     await send('navigate', { text: `${base}/perm` })
     await until(async () => (await evaluate(await site('/perm'), 'document.readyState')) === 'complete')
@@ -851,7 +891,7 @@ try {
   }
   await open3()
   await notify()
-  check('сайт просит уведомления: вопрос в нашей панели', await until(async () => (await question()).includes('127.0.0.1') && (await question()).includes('уведомления')), await question())
+  check('сайт просит уведомления: вопрос в нашей панели', await until(async () => (await question()).includes('127.0.0.1') && (await question()).includes('уведомления')), `${await question()} ${await onPage('window.answer + " " + Notification.permission + " " + document.visibilityState')}`)
   await answer('later')
   check('«не сейчас» отказывает', await until(async () => (await onPage('window.answer')) !== '' && !(await question())), await onPage('window.answer'))
   await notify()
@@ -881,6 +921,9 @@ try {
   await until(async () => !(await rows()))
   await send('panel')
   // Приватная спрашивает сама и в обычные настройки ничего не пишет.
+  // Обычную уводим с этой страницы, чтобы дальше говорить только с приватной.
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
   await send('newPrivate')
   await open3()
   await notify()

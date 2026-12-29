@@ -8,6 +8,7 @@ use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{Interface, Result, BOOL, HSTRING, PWSTR};
@@ -21,6 +22,10 @@ pub struct Shared {
     pub blocked: Cell<u32>,
     /// Приватная вкладка: в список загрузок и в базу от неё ничего не идёт.
     pub private: Cell<bool>,
+    /// Окно скрыто (проверки): меню не показываем, а называем его пункты странице.
+    pub hidden: Cell<bool>,
+    /// Когда на странице последний раз нажали среднюю кнопку.
+    middle: Cell<Option<Instant>>,
     /// Скрипты, заранее заданные странице: по имени сайта, с номером регистрации.
     scripts: RefCell<HashMap<String, Option<String>>>,
     scripts_version: Cell<u64>,
@@ -30,6 +35,9 @@ pub struct Shared {
 const PREPARED: [&str; 4] = ["www.youtube.com", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com"];
 
 type Then = Box<dyn FnOnce()>;
+
+/// Сколько после нажатия средней кнопки новая вкладка считается открытой ею.
+const MIDDLE_FOR: Duration = Duration::from_secs(2);
 
 /// Задаёт скрипты для адреса и после этого вызывает `then` (обычно переход).
 pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, mut then: Option<Then>) {
@@ -77,15 +85,13 @@ pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Sha
         }
         inject(&page, &shared, &filtering, &url, Some(then));
     };
-    if !forms {
-        return next();
-    }
-    // Слежение за формой входа должно стоять до первого перехода.
+    // Слежение за формой входа и средней кнопкой должно стоять до первого перехода.
+    let script = if forms { concat!(include_str!("capture.js"), "\n;", include_str!("middle.js")) } else { include_str!("middle.js") };
     let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
         next();
         Ok(())
     }));
-    let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("capture.js")), &handler);
+    let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler);
 }
 
 pub type SharedFiltering = Rc<RefCell<Filtering>>;
@@ -214,6 +220,66 @@ unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, s
     core.add_WebResourceRequested(&handler, &mut token)
 }
 
+/// Меню страницы остаётся от WebView2 (копировать, вставить, сохранить картинку, печать), но вместо
+/// «открыть в новом окне» — своё «в новой вкладке»: окон у нас нет.
+unsafe fn attach_menu(core: &ICoreWebView2, env: &ICoreWebView2Environment, id: TabId, shared: Rc<Shared>) -> Result<()> {
+    let (Ok(core), Ok(env)) = (core.cast::<ICoreWebView2_11>(), env.cast::<ICoreWebView2Environment9>()) else { return Ok(()) };
+    let handler = ContextMenuRequestedEventHandler::create(Box::new(move |page, args| {
+        let Some(args) = args else { return Ok(()) };
+        let target = args.ContextMenuTarget()?;
+        let items = args.MenuItems()?;
+        let mut count = 0;
+        items.Count(&mut count)?;
+        let mut has_link = BOOL::default();
+        target.HasLinkUri(&mut has_link)?;
+        let url = if has_link.as_bool() { text(|p| target.LinkUri(p)) } else { String::new() };
+        let mut ours = None;
+        if ["http://", "https://", "file:"].iter().any(|s| url.starts_with(s)) {
+            for i in 0..count {
+                let item = items.GetValueAtIndex(i)?;
+                if text(|p| item.Name(p)) == "openLinkInNewWindow" {
+                    items.RemoveValueAtIndex(i)?;
+                    break;
+                }
+            }
+            let open = env.CreateContextMenuItem(&HSTRING::from("Открыть в новой вкладке"), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+            let link = url.clone();
+            let mut token = 0;
+            open.add_CustomItemSelected(
+                &CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                    post(Msg::OpenLink(id, link.clone()));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            items.InsertValueAtIndex(0, &open)?;
+            ours = Some(open);
+        }
+        if shared.hidden.get() {
+            args.SetHandled(true)?;
+            items.Count(&mut count)?;
+            let mut names = Vec::new();
+            for i in 0..count {
+                let item = items.GetValueAtIndex(i)?;
+                names.push(text(|p| item.Name(p)));
+            }
+            // Проверка «выбирает» наш пункт особым концом адреса.
+            if let Some(open) = ours.filter(|_| url.ends_with("#e2e-tab")) {
+                let mut command = 0;
+                open.CommandId(&mut command)?;
+                args.SetSelectedCommandId(command)?;
+            }
+            if let Some(page) = page {
+                let script = format!("window.__menu = {}", serde_json::json!(names));
+                page.ExecuteScript(&HSTRING::from(script), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    core.add_ContextMenuRequested(&handler, &mut token)
+}
+
 unsafe fn read_stream(s: &IStream) -> Vec<u8> {
     let _ = s.Seek(0, STREAM_SEEK_SET, None);
     let mut out = Vec::new();
@@ -252,11 +318,14 @@ pub unsafe fn wire(
     }
     hotkeys(ctrl, false)?;
     let mut message = 0;
+    let s = shared.clone();
     core.add_WebMessageReceived(
         &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
             let json = text(|p| args.WebMessageAsJson(p));
-            if json.len() <= 4096 {
+            if json == "\"miniweb-middle\"" {
+                s.middle.set(Some(Instant::now()));
+            } else if json.len() <= 4096 {
                 post(Msg::PageForm(id, gen, text(|p| args.Source(p)), json));
             }
             Ok(())
@@ -358,6 +427,8 @@ pub unsafe fn wire(
         })),
         &mut token,
     )?;
+    attach_menu(core, env, id, shared.clone())?;
+    let s = shared.clone();
     core.add_NewWindowRequested(
         &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
             let Some(args) = args else { return Ok(()) };
@@ -366,7 +437,7 @@ pub unsafe fn wire(
             args.IsUserInitiated(&mut by_user)?;
             // Окна, открытые страницей без щелчка пользователя, не открываем.
             if by_user.as_bool() {
-                let background = down(VK_CONTROL) || down(VK_MBUTTON);
+                let background = down(VK_CONTROL) || down(VK_MBUTTON) || s.middle.take().is_some_and(|t| t.elapsed() < MIDDLE_FOR);
                 let url = text(|p| args.Uri(p));
                 post(Msg::NewWindow { opener: id, url, background, deferral: args.GetDeferral()?, args });
             }
