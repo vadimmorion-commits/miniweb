@@ -1,5 +1,6 @@
 //! Состояние браузера и всё, что в нём происходит.
 use crate::filtering::{self, Filtering};
+use crate::permissions::{Permissions, Saved, Waiting};
 use crate::page::{self, text, Shared, SharedFiltering};
 use crate::panel::{PanelKind, Side};
 use crate::post;
@@ -151,6 +152,10 @@ pub enum Msg {
     Tick,
     EngineDied,
     Quit,
+    /// Страница просит камеру, место и тому подобное.
+    Permission(TabId, u32, String, COREWEBVIEW2_PERMISSION_KIND, Waiting),
+    Permissions(Saved),
+    PermissionsChanged,
 }
 
 type Popup = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
@@ -194,6 +199,7 @@ pub struct App {
     pub(crate) settings: Settings,
     pub(crate) look: Look,
     pub(crate) sync: crate::sync::Sync,
+    pub(crate) permissions: Permissions,
     /// Открыто окно выбора папки.
     pub(crate) picking: Option<crate::picker::Picking>,
     /// Метки значков, уже отданных верхней и боковой панелям.
@@ -303,6 +309,7 @@ impl App {
             settings,
             look,
             sync: Default::default(),
+            permissions: Default::default(),
             picking: None,
             strip_icons: HashSet::new(),
             side_icons: HashSet::new(),
@@ -420,6 +427,14 @@ impl App {
             }
             Msg::NewWindow { opener, url, background, args, deferral } => self.new_window(opener, url, background, (args, deferral)),
             Msg::FormChecked(id, gen, dirty) => self.sleep(id, gen, dirty),
+            Msg::Permission(id, gen, site, kind, waiting) => {
+                // Опоздавший вопрос закрытой страницы отпадает вместе с ней.
+                if self.views.get(&id).is_some_and(|v| v.gen == gen) {
+                    self.permission_asked(id, site, kind, waiting);
+                }
+            }
+            Msg::Permissions(saved) => self.permissions_read(saved),
+            Msg::PermissionsChanged => self.permissions_changed(),
             Msg::Command(c) => self.command(c),
             Msg::FromUi(from, v) => self.from_ui(from, &v),
             Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
@@ -980,6 +995,7 @@ impl App {
     }
 
     fn destroy(&mut self, id: TabId) {
+        self.drop_asks(id);
         if let Some(v) = self.views.remove(&id) {
             unsafe {
                 if let Some((c, _)) = v.ctrl {
@@ -994,7 +1010,11 @@ impl App {
 
     fn page_event(&mut self, id: TabId, event: PageEvent) {
         match event {
-            PageEvent::Content => return self.hide_specific(id),
+            PageEvent::Content => {
+                // Новый документ: вопросы прежнего больше некому задавать.
+                self.drop_asks(id);
+                return self.hide_specific(id);
+            }
             PageEvent::Parsed => return self.collect_classes(id),
             _ => {}
         }
@@ -1369,6 +1389,7 @@ impl App {
             "tabsWidth": self.settings.tabs_width.0,
             "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
             "offer": self.offer_state(),
+            "ask": self.permission_state(),
             "panel": self.panel.map(PanelKind::name),
             "off": MODULES.iter().filter(|m| !self.settings.enabled(m.0)).map(|m| m.1).collect::<Vec<_>>(),
             "bar": self.settings.bar.name(),

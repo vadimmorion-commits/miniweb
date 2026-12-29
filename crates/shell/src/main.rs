@@ -5,6 +5,7 @@ mod filtering;
 mod library;
 mod page;
 mod panel;
+mod permissions;
 mod secrets;
 mod icons;
 mod picker;

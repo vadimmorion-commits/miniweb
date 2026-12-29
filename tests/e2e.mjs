@@ -35,6 +35,7 @@ const pages = {
   '/private-mark': page('PrivateTitleMark', '<form onsubmit="return false"><input id=u autocomplete=username><input id=p type=password></form>'),
   '/normal-mark': page('NormalTitleMark'),
   '/private-asleep': page('Asleep'),
+  '/perm': page('Perm'),
 }
 const server = createServer((q, r) => {
   hits[q.url] = (hits[q.url] || 0) + 1
@@ -830,6 +831,71 @@ try {
   // Убираем добавленную вкладку: дальше считают по номерам.
   await inUi(`document.querySelector('.tab.active .x')?.click()`)
   await sleep(1500)
+  await quit()
+
+  // Разрешения сайтов: вопрос в нашей панели, ответ запоминается на сайт.
+  const perms = join(data, 'perms')
+  await start(`--data-dir=${perms}`)
+  const open3 = async () => {
+    await send('navigate', { text: `${base}/perm` })
+    await until(async () => (await evaluate(await site('/perm'), 'document.readyState')) === 'complete')
+  }
+  const onPage = async (js) => evaluate(await site('/perm'), js)
+  const question = () => inUi(`document.querySelector('.ask > span')?.textContent ?? ''`)
+  const answer = (which) => until(() => inUi(`(e => e && (e.click(), true))(document.querySelector('.ask .${which}'))`))
+  const notify = () => onPage(`window.answer = ''; Notification.requestPermission().then(r => window.answer = r); 1`)
+  const rows = () => inSide(`[...document.querySelectorAll('#permissions li span')].map(e => e.textContent).join('|')`)
+  const settings = async () => {
+    await send('panel', { kind: 'settings' })
+    await until(() => inSide(`!!document.getElementById('permissions')`))
+  }
+  await open3()
+  await notify()
+  check('сайт просит уведомления: вопрос в нашей панели', await until(async () => (await question()).includes('127.0.0.1') && (await question()).includes('уведомления')), await question())
+  await answer('later')
+  check('«не сейчас» отказывает', await until(async () => (await onPage('window.answer')) !== '' && !(await question())), await onPage('window.answer'))
+  await notify()
+  check('и ничего не запоминает: спросят снова', await until(async () => (await question()).includes('уведомления')), await question())
+  await answer('yes')
+  check('разрешение дошло до страницы', await until(async () => (await onPage('window.answer')) === 'granted'), await onPage('window.answer'))
+  await onPage(`window.geo = ''; navigator.geolocation.getCurrentPosition(() => (window.geo = 'ok'), (e) => (window.geo = 'error ' + e.code)); 1`)
+  check('место спрашивают отдельно', await until(async () => (await question()).includes('где вы находитесь')), await question())
+  await answer('never')
+  check('запрет дошёл до страницы', await until(async () => (await onPage('window.geo')) === 'error 1'), await onPage('window.geo'))
+  await settings()
+  check('ответы видны в настройках', await until(async () => (await rows()).includes('уведомления: разрешено') && (await rows()).includes('местоположение: запрещено')), await rows())
+  await send('panel')
+  await quit()
+  await start(`--data-dir=${perms}`)
+  await open3()
+  check('разрешение пережило перезапуск', await until(async () => (await onPage('Notification.permission')) === 'granted'), await onPage('Notification.permission'))
+  await notify()
+  await sleep(800)
+  check('и повторно не спрашивают', !(await question()) && (await onPage('window.answer')) === 'granted', await question())
+  await settings()
+  await until(async () => (await rows()).includes('уведомления'))
+  await inSide(`[...document.querySelectorAll('#permissions li')].find(l => l.textContent.includes('уведомления')).querySelector('button').click()`)
+  check('«Забыть» убирает из списка', await until(async () => !(await rows()).includes('уведомления') && (await rows()).includes('местоположение')), await rows())
+  check('и со страницы', await until(async () => (await onPage('Notification.permission')) === 'default'), await onPage('Notification.permission'))
+  await inSide(`document.querySelector('#permissions li button').click()`)
+  await until(async () => !(await rows()))
+  await send('panel')
+  // Приватная спрашивает сама и в обычные настройки ничего не пишет.
+  await send('newPrivate')
+  await open3()
+  await notify()
+  check('приватная тоже спрашивает', await until(async () => (await question()).includes('уведомления')), await question())
+  await answer('yes')
+  await until(async () => (await onPage('window.answer')) === 'granted')
+  await settings()
+  await sleep(1000)
+  check('ответ из приватной не запоминается', !(await rows()), await rows())
+  await send('panel')
+  // Ушли со страницы, не ответив: вопрос снимается.
+  await onPage(`navigator.geolocation.getCurrentPosition(() => 0, () => 0); 1`)
+  await until(async () => !!(await question()))
+  await send('navigate', { text: `${base}/a` })
+  check('со сменой страницы вопрос снимается', await until(async () => !(await question())), await question())
   await quit()
 
   // Приватная вкладка: отдельный профиль, чтобы в нём искать следы на диске.

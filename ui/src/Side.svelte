@@ -21,6 +21,7 @@
     autofill: boolean
     modules: [string, string, boolean][]
     offerSave: boolean
+    permissions?: [number, string, string, boolean][]
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
     private: boolean
     active: number
@@ -128,6 +129,14 @@
     if (!s || s.sync.picks === picks) return
     picks = s.sync.picks
     syncDir = s.sync.picked
+  })
+
+  // Что разрешено сайтам, спрашиваем у WebView2 при каждом открытии настроек.
+  let listed = false
+  $effect(() => {
+    const open = s?.panel === 'settings'
+    if (open && !listed) send('permList')
+    listed = !!open
   })
 
   let clearing = $state(false)
@@ -330,6 +339,18 @@
         <button class="wide" id="sync-join" onclick={() => send('syncJoin', { dir: folder, key: syncKey })}>Второй компьютер: подключить</button>
       {/if}
       {#if s.sync.status}<p id="sync-status">{s.sync.status}</p>{/if}
+    </fieldset>
+    <fieldset id="permissions">
+      <legend>Разрешения сайтов</legend>
+      {#if !s.permissions?.length}<p>Пока ничего не запоминали: когда сайт попросит камеру, микрофон, место или уведомления, вопрос появится сверху.</p>{/if}
+      <ul>
+        {#each s.permissions ?? [] as [kind, site, name, allowed] (`${kind} ${site}`)}
+          <li>
+            <span>{site.replace('https://', '').replace(/\/$/, '')}<small>{name}: {allowed ? 'разрешено' : 'запрещено'}</small></span>
+            <button class="fill" title="В следующий раз сайт спросит снова" onclick={() => send('permForget', { kind, site })}>Забыть</button>
+          </li>
+        {/each}
+      </ul>
     </fieldset>
     <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
     <fieldset>

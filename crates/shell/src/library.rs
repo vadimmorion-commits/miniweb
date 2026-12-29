@@ -92,7 +92,7 @@ impl App {
         }
     }
 
-    fn profile(&self) -> Option<ICoreWebView2Profile> {
+    pub(crate) fn profile(&self) -> Option<ICoreWebView2Profile> {
         let core = unsafe { self.ui.as_ref()?.CoreWebView2() }.ok()?.cast::<ICoreWebView2_13>().ok()?;
         unsafe { core.Profile() }.ok()
     }

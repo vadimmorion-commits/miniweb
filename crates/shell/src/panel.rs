@@ -210,6 +210,9 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        if self.panel == Some(PanelKind::Settings) {
+            state["permissions"] = self.permission_list();
+        }
         state["sync"] = self.sync_state();
         state["downloadDir"] = json!(download_dir);
         state["search"] = json!(self.settings.search.name());
@@ -443,6 +446,13 @@ impl App {
             },
             // Ответ на «сохранить пароль?» приходит из верхней панели.
             "offer" if from == From::Strip => self.answer_offer(word("answer")),
+            // И на «разрешить ли камеру?» отвечают только там.
+            "permit" if from == From::Strip => self.permit(id as u32, word("answer")),
+            cmd if cmd.starts_with("perm") => {
+                if from == From::Side {
+                    self.permissions_command(cmd, v);
+                }
+            }
             cmd if cmd.starts_with("pw") => {
                 if from == From::Side {
                     self.password_command(cmd, v);

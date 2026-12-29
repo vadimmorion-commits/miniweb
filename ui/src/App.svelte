@@ -17,6 +17,7 @@
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | null
     keys: number
     offer: { site: string; username: string; update: boolean } | null
+    ask: { id: number; site: string; what: string } | null
     bookmarked: boolean
     frame: 'tabs' | 'system'
     maximized: boolean
@@ -27,7 +28,7 @@
     editView: boolean
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   let typed: string | null = $state(null)
@@ -334,6 +335,14 @@
       <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}>✕</button>
     </span>
   {/if}
+  {#if s.ask}
+    <span class="offer ask" title={`Сайт ${s.ask.site} хочет ${s.ask.what}`}>
+      <span><b>{s.ask.site}</b> хочет {s.ask.what}</span>
+      <button class="yes" onclick={() => send('permit', { id: s.ask!.id, answer: 'allow' })}>Разрешить</button>
+      <button class="never" title="Запретить и запомнить" onclick={() => send('permit', { id: s.ask!.id, answer: 'deny' })}>Запретить</button>
+      <button class="later" title="Не сейчас" onclick={() => send('permit', { id: s.ask!.id, answer: 'later' })}>✕</button>
+    </span>
+  {/if}
   {#if s.zoom !== 100}
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
   {/if}
@@ -604,6 +613,18 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
+  }
+  /* Вопрос сайта должен бросаться в глаза. */
+  .ask {
+    border: 2px solid var(--warning);
+  }
+  .ask .yes,
+  .ask .never {
+    padding: 0 8px;
+    border: 1px solid var(--border);
+  }
+  .ask > span {
+    max-width: 420px;
   }
   .item {
     display: contents;

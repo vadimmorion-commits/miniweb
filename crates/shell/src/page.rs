@@ -3,6 +3,7 @@ use crate::app::{Command, Msg, PageEvent};
 use crate::post;
 use crate::filtering::Filtering;
 use miniweb_core::address::host_of;
+use miniweb_core::passwords::origin;
 use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -368,6 +369,21 @@ pub unsafe fn wire(
                 let background = down(VK_CONTROL) || down(VK_MBUTTON);
                 let url = text(|p| args.Uri(p));
                 post(Msg::NewWindow { opener: id, url, background, deferral: args.GetDeferral()?, args });
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    core.add_PermissionRequested(
+        &PermissionRequestedEventHandler::create(Box::new(move |core, args| {
+            let (Some(core), Some(args)) = (core, args) else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            // Адрес самой страницы, а не рамки: переданное рамке разрешение относится к странице.
+            let site = origin(&text(|p| core.Source(p))).filter(|_| crate::permissions::ours(kind));
+            if let Some(site) = site {
+                let deferral = args.GetDeferral()?;
+                post(Msg::Permission(id, gen, site, kind, (args, deferral)));
             }
             Ok(())
         })),
