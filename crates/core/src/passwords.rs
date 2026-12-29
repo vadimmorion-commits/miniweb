@@ -39,6 +39,17 @@ pub fn safe_without_click(origin: &str) -> bool {
     host == "localhost" || host == "[::1]" || host.ends_with(".localhost") || host.ends_with(".local") || host.parse().is_ok_and(local)
 }
 
+/// CSV с теми же столбцами, что у Chrome: его принимают и другие браузеры.
+pub fn export_csv(list: &[(String, String, String)]) -> String {
+    let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    let mut out = String::from("name,url,username,password\r\n");
+    for (origin, username, password) in list {
+        let name = origin.split_once("://").map_or(origin.as_str(), |(_, h)| h);
+        out.push_str(&format!("{},{},{},{}\r\n", quote(name), quote(origin), quote(username), quote(password)));
+    }
+    out
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Imported {
     pub origin: String,
@@ -112,6 +123,14 @@ pub fn same_account(origin: &str, a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_passwords_read_back() {
+        let list = [("https://a.test".to_string(), "me, \"я\"".to_string(), "p\"w,\n1".to_string())];
+        let (back, skipped) = parse_csv(&export_csv(&list)).unwrap();
+        assert_eq!((back.len(), skipped), (1, 0));
+        assert_eq!((back[0].origin.as_str(), back[0].username.as_str(), back[0].password.as_str()), ("https://a.test", "me, \"я\"", "p\"w,\n1"));
+    }
 
     #[test]
     fn plain_http_is_not_filled_by_itself() {

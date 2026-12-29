@@ -255,6 +255,7 @@
     </details>
   {/each}
   {#if drag?.moved}<div class="ghost" style="left: {drag.x + 8}px; top: {drag.y + 8}px">{drag.title}</div>{/if}
+  {#if marks.length}<button class="wide" id="mark-export" onclick={() => send('libExport')}>Выгрузить в HTML-файл</button>{/if}
   <label class="file">Загрузить HTML из Chrome, Edge или Firefox<input type="file" id="mark-file" accept=".html,.htm" onchange={load} /></label>
 {:else if panel === 'history'}
   <h2>История</h2>

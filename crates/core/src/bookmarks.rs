@@ -41,6 +41,34 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     tag[at..].split('"').next()
 }
 
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// HTML, который принимают Chrome, Edge и Firefox. `list` — по порядку папок.
+pub fn export<'a>(list: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
+    let mut sorted: Vec<(Vec<&str>, &str, &str)> = list.into_iter().map(|(url, title, folder)| (folder.split('/').filter(|p| !p.is_empty()).collect(), url, title)).collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
+    let mut open: Vec<&str> = Vec::new();
+    for (folder, url, title) in &sorted {
+        let common = open.iter().zip(folder).take_while(|(a, b)| a == b).count();
+        for _ in common..open.len() {
+            out.push_str("</DL><p>\n");
+        }
+        open.truncate(common);
+        for name in &folder[common..] {
+            out.push_str(&format!("<DT><H3>{}</H3>\n<DL><p>\n", escape(name)));
+            open.push(name);
+        }
+        out.push_str(&format!("<DT><A HREF=\"{}\">{}</A>\n", escape(url), escape(title)));
+    }
+    for _ in 0..=open.len() {
+        out.push_str("</DL><p>\n");
+    }
+    out
+}
+
 pub fn parse(html: &str) -> Vec<Imported> {
     let mut out = Vec::new();
     let mut folders: Vec<String> = Vec::new();
@@ -72,6 +100,14 @@ pub fn parse(html: &str) -> Vec<Imported> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_file_reads_back() {
+        let list = [("https://b.test/?a=1&b=2", "Б <2>", "x/y"), ("https://a.test/", "А", ""), ("https://c.test/", "В", "x")];
+        let back = parse(&export(list));
+        let got: Vec<(&str, &str, &str)> = back.iter().map(|i| (i.url.as_str(), i.title.as_str(), i.folder.as_str())).collect();
+        assert_eq!(got, [list[1], list[2], list[0]]);
+    }
 
     #[test]
     fn folders_entities_and_unsafe_links() {

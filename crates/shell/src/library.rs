@@ -6,13 +6,17 @@ use crate::post;
 use miniweb_core::address;
 use miniweb_core::bookmarks::{self, Imported};
 use miniweb_core::search::{self, Item, Kind};
+use miniweb_core::settings::Module;
 use miniweb_core::sorting;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
+use std::io::Write;
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
+use windows::core::Interface;
 
 /// Столько адресов истории участвует в поиске.
 const SEARCHED: usize = 20_000;
@@ -67,19 +71,43 @@ fn download_state(op: &ICoreWebView2DownloadOperation) -> (String, i64, &'static
 }
 
 impl App {
+    /// Пишет выгрузку в папку загрузок, не затирая прежние. Возвращает, что сказать человеку.
+    pub(crate) fn export(&self, name: &str, kind: &str, content: &str) -> String {
+        let folder = self.ui.as_ref().and_then(|u| {
+            let core = unsafe { u.CoreWebView2() }.ok()?.cast::<ICoreWebView2_13>().ok()?;
+            let profile = unsafe { core.Profile() }.ok()?;
+            Some(PathBuf::from(unsafe { text(|p| profile.DefaultDownloadFolderPath(p)) }))
+        });
+        // Скрытое окно проверок чужие папки не трогает.
+        let folder = if self.hidden { Some(self.data_dir.clone()) } else { folder };
+        let written = folder.and_then(|folder| {
+            (1..100).find_map(|n| {
+                let number = if n == 1 { String::new() } else { format!(" ({n})") };
+                let path = folder.join(format!("{name}{number}.{kind}"));
+                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
+                file.write_all(content.as_bytes()).ok()?;
+                Some(path)
+            })
+        });
+        match written {
+            Some(path) => format!("Сохранено: {}", path.display()),
+            None => "Не удалось записать файл".to_string(),
+        }
+    }
+
     pub(crate) fn load_library(&self) {
         let _ = self.storage.interrupt_downloads();
         let _ = self.storage.forget_before(now() - KEEP_HISTORY);
     }
 
     pub(crate) fn remember_visit(&self, url: &str, title: &str) {
-        if let Some(url) = public(url) {
+        if let Some(url) = public(url).filter(|_| self.settings.enabled(Module::History)) {
             let _ = self.storage.visit(&url, title, now());
         }
     }
 
     pub(crate) fn remember_title(&self, url: &str, title: &str) {
-        if let Some(url) = public(url) {
+        if let Some(url) = public(url).filter(|_| self.settings.enabled(Module::History)) {
             let _ = self.storage.retitle(&url, title);
         }
     }
@@ -174,6 +202,9 @@ impl App {
     }
 
     pub(crate) fn download_started(&mut self, op: ICoreWebView2DownloadOperation) {
+        if !self.settings.enabled(Module::Downloads) {
+            return;
+        }
         let mut url = unsafe { text(|p| op.Uri(p)) };
         url = public(&url).unwrap_or(url).chars().take(500).collect();
         let (path, ..) = download_state(&op);
@@ -214,11 +245,11 @@ impl App {
     /// Всё, в чём ищет Ctrl+K. Собирается при первом запросе и живёт, пока открыт поиск.
     fn search_index(&self) -> Vec<Item> {
         let mut all: Vec<Item> = self.tabs.list().iter().filter(|t| !t.url.is_empty()).map(|t| Item::new(Kind::Tab, &t.title, &t.url, t.id as i64, 0)).collect();
-        let history = self.storage.history(SEARCHED).unwrap_or_default();
+        let history = if self.settings.enabled(Module::History) { self.storage.history(SEARCHED).unwrap_or_default() } else { Vec::new() };
         let visits: std::collections::HashMap<&str, u32> = history.iter().map(|v| (v.url.as_str(), v.visits)).collect();
         all.extend(self.storage.bookmarks().unwrap_or_default().iter().map(|b| Item::new(Kind::Bookmark, &b.title, &b.url, 0, visits.get(b.url.as_str()).copied().unwrap_or(0))));
         all.extend(history.iter().map(|v| Item::new(Kind::History, &v.title, &v.url, 0, v.visits)));
-        all.extend(COMMANDS.iter().enumerate().map(|(i, (title, _))| Item::new(Kind::Command, title, "", i as i64, 0)));
+        all.extend(COMMANDS.iter().enumerate().filter(|(_, (_, c))| c.module().is_none_or(|m| self.settings.enabled(m))).map(|(i, (title, _))| Item::new(Kind::Command, title, "", i as i64, 0)));
         all
     }
 
@@ -311,6 +342,12 @@ impl App {
             }
             "libUnsort" => {
                 let status = failed(self.storage.unsort_bookmarks()).unwrap_or_else(|| "Возвращено как было".to_string());
+                self.send_bookmarks(Some(status));
+            }
+            "libExport" => {
+                let list = self.storage.bookmarks().unwrap_or_default();
+                let html = bookmarks::export(list.iter().map(|b| (b.url.as_str(), b.title.as_str(), b.folder.as_str())));
+                let status = self.export("miniweb-bookmarks", "html", &html);
                 self.send_bookmarks(Some(status));
             }
             "libImport" => {

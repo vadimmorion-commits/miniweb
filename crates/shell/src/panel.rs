@@ -5,7 +5,7 @@ use crate::post;
 use miniweb_core::address::host_of;
 use miniweb_core::blocker::{Level, Rules, LISTS, RULES_LIMIT};
 use miniweb_core::policy::site_key;
-use miniweb_core::settings::Switch;
+use miniweb_core::settings::{Module, Switch, MODULES};
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -35,6 +35,15 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
+    pub fn module(self) -> Option<Module> {
+        match self {
+            PanelKind::Passwords => Some(Module::Passwords),
+            PanelKind::History => Some(Module::History),
+            PanelKind::Downloads => Some(Module::Downloads),
+            _ => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             PanelKind::Settings => "settings",
@@ -59,6 +68,9 @@ pub struct Side {
 
 impl App {
     pub(crate) fn toggle_panel(&mut self, kind: PanelKind) {
+        if kind.module().is_some_and(|m| !self.settings.enabled(m)) {
+            return;
+        }
         self.ui_changed = true;
         self.panel_hover = false;
         if self.panel == Some(kind) {
@@ -191,6 +203,7 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
         state["lists"] = json!(lists);
         state["status"] = json!(self.update_status);
         state["building"] = json!(self.building.is_some());
@@ -282,6 +295,8 @@ impl App {
                         self.layout();
                     }
                     "level" => self.protection_changed(),
+                    // Открытые страницы получат или потеряют скрипт при следующей загрузке вкладки.
+                    "mod_passwords" => self.passwords_switched(),
                     _ if LISTS.iter().any(|l| l.id == key) => self.protection_changed(),
                     _ => {}
                 }

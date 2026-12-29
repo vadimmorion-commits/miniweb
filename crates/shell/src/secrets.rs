@@ -3,8 +3,8 @@ use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::vault::{self, Key};
 use crate::{post, WM_VERIFIED};
-use miniweb_core::passwords::{fits, origin, parse_csv, safe_without_click, same_account};
-use miniweb_core::settings::{Autofill, Switch};
+use miniweb_core::passwords::{export_csv, fits, origin, parse_csv, safe_without_click, same_account};
+use miniweb_core::settings::{Autofill, Module, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
@@ -30,6 +30,8 @@ const KEY_SALT: &str = "master_key_salt";
 pub enum After {
     Show(i64),
     Copy(i64),
+    /// Все пароли в файл.
+    Export,
     Fill(i64),
     /// Включить или снять защиту мастер-паролем для сайта.
     Protect(String, bool),
@@ -149,6 +151,9 @@ impl App {
     /// Сообщение страницы о форме входа. Сайт берётся из адреса отправителя.
     pub(crate) fn page_form(&mut self, id: TabId, source: &str, json: &str) {
         let (Some(site), Ok(v)) = (origin(source), serde_json::from_str::<Value>(json)) else { return };
+        if !self.settings.enabled(Module::Passwords) {
+            return;
+        }
         match v["miniweb"].as_str() {
             Some("form") => self.fill_by_itself(id, &site),
             Some("login") => self.offer(id, site, v["u"].as_str().unwrap_or(""), v["p"].as_str().unwrap_or("")),
@@ -230,7 +235,9 @@ impl App {
     }
 
     fn reload_logins(&mut self) {
-        match self.storage.logins() {
+        // Выключенный модуль записей в памяти не держит.
+        let logins = if self.settings.enabled(Module::Passwords) { self.storage.logins() } else { Ok(Vec::new()) };
+        match logins {
             Ok(logins) => self.secrets.logins = logins,
             Err(_) => self.secrets.status = "Не удалось прочитать пароли".into(),
         }
@@ -501,6 +508,7 @@ impl App {
     /// Показывает или копирует пароль: хозяин уже проверен.
     fn open(&mut self, after: After) {
         match after {
+            After::Export => self.export_passwords(),
             After::Fill(id) => self.fill(id),
             After::Protect(site, on) => self.protect_site(&site, on),
             After::Save(site, usernames, password) => self.save_one(site, usernames, password),
@@ -519,6 +527,16 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Хозяин уже проверен. В файле пароли открытым текстом — об этом говорим.
+    fn export_passwords(&mut self) {
+        let logins = self.secrets.logins.clone();
+        let list: Vec<_> = logins.iter().filter_map(|l| Some((l.origin.clone(), l.username.clone(), self.password(l.id)?))).collect();
+        let done = self.export("miniweb-passwords", "csv", &export_csv(&list));
+        let lost = logins.len() - list.len();
+        let lost = if lost > 0 { format!(" Не расшифрованы: {lost}.") } else { String::new() };
+        self.secrets.status = format!("{done}. Записей: {}.{lost} Пароли в файле открытым текстом — после переноса удалите его.", list.len());
     }
 
     pub(crate) fn clear_clipboard(&mut self) {
@@ -542,6 +560,7 @@ impl App {
         let word = |key: &str| v[key].as_str().unwrap_or("");
         match cmd {
             "pwImport" => self.import(word("text")),
+            "pwExport" => self.ask(After::Export, self.secrets.logins.iter().any(|l| l.locked)),
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),
             "pwSite" | "pwNoSave" => {
@@ -585,6 +604,14 @@ impl App {
         self.secrets.key = None;
         self.secrets.dismiss();
         self.ui_changed = true;
+    }
+
+    /// Модуль включили или выключили.
+    pub(crate) fn passwords_switched(&mut self) {
+        self.lock_secrets();
+        self.secrets.offer = None;
+        self.secrets.typed = None;
+        self.reload_logins();
     }
 
     pub(crate) fn load_logins(&mut self) {

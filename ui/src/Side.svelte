@@ -7,7 +7,9 @@
   type State = {
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads'
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
+    off: string[]
     autofill: boolean
+    modules: [string, string, boolean][]
     offerSave: boolean
     tabs: { id: number; title: string; url: string; icon: string }[]
     active: number
@@ -89,6 +91,8 @@
     master = repeat = ''
   }
 
+  // Выгрузка паролей — со второго нажатия.
+  let exporting = $state(false)
   async function load(e: Event & { currentTarget: HTMLInputElement }) {
     const input = e.currentTarget
     const file = input.files?.[0]
@@ -203,6 +207,9 @@
       <input id="pw-search" placeholder="Поиск по сайту и имени" spellcheck="false" bind:value={wanted} />
       {@render rows(others.slice(0, 100))}
     {/if}
+    {#if logins.length}
+      <button class="wide" id="pw-export" onclick={() => (exporting ? send('pwExport') : null, (exporting = !exporting))}>{exporting ? 'Да, выгрузить открытым текстом' : 'Выгрузить все пароли в файл…'}</button>
+    {/if}
     <h3>Добавить</h3>
     <label class="file">Загрузить CSV из Chrome, Edge или Firefox<input type="file" id="pw-file" accept=".csv" onchange={load} /></label>
     <form onsubmit={add}>
@@ -250,11 +257,20 @@
       <button class="wide" id="save-rules" onclick={saveRules}>Сохранить</button>
     </fieldset>
     <fieldset>
+      <legend>Модули</legend>
+      {#each s.modules as [id, title, on] (id)}
+        <label><input type="checkbox" id="mod-{id}" checked={on} onchange={(e) => set(`mod_${id}`, e.currentTarget.checked ? 'on' : 'off')} />{title}</label>
+      {/each}
+      <p>Выключенный ничего не пишет и не занимает память. Сохранённое остаётся.</p>
+    </fieldset>
+    {#if !s.off.includes('passwords')}
+    <fieldset>
       <legend>Пароли</legend>
       <label><input type="checkbox" id="autofill" checked={s.autofill} onchange={(e) => set('autofill', e.currentTarget.checked ? 'on' : 'off')} />Подставлять самим, если пароль на сайте один</label>
       <label><input type="checkbox" id="offer-save" checked={s.offerSave} onchange={(e) => set('offer_save', e.currentTarget.checked ? 'on' : 'off')} />Предлагать сохранить после входа</label>
     </fieldset>
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
+    {/if}
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>

@@ -10,7 +10,7 @@ use miniweb_core::blocker::Level;
 use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{Frame, Settings, Switch, TabsAt, Theme};
+use miniweb_core::settings::{Frame, Module, Settings, Switch, TabsAt, Theme, MODULES};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{TabId, Tabs};
 use serde_json::{json, Value};
@@ -56,6 +56,18 @@ pub enum Command {
     Bookmarks,
     History,
     Passwords,
+}
+
+impl Command {
+    /// Команда выключенного модуля не выполняется и не находится поиском.
+    pub fn module(self) -> Option<Module> {
+        match self {
+            Command::Fill | Command::Passwords => Some(Module::Passwords),
+            Command::History => Some(Module::History),
+            Command::Downloads => Some(Module::Downloads),
+            _ => None,
+        }
+    }
 }
 
 /// Кто прислал сообщение интерфейса.
@@ -860,7 +872,8 @@ impl App {
                         }
                     }
                 });
-                unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, go) };
+                let forms = self.settings.enabled(Module::Passwords);
+                unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, forms, go) };
                 view.ctrl = Some((ctrl, core));
                 self.keep_ui_below();
                 if active {
@@ -1090,6 +1103,9 @@ impl App {
     }
 
     pub(crate) fn command(&mut self, c: Command) {
+        if c.module().is_some_and(|m| !self.settings.enabled(m)) {
+            return;
+        }
         match c {
             Command::New => {
                 self.leave_active();
@@ -1226,6 +1242,7 @@ impl App {
             "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
             "offer": self.offer_state(),
             "panel": self.panel.map(PanelKind::name),
+            "off": MODULES.iter().filter(|m| !self.settings.enabled(m.0)).map(|m| m.1).collect::<Vec<_>>(),
         });
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {

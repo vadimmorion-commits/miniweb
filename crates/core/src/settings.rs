@@ -31,6 +31,28 @@ choice!(Autofill { Off = "off", On = "on" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });
 
+/// Отключаемые части браузера. Выключенная не ставит скриптов на страницы, не держит данных
+/// в памяти и ничего не пишет; уже сохранённое остаётся в базе.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Module {
+    Passwords,
+    History,
+    Downloads,
+}
+
+/// Порядок как в `Module`: ключ настройки, имя для интерфейса, что пропадает без него.
+pub const MODULES: [(Module, &str, &str); 3] = [
+    (Module::Passwords, "passwords", "Пароли"),
+    (Module::History, "history", "История"),
+    (Module::Downloads, "downloads", "Список загрузок"),
+];
+
+impl Module {
+    fn key(self) -> String {
+        format!("mod_{}", MODULES[self as usize].1)
+    }
+}
+
 /// Ширина боковых вкладок: узкая колонка значков или от `TABS_MIN` до `TABS_MAX`.
 pub const TABS_ICONS: u32 = 44;
 pub const TABS_MIN: u32 = 120;
@@ -64,6 +86,8 @@ pub struct Settings {
     pub tabs_width: TabsWidth,
     pub autofill: Autofill,
     pub offer_save: Switch,
+    /// Включённые модули, по порядку `MODULES`.
+    pub modules: [Switch; MODULES.len()],
 }
 
 impl Settings {
@@ -71,7 +95,8 @@ impl Settings {
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
         let keys = ["theme", "tabs", "level", "auto_update", "frame", "tabs_width", "autofill", "offer_save"];
-        for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)) {
+        for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
+            let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
                 s.apply(key, &value);
             }
@@ -92,11 +117,16 @@ impl Settings {
             "tabs_width" => put(&mut self.tabs_width, TabsWidth::parse(value)),
             "autofill" => put(&mut self.autofill, Autofill::parse(value)),
             "offer_save" => put(&mut self.offer_save, Switch::parse(value)),
-            _ => match LISTS.iter().position(|l| l.id == key) {
-                Some(i) => put(&mut self.lists[i], Switch::parse(value)),
-                None => false,
+            _ => match (LISTS.iter().position(|l| l.id == key), MODULES.iter().position(|m| m.0.key() == key)) {
+                (Some(i), _) => put(&mut self.lists[i], Switch::parse(value)),
+                (_, Some(i)) => put(&mut self.modules[i], Switch::parse(value)),
+                _ => false,
             },
         }
+    }
+
+    pub fn enabled(&self, module: Module) -> bool {
+        self.modules[module as usize] == Switch::On
     }
 
     /// Меняет одну настройку. `false`: такого ключа или значения нет.
@@ -124,6 +154,16 @@ mod tests {
             assert_eq!((s.tabs_width.0, Settings::load(&db).unwrap().tabs_width.0), (got, got));
         }
         assert!(!s.set(&db, "tabs_width", "широко").unwrap());
+    }
+
+    #[test]
+    fn modules_are_switched_off_and_remembered() {
+        let db = Storage::in_memory().unwrap();
+        let mut s = Settings::load(&db).unwrap();
+        assert!(MODULES.iter().enumerate().all(|(i, m)| m.0 as usize == i && s.enabled(m.0)));
+        assert!(s.set(&db, "mod_history", "off").unwrap());
+        let loaded = Settings::load(&db).unwrap();
+        assert!(!loaded.enabled(Module::History) && loaded.enabled(Module::Passwords));
     }
 
     #[test]

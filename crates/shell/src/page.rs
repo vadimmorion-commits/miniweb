@@ -65,7 +65,8 @@ pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Shar
 }
 
 /// Готовит новую страницу и переходит по адресу, когда скрипты уже на месте.
-pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, then: Then) {
+/// `forms`: следить за формой входа (модуль паролей включён).
+pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, forms: bool, then: Then) {
     let (page, shared, filtering, url) = (core.clone(), shared.clone(), filtering.clone(), url.to_string());
     let next = move || unsafe {
         for host in PREPARED {
@@ -73,6 +74,9 @@ pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Sha
         }
         inject(&page, &shared, &filtering, &url, Some(then));
     };
+    if !forms {
+        return next();
+    }
     // Слежение за формой входа должно стоять до первого перехода.
     let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
         next();
