@@ -14,7 +14,7 @@
     themeStatus: string
     awake: boolean
     downloadDir: string | null
-    sync: { dir: string | null; status: string; key: string | null; folders: string[]; picked: string; locked: number }
+    sync: { dir: string | null; status: string; key: string | null; folders: string[]; picked: string; picks: number; locked: number }
     search: string
     searches: [string, string][]
     editView: boolean
@@ -122,9 +122,12 @@
     send('syncFolders')
   })
   let folder = $derived(syncDir || s?.sync.folders[0] || '')
-  // Выбранное в окне Windows заменяет то, что стояло.
+  // Выбранное в окне Windows заменяет то, что стояло, — один раз: потом можно взять другую.
+  let picks = 0
   $effect(() => {
-    if (s?.sync.picked) syncDir = s.sync.picked
+    if (!s || s.sync.picks === picks) return
+    picks = s.sync.picks
+    syncDir = s.sync.picked
   })
 
   let clearing = $state(false)
@@ -154,7 +157,11 @@
     Object.assign(icon, e.data.icons)
     // Ответы библиотеке разбирает она сама.
     if (e.data.reply) return
-    if (!e.data.reveal) return void (s = e.data)
+    if (!e.data.reveal) {
+      s = e.data as State
+      for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
+      return
+    }
     shown = e.data.reveal
     clearTimeout(hide)
     hide = setTimeout(() => (shown = null), 30_000)

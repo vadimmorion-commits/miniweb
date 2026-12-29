@@ -491,9 +491,15 @@ impl App {
             Msg::Tick => self.tick(),
             Msg::EngineDied => self.fail("WebView2 остановился. Вкладки сохранены, запустите браузер снова."),
             Msg::Quit => {
-                self.sync_flush();
+                // Сначала своё: буфер и сессия не должны ждать облачную папку.
                 self.clear_clipboard();
                 self.save_on_exit();
+                if !self.hidden {
+                    unsafe {
+                        let _ = ShowWindow(self.main, SW_HIDE);
+                    }
+                }
+                self.sync_flush();
                 self.destroy_side();
                 for c in self.controllers() {
                     unsafe {

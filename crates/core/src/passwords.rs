@@ -104,6 +104,15 @@ pub fn parse_csv(text: &str) -> Option<(Vec<Imported>, usize)> {
     Some((list, skipped))
 }
 
+/// Пометка в имени у второго пароля той же учётной записи: он сохраняется, когда на двух
+/// компьютерах пароли разошлись (см. `sync`).
+pub const SECOND: &str = " (второй пароль";
+
+/// Имя без этой пометки: его и подставляем в форму.
+pub fn account_name(username: &str) -> &str {
+    username.find(SECOND).map_or(username, |i| &username[..i])
+}
+
 /// Одна и та же учётная запись под разными именами: у Google входят и как `name`, и как `name@gmail.com`.
 pub fn same_account(origin: &str, a: &str, b: &str) -> bool {
     let short = |name: &str| {
@@ -148,6 +157,13 @@ mod tests {
         assert!(same_account(google, "Name", "name@gmail.com"));
         assert!(!same_account(google, "name@work.com", "name"));
         assert!(!same_account("https://a.com", "name", "name@gmail.com"));
+    }
+
+    #[test]
+    fn second_password_keeps_the_account_name() {
+        assert_eq!(account_name("me (второй пароль)"), "me");
+        assert_eq!(account_name("me (второй пароль 2)"), "me");
+        assert_eq!(account_name("me (work)"), "me (work)");
     }
 
     #[test]

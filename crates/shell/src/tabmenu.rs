@@ -5,7 +5,7 @@ use miniweb_core::tabs::TabId;
 use windows::core::w;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, TrackPopupMenu, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
@@ -32,6 +32,8 @@ impl App {
             let _ = AppendMenuW(menu, flag(self.tabs.closed().next().is_none(), MF_GRAYED), 6, w!("Вернуть закрытую\tCtrl+Shift+T"));
             let mut p = POINT::default();
             let _ = GetCursorPos(&mut p);
+            // Без этого меню не закрывается щелчком по странице: она — окно другого процесса.
+            let _ = SetForegroundWindow(self.main);
             let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.main, None).0;
             let _ = DestroyMenu(menu);
             chosen as usize
@@ -67,6 +69,7 @@ impl App {
             }
             "close" => self.close(id),
             "others" => {
+                self.tabs.keep_closed(ids.len());
                 self.activate(id);
                 ids.into_iter().filter(|&other| other != id).for_each(|other| self.close(other));
             }
@@ -75,6 +78,7 @@ impl App {
                 if self.tabs.active_index() > index {
                     self.activate(id);
                 }
+                self.tabs.keep_closed(ids.len());
                 ids.into_iter().skip(index + 1).for_each(|other| self.close(other));
             }
             "reopen" => self.command(Command::Reopen),

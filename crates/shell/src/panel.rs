@@ -193,6 +193,8 @@ impl App {
             return;
         };
         let host = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url));
+        // До `borrow`: вызов WebView2 может впустить перехват запроса, а ему нужен тот же список.
+        let download_dir = self.download_dir();
         let filtering = self.filtering.borrow();
         let rule = host.as_deref().and_then(|h| filtering.policy.rule_for(h));
         let log: Vec<Value> = match self.panel {
@@ -209,7 +211,7 @@ impl App {
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
         state["sync"] = self.sync_state();
-        state["downloadDir"] = json!(self.download_dir());
+        state["downloadDir"] = json!(download_dir);
         state["search"] = json!(self.settings.search.name());
         state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());

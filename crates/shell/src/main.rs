@@ -208,6 +208,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             if let Ok(mut app) = app.try_borrow_mut() {
                 if let Some(app) = app.as_mut() {
                     app.save_on_exit();
+                    app.sync_note();
                 }
             }
         }),

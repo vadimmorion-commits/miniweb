@@ -132,9 +132,22 @@ impl Storage {
         rows.collect()
     }
 
+    /// Несколько изменений разом: либо все на диске, либо никаких.
+    pub fn begin(&self) -> Result<()> {
+        self.db.execute_batch("BEGIN IMMEDIATE")
+    }
+
+    /// При неудаче всё начатое отменяется.
+    pub fn commit(&self) -> Result<()> {
+        self.db.execute_batch("COMMIT").inspect_err(|_| {
+            let _ = self.db.execute_batch("ROLLBACK");
+        })
+    }
+
     /// Пишет записи разом; та же пара «сайт, имя» получает новый пароль. Пароли уже зашифрованы.
     pub fn save_logins(&mut self, list: &[(String, String, Vec<u8>)], locked: bool) -> Result<()> {
-        let tx = self.db.transaction()?;
+        // Точка сохранения, а не транзакция: бывает внутри `begin`.
+        let tx = self.db.savepoint()?;
         for (origin, username, secret) in list {
             tx.execute(
                 "INSERT INTO passwords (origin, username, secret, locked) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (origin, username) DO UPDATE SET secret = ?3, locked = ?4",
@@ -191,6 +204,10 @@ mod tests {
         assert_eq!(s.secret(all[0].id).unwrap(), Some(vec![3]));
         s.delete_login(all[0].id).unwrap();
         assert_eq!((s.logins().unwrap().len(), s.secret(all[0].id).unwrap()), (1, None));
+        s.begin().unwrap();
+        s.save_logins(&[row("in", 4)], false).unwrap();
+        s.commit().unwrap();
+        assert_eq!(s.logins().unwrap().len(), 2);
     }
 
     #[test]

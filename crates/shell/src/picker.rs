@@ -60,7 +60,10 @@ impl App {
         if let Some(path) = path {
             match what {
                 Folder::Downloads => self.set_download_dir(&path),
-                Folder::Sync => self.sync.picked = path,
+                Folder::Sync => {
+                    self.sync.picked = path;
+                    self.sync.picks += 1;
+                }
             }
             self.ui_changed = true;
         }

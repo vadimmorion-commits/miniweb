@@ -3,7 +3,7 @@ use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::vault::{self, Key};
 use crate::{post, WM_VERIFIED};
-use miniweb_core::passwords::{export_csv, fits, origin, parse_csv, safe_without_click, same_account};
+use miniweb_core::passwords::{account_name, export_csv, fits, origin, parse_csv, safe_without_click, same_account};
 use miniweb_core::settings::{Autofill, Module, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
@@ -179,7 +179,7 @@ impl App {
             return;
         }
         let (Some(core), Some(password)) = (self.core_of(id), self.password(login.id)) else { return };
-        let script = vault::fill_script(site, &login.username, &password, true);
+        let script = vault::fill_script(site, account_name(&login.username), &password, true);
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())));
         unsafe {
             let _ = core.ExecuteScript(&HSTRING::from(script), &handler);
@@ -198,11 +198,15 @@ impl App {
         let username = match (&self.secrets.typed, &same_site[..]) {
             _ if !username.is_empty() => username.to_string(),
             (Some((tab, s, name)), _) if *tab == id && *s == site => name.clone(),
-            (_, [only]) => only.username.clone(),
+            (_, [only]) => account_name(&only.username).to_string(),
             _ => String::new(),
         };
         // Одна учётная запись может лежать дважды под разными именами: сверяем все.
-        let mine: Vec<&Login> = same_site.iter().filter(|l| same_account(&site, &l.username, &username)).collect();
+        let mine: Vec<&Login> = same_site.iter().filter(|l| same_account(&site, account_name(&l.username), &username)).collect();
+        // Паролей два после расхождения компьютеров, и вошли с одним из них: переспрашивать нечего.
+        if mine.iter().any(|l| account_name(&l.username) != l.username) && mine.iter().any(|l| self.password(l.id).is_some_and(|p| p == password)) {
+            return;
+        }
         let outdated = mine.iter().find(|l| match self.password(l.id) {
             Some(old) => old != password,
             // Защищённую запись без ключа не сравнить: не переспрашиваем при каждом входе.
@@ -227,7 +231,7 @@ impl App {
         self.ui_changed = true;
         match answer {
             "save" => {
-                let mut names: Vec<String> = self.secrets.logins.iter().filter(|l| l.origin == o.origin && same_account(&o.origin, &l.username, &o.username)).map(|l| l.username.clone()).collect();
+                let mut names: Vec<String> = self.secrets.logins.iter().filter(|l| l.origin == o.origin && same_account(&o.origin, account_name(&l.username), &o.username)).map(|l| l.username.clone()).collect();
                 if names.is_empty() {
                     names.push(o.username);
                 }
@@ -275,6 +279,7 @@ impl App {
         let saved = sealed.is_some_and(|s| self.storage.save_logins(&s, true).is_ok());
         self.secrets.status = if saved { format!("Сохранено под мастер-паролем для {site}") } else { "Не удалось сохранить пароль".into() };
         self.reload_logins();
+        self.sync_forget_locked();
     }
 
     /// Открывает панель и спрашивает мастер-пароль (или предлагает придумать).
@@ -364,7 +369,7 @@ impl App {
             self.flash("Не удалось расшифровать пароль");
             return;
         };
-        let script = vault::fill_script(&page, &login.username, &password, false);
+        let script = vault::fill_script(&page, account_name(&login.username), &password, false);
         let handler = ExecuteScriptCompletedHandler::create(Box::new(|_, result| {
             post(Msg::Filled(result));
             Ok(())
@@ -507,6 +512,9 @@ impl App {
             (true, false) => "Защита мастер-паролем снята".into(),
         };
         self.reload_logins();
+        if on && self.sync_forget_locked() {
+            self.secrets.status += ". Из синхронизации убраны; на других компьютерах они остались — там тоже включите защиту или смените пароль";
+        }
     }
 
     /// Показывает или копирует пароль: хозяин уже проверен.
@@ -613,10 +621,13 @@ impl App {
             }
             "pwCopy" => self.ask(After::Copy(id), self.locked(id)),
             "pwDelete" => {
-                if self.storage.delete_login(id).and_then(|()| self.storage.scrub()).is_err() {
+                let deleted = self.storage.delete_login(id);
+                self.reload_logins();
+                // Из журнала сверки пароль уходит сразу, а не при следующей сверке.
+                self.sync_note();
+                if deleted.and_then(|()| self.storage.scrub()).is_err() {
                     self.secrets.status = "Не удалось удалить".into();
                 }
-                self.reload_logins();
             }
             _ => {}
         }

@@ -22,6 +22,8 @@ pub struct Tabs {
     active: TabId,
     closed: Vec<(usize, Tab)>,
     next_id: TabId,
+    /// Сколько закрытых помнить сверх обычного: после «Закрыть остальные».
+    room: usize,
 }
 
 impl Tabs {
@@ -38,7 +40,7 @@ impl Tabs {
         }
         let active = list[active_index.min(list.len() - 1)].id;
         let closed = closed.into_iter().map(|t| (usize::MAX, t)).collect();
-        Self { list, active, closed, next_id }
+        Self { list, active, closed, next_id, room: 0 }
     }
 
     pub fn list(&self) -> &[Tab] {
@@ -123,7 +125,7 @@ impl Tabs {
         let tab = self.list.remove(i);
         if !tab.url.is_empty() && !tab.private {
             self.closed.push((i, tab));
-            if self.closed.len() > CLOSED_LIMIT {
+            if self.closed.len() > CLOSED_LIMIT.max(self.room) {
                 self.closed.remove(0);
             }
         }
@@ -133,6 +135,11 @@ impl Tabs {
             self.active = self.list[i.min(self.list.len() - 1)].id;
         }
         true
+    }
+
+    /// Закрывают сразу много вкладок: вернуть надо все, а не только последние.
+    pub fn keep_closed(&mut self, more: usize) {
+        self.room = self.closed.len() + more;
     }
 
     pub fn reopen(&mut self) -> Option<TabId> {
@@ -209,6 +216,17 @@ mod tests {
         assert!(t.is_private(id) && !t.is_private(t.list()[0].id));
         t.close(id);
         assert!(t.reopen().is_none());
+    }
+
+    #[test]
+    fn bulk_close_can_be_undone_completely() {
+        let mut t = Tabs::new(vec![], 0, vec![]);
+        let ids: Vec<TabId> = (0..40).map(|i| t.open(&i.to_string(), None, false)).collect();
+        t.keep_closed(ids.len());
+        ids.into_iter().for_each(|id| {
+            t.close(id);
+        });
+        assert_eq!(t.closed().count(), 40);
     }
 
     #[test]

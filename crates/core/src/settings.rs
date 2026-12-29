@@ -133,6 +133,20 @@ impl Settings {
         }
     }
 
+    /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
+    pub fn defaults() -> Vec<(String, String)> {
+        let d = Settings::default();
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let width = d.tabs_width.0.to_string();
+        fixed
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .chain([("tabs_width".to_string(), width)])
+            .chain(LISTS.iter().map(|l| (l.id.to_string(), Switch::On.name().to_string())))
+            .chain(MODULES.iter().map(|m| (m.0.key(), Switch::On.name().to_string())))
+            .collect()
+    }
+
     pub fn enabled(&self, module: Module) -> bool {
         self.modules[module as usize] == Switch::On
     }

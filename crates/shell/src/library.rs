@@ -163,7 +163,7 @@ impl App {
         }
     }
 
-    fn send_bookmarks(&mut self, status: Option<String>) {
+    pub(crate) fn send_bookmarks(&mut self, status: Option<String>) {
         let (Ok(list), Ok(folders)) = (self.storage.bookmarks(), self.storage.folders()) else { return };
         let items: Vec<Value> = list.iter().map(|b| json!({ "id": b.id, "url": b.url, "title": b.title, "folder": b.folder })).collect();
         let edit = self.editing.take();

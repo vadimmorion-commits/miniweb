@@ -44,7 +44,14 @@
       return
     }
     if (e.data.active !== s.active) typed = null
+    // Пока вкладку несут, обновление не должно вернуть её на старое место.
+    const at = carried ? s.tabs.findIndex((t) => t.id === carried!.id) : -1
     s = e.data
+    if (at >= 0) {
+      const from = s.tabs.findIndex((t) => t.id === carried!.id)
+      if (from >= 0) s.tabs.splice(at, 0, ...s.tabs.splice(from, 1))
+    }
+    for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
   })
   send('ready')
 
@@ -135,6 +142,8 @@
   function shift(e: PointerEvent) {
     const g = grabbed
     if (!g || e.pointerId !== g.pointer) return
+    // Отпускание кнопки потерялось: кладём, чтобы вкладка не прилипла к указателю.
+    if (e.buttons === 0) return put()
     if (!carried) {
       if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < 6) return
       // Держим за саму полосу: вкладка в списке переезжает, и захват на ней бы слетел.
