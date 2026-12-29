@@ -239,6 +239,8 @@ pub unsafe fn wire(
     // Пароли храним и подставляем только сами.
     if let Ok(s) = settings.cast::<ICoreWebView2Settings4>() {
         s.SetIsPasswordAutosaveEnabled(false)?;
+        // Адреса и телефоны из форм WebView2 тоже не копит.
+        s.SetIsGeneralAutofillEnabled(false)?;
     }
     hotkeys(ctrl, false)?;
     let mut message = 0;
@@ -310,7 +312,14 @@ pub unsafe fn wire(
         )?;
     }
     core.add_NavigationCompleted(
-        &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+        &NavigationCompletedEventHandler::create(Box::new(move |core, args| {
+            if let (Some(core), Some(args)) = (core, args) {
+                let mut ok = BOOL::default();
+                args.IsSuccess(&mut ok)?;
+                if !ok.as_bool() {
+                    send(PageEvent::Stayed(text(|p| core.Source(p))));
+                }
+            }
             send(PageEvent::Loading(false));
             Ok(())
         })),

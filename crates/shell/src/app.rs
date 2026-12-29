@@ -70,6 +70,8 @@ pub enum PageEvent {
     Content,
     Parsed,
     Url(String),
+    /// Переход не удался; вот что на самом деле открыто.
+    Stayed(String),
     Title(String),
     History(bool, bool),
     Zoom(u32),
@@ -106,6 +108,10 @@ pub enum Msg {
     PageFocused,
     ClosePanel,
     Verified(usize, isize),
+    /// Экран Windows заблокирован.
+    ScreenLocked,
+    /// Получилось ли усыпить страницу.
+    Suspended(TabId, u32, bool),
     ClearClipboard,
     /// Что ответил скрипт заполнения формы.
     Filled(String),
@@ -402,6 +408,15 @@ impl App {
             Msg::EdgeHover => self.edge_hover(),
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
+            Msg::ScreenLocked => self.lock_secrets(),
+            // Отказ: на странице что-то идёт (отправка файла, звонок), выгружать её нельзя.
+            Msg::Suspended(id, gen, false) => {
+                if let Some(v) = self.views.get_mut(&id).filter(|v| v.gen == gen && v.state == State::Sleeping) {
+                    v.state = State::Live;
+                    self.ui_changed = true;
+                }
+            }
+            Msg::Suspended(..) => {}
             Msg::Filled(result) => self.filled(&result),
             Msg::PageForm(id, gen, source, json) => {
                 if self.views.get(&id).is_some_and(|v| v.gen == gen) {
@@ -899,6 +914,12 @@ impl App {
                     self.remember_visit(&url, &title);
                 }
             }
+            PageEvent::Stayed(url) => {
+                if let Some(t) = self.tabs.get_mut(id).filter(|t| !url.is_empty() && url != "about:blank" && t.url != url) {
+                    t.url = url;
+                    self.session_changed = true;
+                }
+            }
             PageEvent::Title(title) => {
                 if let Some(t) = self.tabs.get_mut(id) {
                     t.title = title.clone();
@@ -1295,7 +1316,8 @@ impl App {
         let Some(v) = self.views.get(&id) else { return };
         let Some((_, core)) = &v.ctrl else { return };
         let gen = v.gen;
-        let js = w!("[...document.querySelectorAll('input,textarea')].some(e => !['hidden','submit','button','checkbox','radio','image','reset'].includes(e.type) && e.value !== e.defaultValue)");
+        // Редакторы писем и сообщений — не поля ввода, а редактируемые блоки: непустой тоже черновик.
+        let js = w!("[...document.querySelectorAll('input,textarea')].some(e => !['hidden','submit','button','checkbox','radio','image','reset'].includes(e.type) && e.value !== e.defaultValue) || document.designMode === 'on' || [...document.querySelectorAll('[contenteditable]:not([contenteditable=false])')].some(e => e.textContent.trim() !== '')");
         let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
             post(Msg::FormChecked(id, gen, result == "true"));
             Ok(())
@@ -1316,7 +1338,10 @@ impl App {
             let _ = ctrl.SetIsVisible(false);
             set_memory_low(core, true);
             if let Ok(c) = core.cast::<ICoreWebView2_3>() {
-                let _ = c.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                let _ = c.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(move |code, done| {
+                    post(Msg::Suspended(id, gen, code.is_ok() && done));
+                    Ok(())
+                })));
             }
         }
         v.state = State::Sleeping;

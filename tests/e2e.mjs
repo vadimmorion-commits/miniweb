@@ -24,6 +24,7 @@ const pages = {
   '/login?inner': page('Inner', '<form><input id=u autocomplete=username><input id=p type=password></form>'),
   '/ads': page('Ads', '<script src="/prebid.js"></script>'),
   '/form': page('Form', '<input id=f>'),
+  '/draft': page('Draft', '<div id=d contenteditable></div>'),
   // Скрипт против плашки YouTube на поддельной разметке.
   '/toast': page('Toast', `<script>${readFileSync(resolve(import.meta.dirname, '../crates/core/src/youtube-notice.js'), 'utf8')}</script><tp-yt-paper-toast id=t>Відео не завантажується?</tp-yt-paper-toast><tp-yt-paper-toast id=o>Додано в чергу</tp-yt-paper-toast>`),
   '/cosmetic': page('Cosmetic', '<div id=a class=ad-box>реклама</div><div id=b class=my-generic>реклама</div><div id=c>текст</div><script src="/my-block.js"></script>'),
@@ -380,6 +381,14 @@ try {
 
   await pw({ cmd: 'pwImport', text: `url,username,password\n${base}/login,me,old-password\n` })
   check('импорт не затирает имеющийся пароль', await until(async () => (await status()).includes('С другим паролем уже есть: 1')), await status())
+  // Страница чужого сайта подменяет разбор массивов и ловит всё, что через него проходит.
+  const fill = readFileSync(resolve(import.meta.dirname, '../crates/shell/src/fill.js'), 'utf8')
+  const spy = await evaluate(await site('/boxed'), `(() => { const seen = [], real = Array.prototype[Symbol.iterator]
+    Array.prototype[Symbol.iterator] = function () { seen.push(...Array.from({ length: this.length }, (_, i) => String(this[i]))); return real.call(this) }
+    const answer = (${fill.replace(/^\s*\/\/.*$/gm, '')})({ origin: 'https://bank.test', username: 'u', password: 'leak-me', auto: false })
+    Array.prototype[Symbol.iterator] = real
+    return answer + ':' + seen.includes('leak-me') })()`)
+  check('скрипт заполнения не отдаёт пароль чужой странице', spy === 'origin:false', `${spy}`)
   const home = await inUi('location.href.length')
   await inSide(`location.href = 'data:text/html,<b>чужое</b>'`)
   await sleep(500)
@@ -408,7 +417,7 @@ try {
   const signIn = async (user, password) => evaluate(await other2(), `(() => { u.value = '${user}'; p.value = '${password}'; document.querySelector('form').requestSubmit() })()`)
   await open2()
   await signIn('kate', 'pass-one')
-  check('после входа предлагается сохранить', await until(async () => (await offer()) === 'Сохранить пароль kate?'), await offer())
+  check('после входа предлагается сохранить', await until(async () => (await offer()) === `Сохранить пароль kate на http://localhost:${port}?`), await offer())
   await inUi(`document.querySelector('.offer .yes').click()`)
   check('сохранено: ключ на сайте', await until(async () => (await keys()) === '🔑 1' && (await offer()) === ''), await keys())
   await open2()
@@ -420,7 +429,7 @@ try {
   await sleep(800)
   check('тот же пароль заново не предлагается', (await offer()) === '')
   await signIn('kate', 'pass-two')
-  check('новый пароль предлагается обновить', await until(async () => (await offer()) === 'Обновить пароль kate?'), await offer())
+  check('новый пароль предлагается обновить', await until(async () => (await offer()) === `Обновить пароль kate на http://localhost:${port}?`), await offer())
   await inUi(`document.querySelector('.offer .later').click()`)
   await send('panel', { kind: 'passwords' })
   await choose('#pw-autofill', 'off')
@@ -565,6 +574,11 @@ try {
   await send('navigate', { text: `${base}/form` })
   await until(async () => !!(await site('/form')))
   await until(async () => (await evaluate(await site('/form'), `(document.getElementById('f') ?? {}).value = 'набрано'`)) === 'набрано')
+  // Набранное в редактируемом блоке (как письмо в почте) — тоже черновик.
+  await send('new')
+  await send('navigate', { text: `${base}/draft` })
+  await until(async () => !!(await site('/draft')))
+  await until(async () => (await evaluate(await site('/draft'), `(document.getElementById('d') ?? {}).textContent = 'письмо'`)) === 'письмо')
   await send('new')
   await send('navigate', { text: `${base}/a` })
   await until(async () => !!(await site('/a')))
@@ -572,6 +586,7 @@ try {
   check('уснувшая потом выгружается', await until(async () => !(await site('/b')) && !!(await site('/a')), 60000))
   await sleep(12000)
   check('с набранным в форме не выгружается', !!(await site('/form')))
+  check('с черновиком в редакторе не выгружается', !!(await site('/draft')))
   await send('activate', { id: 1 })
   check('выгруженная восстанавливается', await until(async () => (await activeTitle()) === 'A'))
   await send('window', { action: 'close' })

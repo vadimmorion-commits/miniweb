@@ -53,10 +53,22 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 pub fn seal_master(password: &str) -> Option<String> {
     let mut salt = [0u8; 16];
     unsafe { BCryptGenRandom(None, &mut salt, BCRYPT_USE_SYSTEM_PREFERRED_RNG).ok().ok()? };
-    Some(format!("{}:{}", hex(&salt), hex(&derive(password, &salt)?)))
+    seal(&format!("{}:{}", hex(&salt), hex(&derive(password, &salt)?)))
+}
+
+/// Отпечаток хранится под DPAPI: по одной копии файла базы пароль не подобрать.
+pub fn seal(verifier: &str) -> Option<String> {
+    Some(format!("v2:{}", hex(&protect(verifier, None)?)))
 }
 
 pub fn check_master(stored: &str, password: &str) -> bool {
+    // Старая запись без DPAPI начинается сразу с соли.
+    let opened = stored.strip_prefix("v2:").map(|s| unprotect(&unhex(s)?, None));
+    let stored = match &opened {
+        Some(Some(text)) => text.as_str(),
+        Some(None) => return false,
+        None => stored,
+    };
     let check = || Some(derive(password, &unhex(stored.split_once(':')?.0)?)?.to_vec() == unhex(stored.split_once(':')?.1)?);
     check() == Some(true)
 }
@@ -83,8 +95,16 @@ pub fn master_key(password: &str, salt: &str) -> Option<Key> {
     derive(password, &unhex(salt)?)
 }
 
-/// Окно Windows Hello. Ответ приходит сообщением `message`: номер запроса и 1, если это хозяин.
-/// `false`: спросить нельзя.
+/// Ответы на вопрос «это хозяин?».
+pub const CANCELED: isize = 0;
+pub const OWNER: isize = 1;
+/// Windows Hello на компьютере нет или он не настроен.
+pub const NO_HELLO: isize = 2;
+/// Hello есть, но не подтвердил: исчерпаны попытки, занят, ошибка.
+pub const DENIED: isize = 3;
+
+/// Окно Windows Hello. Ответ приходит сообщением `message`: номер запроса и ответ из списка выше.
+/// `false`: спросить не удалось.
 pub fn verify(hwnd: HWND, message: u32, serial: usize) -> bool {
     let ask = || -> windows::core::Result<()> {
         let interop = factory::<UserConsentVerifier, IUserConsentVerifierInterop>()?;
@@ -93,9 +113,10 @@ pub fn verify(hwnd: HWND, message: u32, serial: usize) -> bool {
         let target = hwnd.0 as isize;
         op.when(move |result| {
             let answer = match result {
-                Ok(UserConsentVerificationResult::Verified) => 1,
-                Ok(UserConsentVerificationResult::Canceled) => 0,
-                _ => 2,
+                Ok(UserConsentVerificationResult::Verified) => OWNER,
+                Ok(UserConsentVerificationResult::Canceled) => CANCELED,
+                Ok(UserConsentVerificationResult::DeviceNotPresent | UserConsentVerificationResult::NotConfiguredForUser | UserConsentVerificationResult::DisabledByPolicy) => NO_HELLO,
+                _ => DENIED,
             };
             unsafe {
                 let _ = PostMessageW(Some(HWND(target as _)), message, WPARAM(serial), LPARAM(answer));
@@ -152,5 +173,5 @@ pub fn clear(hwnd: HWND, number: u32) -> bool {
 /// Скрипт заполнения для главной рамки. Сайт проверяется ещё раз уже внутри страницы.
 /// `auto`: без действия пользователя, поэтому набранное не трогаем.
 pub fn fill_script(origin: &str, username: &str, password: &str, auto: bool) -> String {
-    format!("{}({})", include_str!("fill.js"), serde_json::json!([origin, username, password, auto]))
+    format!("{}({})", include_str!("fill.js"), serde_json::json!({ "origin": origin, "username": username, "password": password, "auto": auto }))
 }

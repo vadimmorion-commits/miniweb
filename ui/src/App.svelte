@@ -170,7 +170,7 @@
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
   {#if s.offer}
     <span class="offer" title={`${s.offer.username || 'без имени'} на ${s.offer.site}`}>
-      <span>{s.offer.update ? 'Обновить пароль' : 'Сохранить пароль'} {s.offer.username || s.offer.site}?</span>
+      <span>{s.offer.update ? 'Обновить пароль' : 'Сохранить пароль'} {s.offer.username} на {s.offer.site}?</span>
       <button class="yes" onclick={() => send('offer', { answer: 'save' })}>Да</button>
       <button class="never" title="Больше не спрашивать на этом сайте" onclick={() => send('offer', { answer: 'never' })}>Никогда</button>
       <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}>✕</button>
@@ -383,7 +383,7 @@
     border-radius: var(--radius);
   }
   .offer > span {
-    max-width: 260px;
+    max-width: 360px;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

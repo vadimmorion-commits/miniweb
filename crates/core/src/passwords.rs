@@ -28,6 +28,17 @@ pub fn fits(saved: &str, page: &str) -> bool {
     saved == page || saved.strip_prefix("http://").is_some_and(|rest| page.strip_prefix("https://") == Some(rest))
 }
 
+/// Можно ли подставить пароль без нажатия: по http чужой Wi-Fi подделает страницу,
+/// поэтому без шифрования — только свой компьютер и домашняя сеть.
+pub fn safe_without_click(origin: &str) -> bool {
+    if origin.starts_with("https://") {
+        return true;
+    }
+    let Some(host) = crate::address::host_of(origin) else { return false };
+    let local = |ip: std::net::Ipv4Addr| ip.is_loopback() || ip.is_private();
+    host == "localhost" || host == "[::1]" || host.ends_with(".localhost") || host.ends_with(".local") || host.parse().is_ok_and(local)
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Imported {
     pub origin: String,
@@ -101,6 +112,16 @@ pub fn same_account(origin: &str, a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_http_is_not_filled_by_itself() {
+        for ok in ["https://bank.test", "http://localhost:8080", "http://127.0.0.1", "http://192.168.1.1", "http://router.local"] {
+            assert!(safe_without_click(ok), "{ok}");
+        }
+        for no in ["http://bank.test", "http://8.8.8.8", "http://192.168.1.1.evil.test"] {
+            assert!(!safe_without_click(no), "{no}");
+        }
+    }
 
     #[test]
     fn google_name_with_and_without_domain_is_one_account() {

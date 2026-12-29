@@ -1,6 +1,9 @@
-(([origin, username, password, auto]) => {
+((data) => {
+  // Сайт сверяется раньше всего остального: пока не сверен, пароль не должен проходить ни через что,
+  // что страница может подменить (разбор массива, методы, сеттеры). Поэтому объект и только его поля.
   // self.origin у изолированной страницы (CSP sandbox) равен "null", хотя адрес тот же.
-  if (location.origin !== origin || self.origin !== origin) return 'origin'
+  if (location.origin !== data.origin || self.origin !== data.origin) return 'origin'
+  const { username, password, auto } = data
   const visible = (e) => !e.disabled && !e.readOnly && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
   const set = (e, value) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(e, value)

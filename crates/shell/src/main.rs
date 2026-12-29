@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Gdi::{CreateSolidBrush, DeleteObject, FillRect, Sc
 use windows::Win32::System::Com::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -155,6 +156,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     match msg {
         WM_WAKE => drain(),
         WM_VERIFIED => post(Msg::Verified(w.0, l.0)),
+        WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_LOCK => post(Msg::ScreenLocked),
         WM_NCCALCSIZE if w.0 != 0 && FRAMELESS.get() => return client_area(hwnd, w, l),
         WM_NCHITTEST => return hit_test(hwnd, w, l),
         WM_ERASEBKGND => {
@@ -293,6 +295,8 @@ fn main() {
         let Ok(main) = CreateWindowExW(if args.hidden { WS_EX_NOACTIVATE } else { Default::default() }, &class, w!("miniweb"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, None, None, Some(instance), None) else {
             fatal("Не удалось создать окно")
         };
+        // Чтобы узнать о блокировке экрана: тогда забываем мастер-пароль.
+        let _ = WTSRegisterSessionNotification(main, NOTIFY_FOR_THIS_SESSION);
         MAIN.set(main.0 as isize);
         let app = match App::new(main, args.data_dir, args.url, args.hidden, args.timers) {
             Ok(app) => app,

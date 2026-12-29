@@ -3,7 +3,7 @@ use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::vault::{self, Key};
 use crate::{post, WM_VERIFIED};
-use miniweb_core::passwords::{same_account, fits, origin, parse_csv};
+use miniweb_core::passwords::{fits, origin, parse_csv, safe_without_click, same_account};
 use miniweb_core::settings::{Autofill, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
@@ -165,8 +165,8 @@ impl App {
         };
         let mut fitting = self.secrets.logins.iter().filter(|l| fits(&l.origin, site));
         let (true, Some(login), None) = (enabled, fitting.next(), fitting.next()) else { return };
-        // Защищённые мастер-паролем сами не подставляются никогда.
-        if login.locked {
+        // Защищённые мастер-паролем сами не подставляются никогда, и на незашифрованных сайтах тоже.
+        if login.locked || !safe_without_click(site) {
             return;
         }
         let (Some(core), Some(password)) = (self.core_of(id), self.password(login.id)) else { return };
@@ -404,12 +404,14 @@ impl App {
         let serial = self.secrets.serial;
         self.secrets.waiting = Some((serial, after));
         // Скрытому окну проверок спрашивать некого: показа и копирования там нет.
-        if self.hidden || !vault::verify(self.main, WM_VERIFIED, serial) {
-            self.verified(serial, 2);
+        if self.hidden {
+            self.verified(serial, vault::NO_HELLO);
+        } else if !vault::verify(self.main, WM_VERIFIED, serial) {
+            self.verified(serial, vault::DENIED);
         }
     }
 
-    /// Ответ Windows Hello: 1 — хозяин, 0 — отмена, иначе проверить нельзя.
+    /// Ответ Windows Hello (см. `vault`).
     pub(crate) fn verified(&mut self, serial: usize, answer: isize) {
         if !self.secrets.waiting.as_ref().is_some_and(|(s, _)| *s == serial) {
             return;
@@ -417,10 +419,11 @@ impl App {
         let Some((_, after)) = self.secrets.waiting.take() else { return };
         self.ui_changed = true;
         match answer {
-            1 => self.open(after),
-            0 => self.secrets.status = "Отменено".into(),
+            vault::OWNER => self.open(after),
+            vault::CANCELED => self.secrets.status = "Отменено".into(),
             // Windows Hello на компьютере не настроен: предлагаем мастер-пароль.
-            _ => self.secrets.pending = Some(after),
+            vault::NO_HELLO => self.secrets.pending = Some(after),
+            _ => self.secrets.status = "Windows Hello не подтвердил. Попробуйте позже".into(),
         }
     }
 
@@ -434,6 +437,12 @@ impl App {
             Some(stored) if !vault::check_master(&stored, password) => {
                 self.secrets.status = "Неверный мастер-пароль".into();
                 return;
+            }
+            // Запись прежнего вида заодно прячем под DPAPI.
+            Some(stored) if !stored.starts_with("v2:") => {
+                if let Some(sealed) = vault::seal(&stored) {
+                    let _ = self.storage.set_setting(MASTER, &sealed);
+                }
             }
             Some(_) => {}
             None if password.chars().count() < MASTER_MIN => {
@@ -562,13 +571,20 @@ impl App {
             }
             "pwCopy" => self.ask(After::Copy(id), self.locked(id)),
             "pwDelete" => {
-                if self.storage.delete_login(id).is_err() {
+                if self.storage.delete_login(id).and_then(|()| self.storage.scrub()).is_err() {
                     self.secrets.status = "Не удалось удалить".into();
                 }
                 self.reload_logins();
             }
             _ => {}
         }
+    }
+
+    /// Экран Windows заблокирован: мастер-пароль спросим заново.
+    pub(crate) fn lock_secrets(&mut self) {
+        self.secrets.key = None;
+        self.secrets.dismiss();
+        self.ui_changed = true;
     }
 
     pub(crate) fn load_logins(&mut self) {
