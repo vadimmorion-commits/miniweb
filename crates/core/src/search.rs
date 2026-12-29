@@ -40,6 +40,14 @@ impl Item {
         let address = url.split_once("://").map_or(url, |(_, rest)| rest);
         Self { kind, title: title.into(), url: url.into(), id, visits, name: plain(title), address: plain(address) }
     }
+
+    /// Избранное находится и по меткам.
+    pub fn tagged(mut self, tags: &str) -> Self {
+        if !tags.is_empty() {
+            self.name = format!("{} {}", self.name, plain(tags));
+        }
+        self
+    }
 }
 
 const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";

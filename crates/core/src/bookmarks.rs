@@ -6,6 +6,20 @@ pub struct Imported {
     pub title: String,
     /// Путь папок через «/»; пусто — без папки.
     pub folder: String,
+    /// Метки через запятую.
+    pub tags: String,
+}
+
+/// Метки в одном виде: через «, », без пустых и повторов (большие и маленькие буквы не различаются).
+pub fn tidy_tags(tags: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags.split(',') {
+        let tag: String = tag.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(40).collect();
+        if !tag.is_empty() && !out.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+            out.push(tag);
+        }
+    }
+    out.join(", ")
 }
 
 fn unescape(s: &str) -> String {
@@ -46,12 +60,12 @@ fn escape(s: &str) -> String {
 }
 
 /// HTML, который принимают Chrome, Edge и Firefox. `list` — по порядку папок.
-pub fn export<'a>(list: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -> String {
-    let mut sorted: Vec<(Vec<&str>, &str, &str)> = list.into_iter().map(|(url, title, folder)| (folder.split('/').filter(|p| !p.is_empty()).collect(), url, title)).collect();
+pub fn export<'a>(list: impl IntoIterator<Item = (&'a str, &'a str, &'a str, &'a str)>) -> String {
+    let mut sorted: Vec<(Vec<&str>, &str, &str, &str)> = list.into_iter().map(|(url, title, folder, tags)| (folder.split('/').filter(|p| !p.is_empty()).collect(), url, title, tags)).collect();
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = String::from("<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n");
     let mut open: Vec<&str> = Vec::new();
-    for (folder, url, title) in &sorted {
+    for (folder, url, title, tags) in &sorted {
         let common = open.iter().zip(folder).take_while(|(a, b)| a == b).count();
         for _ in common..open.len() {
             out.push_str("</DL><p>\n");
@@ -61,7 +75,9 @@ pub fn export<'a>(list: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>) -
             out.push_str(&format!("<DT><H3>{}</H3>\n<DL><p>\n", escape(name)));
             open.push(name);
         }
-        out.push_str(&format!("<DT><A HREF=\"{}\">{}</A>\n", escape(url), escape(title)));
+        // Так метки пишет и читает Firefox.
+        let tags = if tags.is_empty() { String::new() } else { format!(" TAGS=\"{}\"", escape(&tags.replace(", ", ","))) };
+        out.push_str(&format!("<DT><A HREF=\"{}\"{tags}>{}</A>\n", escape(url), escape(title)));
     }
     for _ in 0..=open.len() {
         out.push_str("</DL><p>\n");
@@ -88,7 +104,8 @@ pub fn parse(html: &str) -> Vec<Imported> {
                 let url = attribute(tag, "href").map(unescape).unwrap_or_default();
                 if url.starts_with("https://") || url.starts_with("http://") {
                     let path: Vec<&str> = folders.iter().filter(|f| !f.is_empty()).map(String::as_str).collect();
-                    out.push(Imported { url, title: unescape(text), folder: path.join("/") });
+                    let tags = tidy_tags(&attribute(tag, "tags").map(unescape).unwrap_or_default());
+                    out.push(Imported { url, title: unescape(text), folder: path.join("/"), tags });
                 }
             }
             _ => {}
@@ -103,9 +120,9 @@ mod tests {
 
     #[test]
     fn exported_file_reads_back() {
-        let list = [("https://b.test/?a=1&b=2", "Б <2>", "x/y"), ("https://a.test/", "А", ""), ("https://c.test/", "В", "x")];
+        let list = [("https://b.test/?a=1&b=2", "Б <2>", "x/y", "раз, два"), ("https://a.test/", "А", "", ""), ("https://c.test/", "В", "x", "<\"три\">")];
         let back = parse(&export(list));
-        let got: Vec<(&str, &str, &str)> = back.iter().map(|i| (i.url.as_str(), i.title.as_str(), i.folder.as_str())).collect();
+        let got: Vec<(&str, &str, &str, &str)> = back.iter().map(|i| (i.url.as_str(), i.title.as_str(), i.folder.as_str(), i.tags.as_str())).collect();
         assert_eq!(got, [list[1], list[2], list[0]]);
     }
 
@@ -118,7 +135,7 @@ mod tests {
             </DL><p>
             <DT><a href="http://b.test/">B</a>
         </DL>"#;
-        let item = |url: &str, title: &str, folder: &str| Imported { url: url.into(), title: title.into(), folder: folder.into() };
+        let item = |url: &str, title: &str, folder: &str| Imported { url: url.into(), title: title.into(), folder: folder.into(), tags: String::new() };
         assert_eq!(parse(html), [item("https://a.test/?x=1&y=2", "Тест <1> 'q'", "Работа/A∕B"), item("http://b.test/", "B", "")]);
     }
 }

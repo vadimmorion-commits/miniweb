@@ -35,6 +35,8 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE pages (url TEXT PRIMARY KEY, title TEXT NOT NULL, visits INTEGER NOT NULL, time INTEGER NOT NULL);
     CREATE INDEX pages_time ON pages (time);
     INSERT INTO pages SELECT url, title, count(*), max(time) FROM visits GROUP BY url;
+", "
+    ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '';
 "];
 
 /// Запись без пароля.

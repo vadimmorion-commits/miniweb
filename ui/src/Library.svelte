@@ -5,7 +5,7 @@
   let { panel }: { panel: 'search' | 'bookmarks' | 'history' | 'downloads' } = $props()
 
   type Found = { kind: 'tab' | 'bookmark' | 'history' | 'command'; title: string; url: string; id: number }
-  type Mark = { id: number; url: string; title: string; folder: string }
+  type Mark = { id: number; url: string; title: string; folder: string; tags: string }
   type Visit = { url: string; title: string; time: number }
   type Load = { id: number; name: string | null; from: string | null; time: number; size: number; total: number; state: string; exists: boolean; open: boolean }
 
@@ -18,6 +18,15 @@
   let picked = $state(0)
   let edited: (Mark & { fresh: string }) | null = $state(null)
   let folderNames: string[] = $state([])
+  // Метки: выбранная оставляет только отмеченные ею ссылки.
+  let tag = $state('')
+  const split = (tags: string) => tags.split(',').map((t) => t.trim()).filter(Boolean)
+  const has = (tags: string, one: string) => split(tags).some((t) => t.toLowerCase() === one.toLowerCase())
+  let tagNames = $derived([...new Map(marks.flatMap((m) => split(m.tags)).map((t) => [t.toLowerCase(), t])).values()].sort((a, b) => a.localeCompare(b, 'ru')))
+  function toggle(one: string) {
+    if (!edited) return
+    edited.tags = (has(edited.tags, one) ? split(edited.tags).filter((t) => t.toLowerCase() !== one.toLowerCase()) : [...split(edited.tags), one]).join(', ')
+  }
   let newFolder = $state('')
   // Вопрос перед любым удалением.
   let confirm: { text: string; run: () => void } | null = $state(null)
@@ -86,9 +95,11 @@
   // Последняя строка поиска всегда ведёт в интернет или по набранному адресу.
   let rows: Found[] = $derived(query.trim() ? [...results, { kind: 'history', title: `Открыть или искать: ${query}`, url: query, id: -1 }] : results)
 
-  let shown = $derived(marks.filter((m) => !query || `${m.title} ${m.url} ${m.folder}`.toLowerCase().includes(query.toLowerCase())))
+  // Метка, которую сняли с последней ссылки, перестаёт и отбирать.
+  let only = $derived(tagNames.includes(tag) ? tag : '')
+  let shown = $derived(marks.filter((m) => (!only || has(m.tags, only)) && (!query || `${m.title} ${m.url} ${m.folder} ${m.tags}`.toLowerCase().includes(query.toLowerCase()))))
   // Пустые папки видны, пока ничего не ищем.
-  let folders = $derived([...new Set([...(query ? [] : ['', ...folderNames]), ...shown.map((m) => m.folder)])].sort())
+  let folders = $derived([...new Set([...(query || only ? [] : ['', ...folderNames]), ...shown.map((m) => m.folder)])].sort())
 
   function ask() {
     picked = 0
@@ -142,7 +153,7 @@
 
   function save(e: SubmitEvent) {
     e.preventDefault()
-    if (edited) send('libEdit', { id: edited.id, title: edited.title, folder: edited.fresh.trim() || edited.folder })
+    if (edited) send('libEdit', { id: edited.id, title: edited.title, folder: edited.fresh.trim() || edited.folder, tags: edited.tags })
     edited = null
   }
 
@@ -187,6 +198,12 @@
         </select>
       </label>
       <label>или новая папка<input class="query" id="mark-folder" placeholder="Например, Работа/Отчёты" bind:value={edited.fresh} /></label>
+      <label>Метки через запятую<input class="query" id="mark-tags" placeholder="Например, срочно, почитать" bind:value={edited.tags} /></label>
+      {#if tagNames.length}
+        <div class="tags">
+          {#each tagNames as t (t)}<button type="button" class:on={has(edited.tags, t)} aria-pressed={has(edited.tags, t)} onclick={() => toggle(t)}>{t}</button>{/each}
+        </div>
+      {/if}
       <button class="wide" id="mark-save">Сохранить</button>
       <button class="wide" type="button" id="mark-remove" onclick={() => { const m = edited!; confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => (send('libDelete', { id: m.id }), (edited = null)) } }}>Удалить из избранного</button>
       <button class="wide" type="button" onclick={() => (edited = null)}>Закрыть</button>
@@ -236,18 +253,23 @@
       <button class="wide" id="similar-close" onclick={() => (similar = null)}>Закрыть</button>
     </div>
   {/if}
+  {#if tagNames.length}
+    <div class="tags" id="tag-filter" title="Показать только отмеченные этой меткой">
+      {#each tagNames as t (t)}<button class:on={only === t} aria-pressed={only === t} onclick={() => (tag = only === t ? '' : t)}>{t}</button>{/each}
+    </div>
+  {/if}
   {#if !marks.length}<p>Пока пусто. Звёздочка в адресной строке или Ctrl+D добавляет страницу.</p>{/if}
   {#each folders as folder (folder)}
     {@const inside = shown.filter((m) => m.folder === folder)}
-    <details open={!folder || !!query} data-folder={folder} class:over={drag?.moved && drag.over === folder}>
+    <details open={!folder || !!query || !!only} data-folder={folder} class:over={drag?.moved && drag.over === folder}>
       <summary>{folder || 'Без папки'} <small>({inside.length})</small></summary>
       {#if folder}<button class="wide here" onclick={() => send('libHere', { folder })}>+ открытую страницу сюда</button>{/if}
       {#if folder && !inside.length && !query}<button class="wide drop" onclick={() => (confirm = { text: `Удалить пустую папку «${folder}»?`, run: () => send('libFolderDelete', { folder }) })}>Удалить папку</button>{/if}
       <ul>
         {#each inside as m (m.id)}
           <li class="mark">
-            <button class="row" title={m.url} onpointerdown={(e) => grab(e, m)} onclick={(e) => dragged || pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}</span></button>
-            <button class="act edit" title="Название и папка" onclick={() => (edited = { ...m, fresh: '' })}>✎</button>
+            <button class="row" title={m.url} onpointerdown={(e) => grab(e, m)} onclick={(e) => dragged || pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}{#if m.tags}<small>{m.tags}</small>{/if}</span></button>
+            <button class="act edit" title="Название, папка и метки" onclick={() => (edited = { ...m, fresh: '' })}>✎</button>
             <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
           </li>
         {/each}
@@ -400,6 +422,22 @@
     display: flex;
     align-items: center;
     gap: 4px;
+  }
+  .tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 6px 0;
+  }
+  .tags button {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1px 9px;
+  }
+  .tags .on {
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--surface);
   }
   .new .act {
     margin-top: 4px;

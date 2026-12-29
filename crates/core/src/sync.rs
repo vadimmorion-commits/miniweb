@@ -214,7 +214,10 @@ impl Storage {
     pub fn sync_snapshot(&self) -> Result<BTreeMap<String, String>> {
         let mut out = BTreeMap::new();
         for b in self.bookmarks()? {
-            out.insert(format!("b\t{}", b.url), serde_json::json!([b.title, b.folder]).to_string());
+            // Без меток запись та же, что раньше: чтобы не переписывать всё избранное.
+            let mut value = vec![b.title, b.folder];
+            value.extend(Some(b.tags).filter(|t| !t.is_empty()));
+            out.insert(format!("b\t{}", b.url), serde_json::json!(value).to_string());
         }
         for folder in self.folders()? {
             out.insert(format!("f\t{folder}"), String::new());
@@ -239,8 +242,13 @@ impl Storage {
         match (key.split_once('\t'), value) {
             (Some(("b", url)), Some(value)) => {
                 // Непонятное значение ссылку не меняет.
-                let Ok((title, folder)) = serde_json::from_str::<(String, String)>(value) else { return Ok(()) };
-                self.put_bookmark(url, &title, &folder, now)
+                let fields = serde_json::from_str::<Vec<String>>(value).unwrap_or_default();
+                let (title, folder, tags) = match fields.as_slice() {
+                    [title, folder] => (title, folder, ""),
+                    [title, folder, tags] => (title, folder, tags.as_str()),
+                    _ => return Ok(()),
+                };
+                self.put_bookmark(url, title, folder, tags, now)
             }
             (Some(("b", url)), None) => self.bookmarked(url)?.map_or(Ok(()), |id| self.delete_bookmark(id)),
             (Some(("f", folder)), Some(_)) => self.add_folder(folder),
@@ -397,7 +405,7 @@ mod tests {
     #[test]
     fn bookmarks_travel_between_databases() {
         let (one, two) = (Storage::in_memory().unwrap(), Storage::in_memory().unwrap());
-        one.put_bookmark("https://a.test/", "А", "x/y", 1).unwrap();
+        one.put_bookmark("https://a.test/", "А", "x/y", "метка, ещё", 1).unwrap();
         one.set_setting("theme", "dark").unwrap();
         one.set_setting("sync_key", "секрет").unwrap();
         let snapshot = one.sync_snapshot().unwrap();
@@ -405,7 +413,8 @@ mod tests {
         for (k, v) in &snapshot {
             two.apply_bookmark_change(k, Some(v), 2).unwrap();
         }
-        assert_eq!(two.bookmarks().unwrap()[0].folder, "x/y");
+        assert_eq!((two.bookmarks().unwrap()[0].folder.as_str(), two.bookmarks().unwrap()[0].tags.as_str()), ("x/y", "метка, ещё"));
+        assert_eq!(two.sync_snapshot().unwrap().get("b\thttps://a.test/"), snapshot.get("b\thttps://a.test/"));
         two.apply_bookmark_change("b\thttps://a.test/", None, 3).unwrap();
         assert!(two.bookmarks().unwrap().is_empty());
     }

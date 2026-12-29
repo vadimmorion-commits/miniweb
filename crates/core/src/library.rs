@@ -1,5 +1,5 @@
 //! Избранное, история и загрузки в той же базе. Время — секунды с 1970 года.
-use crate::bookmarks::Imported;
+use crate::bookmarks::{tidy_tags, Imported};
 use crate::sorting::Move;
 use crate::storage::Storage;
 use rusqlite::{params, OptionalExtension, Result};
@@ -13,6 +13,8 @@ pub struct Bookmark {
     pub url: String,
     pub title: String,
     pub folder: String,
+    /// Метки через «, ».
+    pub tags: String,
 }
 
 #[derive(Debug)]
@@ -119,8 +121,8 @@ impl Storage {
     }
 
     pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
-        let mut q = self.db.prepare("SELECT id, url, title, folder FROM bookmarks ORDER BY folder, added, id")?;
-        let rows = q.query_map([], |r| Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)? }))?;
+        let mut q = self.db.prepare("SELECT id, url, title, folder, tags FROM bookmarks ORDER BY folder, added, id")?;
+        let rows = q.query_map([], |r| Ok(Bookmark { id: r.get(0)?, url: r.get(1)?, title: r.get(2)?, folder: r.get(3)?, tags: r.get(4)? }))?;
         rows.collect()
     }
 
@@ -133,23 +135,23 @@ impl Storage {
         let tx = self.db.transaction()?;
         let mut added = 0;
         for b in list {
-            added += tx.execute("INSERT OR IGNORE INTO bookmarks (url, title, folder, added) VALUES (?1, ?2, ?3, ?4)", params![b.url, b.title, b.folder, now])?;
+            added += tx.execute("INSERT OR IGNORE INTO bookmarks (url, title, folder, added, tags) VALUES (?1, ?2, ?3, ?4, ?5)", params![b.url, b.title, b.folder, now, tidy_tags(&b.tags)])?;
         }
         tx.commit()?;
         Ok(added)
     }
 
-    /// Заводит ссылку или меняет у имеющейся название и папку.
-    pub fn put_bookmark(&self, url: &str, title: &str, folder: &str, now: i64) -> Result<()> {
+    /// Заводит ссылку или меняет у имеющейся название, папку и метки.
+    pub fn put_bookmark(&self, url: &str, title: &str, folder: &str, tags: &str, now: i64) -> Result<()> {
         self.db.execute(
-            "INSERT INTO bookmarks (url, title, folder, added) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (url) DO UPDATE SET title = ?2, folder = ?3",
-            params![url, title, clean(folder), now],
+            "INSERT INTO bookmarks (url, title, folder, added, tags) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (url) DO UPDATE SET title = ?2, folder = ?3, tags = ?5",
+            params![url, title, clean(folder), now, tidy_tags(tags)],
         )?;
         self.add_folder(folder)
     }
 
-    pub fn edit_bookmark(&self, id: i64, title: &str, folder: &str) -> Result<()> {
-        self.db.execute("UPDATE bookmarks SET title = ?2 WHERE id = ?1", params![id, title.trim()])?;
+    pub fn edit_bookmark(&self, id: i64, title: &str, folder: &str, tags: &str) -> Result<()> {
+        self.db.execute("UPDATE bookmarks SET title = ?2, tags = ?3 WHERE id = ?1", params![id, title.trim(), tidy_tags(tags)])?;
         self.move_bookmark(id, folder)
     }
 
@@ -283,7 +285,7 @@ mod tests {
     #[test]
     fn sorting_can_be_undone() {
         let mut s = Storage::in_memory().unwrap();
-        let one = |url: &str| Imported { url: url.into(), title: String::new(), folder: String::new() };
+        let one = |url: &str| Imported { url: url.into(), title: String::new(), folder: String::new(), tags: String::new() };
         s.add_bookmarks(&[one("https://github.com/a"), one("https://github.com/b")], 1).unwrap();
         let moves = crate::sorting::propose(&s.bookmarks().unwrap(), false);
         assert_eq!(s.sort_bookmarks(&moves).unwrap(), 2);
@@ -301,11 +303,11 @@ mod tests {
     #[test]
     fn bookmarks_are_not_duplicated() {
         let mut s = Storage::in_memory().unwrap();
-        let one = |title: &str| Imported { url: "https://a.test".into(), title: title.into(), folder: "x".into() };
+        let one = |title: &str| Imported { url: "https://a.test".into(), title: title.into(), folder: "x".into(), tags: String::new() };
         assert_eq!(s.add_bookmarks(&[one("A"), one("B")], 1).unwrap(), 1);
         let id = s.bookmarked("https://a.test").unwrap().unwrap();
-        s.edit_bookmark(id, " Новое ", "/ y // z /").unwrap();
-        assert_eq!(s.bookmarks().unwrap(), [Bookmark { id, url: "https://a.test".into(), title: "Новое".into(), folder: "y/z".into() }]);
+        s.edit_bookmark(id, " Новое ", "/ y // z /", " Работа ,, срочно, работа").unwrap();
+        assert_eq!(s.bookmarks().unwrap(), [Bookmark { id, url: "https://a.test".into(), title: "Новое".into(), folder: "y/z".into(), tags: "Работа, срочно".into() }]);
         s.add_folder("пустая").unwrap();
         s.delete_folder("y/z").unwrap();
         assert_eq!(s.folders().unwrap(), ["y/z", "пустая"]);

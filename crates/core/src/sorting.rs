@@ -112,7 +112,7 @@ mod tests {
     use super::*;
 
     fn mark(id: i64, url: &str, title: &str, folder: &str) -> Bookmark {
-        Bookmark { id, url: url.into(), title: title.into(), folder: folder.into() }
+        Bookmark { id, url: url.into(), title: title.into(), folder: folder.into(), tags: String::new() }
     }
 
     #[test]

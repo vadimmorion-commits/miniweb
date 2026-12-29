@@ -141,7 +141,7 @@ impl App {
     fn keep_page(&mut self, folder: Option<&str>) -> Option<i64> {
         let (url, title) = self.current_page()?;
         if self.storage.bookmarked(&url).ok()?.is_none() {
-            self.storage.add_bookmarks(&[Imported { url: url.clone(), title, folder: String::new() }], now()).ok()?;
+            self.storage.add_bookmarks(&[Imported { url: url.clone(), title, folder: String::new(), tags: String::new() }], now()).ok()?;
         }
         let id = self.storage.bookmarked(&url).ok()??;
         if let Some(folder) = folder {
@@ -165,7 +165,7 @@ impl App {
 
     pub(crate) fn send_bookmarks(&mut self, status: Option<String>) {
         let (Ok(list), Ok(folders)) = (self.storage.bookmarks(), self.storage.folders()) else { return };
-        let items: Vec<Value> = list.iter().map(|b| json!({ "id": b.id, "url": b.url, "title": b.title, "folder": b.folder })).collect();
+        let items: Vec<Value> = list.iter().map(|b| json!({ "id": b.id, "url": b.url, "title": b.title, "folder": b.folder, "tags": b.tags })).collect();
         let edit = self.editing.take();
         let unsort = self.storage.can_unsort().unwrap_or(false);
         self.post_side_message(json!({ "reply": "bookmarks", "items": items, "folders": folders, "status": status, "edit": edit, "unsort": unsort }));
@@ -262,7 +262,7 @@ impl App {
         let mut all: Vec<Item> = self.tabs.list().iter().filter(|t| !t.url.is_empty()).map(|t| Item::new(Kind::Tab, &t.title, &t.url, t.id as i64, 0)).collect();
         let history = if self.settings.enabled(Module::History) { self.storage.history(SEARCHED).unwrap_or_default() } else { Vec::new() };
         let visits: std::collections::HashMap<&str, u32> = history.iter().map(|v| (v.url.as_str(), v.visits)).collect();
-        all.extend(self.storage.bookmarks().unwrap_or_default().iter().map(|b| Item::new(Kind::Bookmark, &b.title, &b.url, 0, visits.get(b.url.as_str()).copied().unwrap_or(0))));
+        all.extend(self.storage.bookmarks().unwrap_or_default().iter().map(|b| Item::new(Kind::Bookmark, &b.title, &b.url, 0, visits.get(b.url.as_str()).copied().unwrap_or(0)).tagged(&b.tags)));
         all.extend(history.iter().map(|v| Item::new(Kind::History, &v.title, &v.url, 0, v.visits)));
         all.extend(COMMANDS.iter().enumerate().filter(|(_, (_, c))| c.module().is_none_or(|m| self.settings.enabled(m))).map(|(i, (title, _))| Item::new(Kind::Command, title, "", i as i64, 0)));
         all
@@ -315,7 +315,7 @@ impl App {
                 _ => {}
             },
             "libEdit" => {
-                let status = failed(self.storage.edit_bookmark(id, word("title"), word("folder")));
+                let status = failed(self.storage.edit_bookmark(id, word("title"), word("folder"), word("tags")));
                 self.send_bookmarks(status);
             }
             "libDelete" => {
@@ -361,7 +361,7 @@ impl App {
             }
             "libExport" => {
                 let list = self.storage.bookmarks().unwrap_or_default();
-                let html = bookmarks::export(list.iter().map(|b| (b.url.as_str(), b.title.as_str(), b.folder.as_str())));
+                let html = bookmarks::export(list.iter().map(|b| (b.url.as_str(), b.title.as_str(), b.folder.as_str(), b.tags.as_str())));
                 let status = self.export("miniweb-bookmarks", "html", &html);
                 self.send_bookmarks(Some(status));
             }
