@@ -23,6 +23,7 @@
     offerSave: boolean
     permissions?: [number, string, string, boolean][]
     backup?: string
+    journal?: boolean
     install?: { here: boolean; present: boolean; status: string }
     update?: { current: string; found: string | null; notes: string | null; ready: boolean; status: string; busy: boolean } | null
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
@@ -461,6 +462,9 @@
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     {/if}
     {#if s.update && !s.update.found && !s.update.ready}{@render updates(s.update)}{/if}
+    {#if s.journal}
+      <button class="wide" id="journal" title="Что ломалось: без адресов и паролей" onclick={() => send('journal')}>Открыть журнал ошибок…</button>
+    {/if}
     <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
     <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
   {:else if s?.panel === 'blocker'}

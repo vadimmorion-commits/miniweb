@@ -243,6 +243,10 @@ impl App {
             }
             Done::Checked(dir, key, creating, Ok(())) => self.sync_connect(&dir, &key, creating),
             Done::Read(Err(why)) | Done::Written(Err(why)) | Done::Checked(.., Err(why)) => {
+                // Одна и та же беда каждые пять минут — одна строка.
+                if self.sync.status != why {
+                    crate::journal::note(&format!("Синхронизация: {why}"));
+                }
                 self.sync.written = None;
                 self.sync.status = why;
             }

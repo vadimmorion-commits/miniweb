@@ -160,12 +160,18 @@ impl App {
                 self.update.found = found;
             }
             // Сами о неудачах не рассказываем.
-            Done::Checked(Err(why)) => self.update.status = if self.update.asked { format!("Не удалось проверить: {why}") } else { String::new() },
+            Done::Checked(Err(why)) => {
+                crate::journal::note(&format!("Проверка обновления: {why}"));
+                self.update.status = if self.update.asked { format!("Не удалось проверить: {why}") } else { String::new() };
+            }
             Done::Applied(Ok(exe)) => {
                 (self.update.found, self.update.ready) = (None, Some(exe));
                 self.update.status = "Новая версия на месте. Перезапустите браузер".into();
             }
-            Done::Applied(Err(why)) => self.update.status = format!("Не обновлено: {why}"),
+            Done::Applied(Err(why)) => {
+                self.update.status = format!("Не обновлено: {why}");
+                crate::journal::note(&self.update.status);
+            }
         }
     }
 

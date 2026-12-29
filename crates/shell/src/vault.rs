@@ -1,6 +1,6 @@
 //! Всё, что связано с секретами и Windows: шифрование, проверка личности, буфер обмена, заполнение формы.
 use windows::core::{factory, w, HSTRING};
-use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier};
+use windows::Security::Credentials::UI::{UserConsentVerificationResult, UserConsentVerifier, UserConsentVerifierAvailability};
 use windows::Win32::Foundation::{GlobalFree, LocalFree, HANDLE, HLOCAL, HWND, LPARAM, WPARAM};
 use windows::Win32::Security::Cryptography::{
     BCryptDecrypt, BCryptDeriveKeyPBKDF2, BCryptDestroyKey, BCryptEncrypt, BCryptGenRandom, BCryptGenerateSymmetricKey, BCRYPT_AES_GCM_ALG_HANDLE, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_KEY_HANDLE, CryptProtectData, CryptUnprotectData, BCRYPT_HMAC_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG,
@@ -117,6 +117,23 @@ pub fn verify(hwnd: HWND, message: u32, serial: usize) -> bool {
                 Ok(UserConsentVerificationResult::Canceled) => CANCELED,
                 Ok(UserConsentVerificationResult::DeviceNotPresent | UserConsentVerificationResult::NotConfiguredForUser | UserConsentVerificationResult::DisabledByPolicy) => NO_HELLO,
                 _ => DENIED,
+            };
+            unsafe {
+                let _ = PostMessageW(Some(HWND(target as _)), message, WPARAM(serial), LPARAM(answer));
+            }
+        })
+    };
+    ask().is_ok()
+}
+
+/// Только узнать, есть ли Windows Hello, ничего не спрашивая. Ответ как у `verify`: `OWNER` — есть.
+pub fn available(hwnd: HWND, message: u32, serial: usize) -> bool {
+    let ask = || -> windows::core::Result<()> {
+        let target = hwnd.0 as isize;
+        UserConsentVerifier::CheckAvailabilityAsync()?.when(move |result| {
+            let answer = match result {
+                Ok(UserConsentVerifierAvailability::DeviceNotPresent | UserConsentVerifierAvailability::NotConfiguredForUser | UserConsentVerifierAvailability::DisabledByPolicy) => NO_HELLO,
+                _ => OWNER,
             };
             unsafe {
                 let _ = PostMessageW(Some(HWND(target as _)), message, WPARAM(serial), LPARAM(answer));

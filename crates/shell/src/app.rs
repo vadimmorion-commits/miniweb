@@ -1,5 +1,6 @@
 //! Состояние браузера и всё, что в нём происходит.
 use crate::filtering::{self, Filtering};
+use crate::journal;
 use crate::permissions::{Permissions, Saved, Waiting};
 use crate::page::{self, text, Shared, SharedFiltering};
 use crate::panel::{PanelKind, Side};
@@ -158,6 +159,7 @@ pub enum Msg {
     OpenLink(TabId, String),
     Permissions(Saved),
     PermissionsChanged,
+    MasterChecked,
 }
 
 type Popup = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
@@ -384,6 +386,7 @@ impl App {
     }
 
     fn fail(&mut self, message: &str) {
+        journal::note(message);
         if !self.hidden {
             unsafe {
                 MessageBoxW(Some(self.main), &HSTRING::from(message), w!("miniweb"), MB_ICONERROR);
@@ -446,6 +449,7 @@ impl App {
             Msg::OpenLink(opener, url) => self.open_link(opener, url),
             Msg::Permissions(saved) => self.permissions_read(saved),
             Msg::PermissionsChanged => self.permissions_changed(),
+            Msg::MasterChecked => self.master_checked(),
             Msg::Command(c) => self.command(c),
             Msg::FromUi(from, v) => self.from_ui(from, &v),
             Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
@@ -995,6 +999,7 @@ impl App {
             }
             Err(_) => {
                 self.views.remove(&id);
+                journal::note("Не удалось открыть страницу: WebView2 не создал вкладку");
                 self.notice = "Не удалось открыть страницу".into();
                 if let Some((_, deferral)) = popup {
                     unsafe {
@@ -1110,6 +1115,7 @@ impl App {
             PageEvent::CloseRequested => self.close(id),
             PageEvent::Crashed => {
                 self.destroy(id);
+                journal::note("Страница упала (процесс отрисовки завершился)");
                 self.notice = "Страница упала. Нажмите ⟳".into();
             }
         }
@@ -1472,7 +1478,12 @@ impl App {
             match self.storage.save_session(&self.tabs) {
                 Ok(()) => (self.session_changed, self.titles_changed) = (false, false),
                 Err(e) => {
-                    self.notice = format!("Сессия не сохраняется: {e}");
+                    let notice = format!("Сессия не сохраняется: {e}");
+                    // Повторяется каждую секунду: в журнал — один раз.
+                    if self.notice != notice {
+                        journal::note(&notice);
+                    }
+                    self.notice = notice;
                     self.ui_changed = true;
                 }
             }

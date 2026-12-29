@@ -14,6 +14,7 @@ use webview2_com::*;
 use windows::core::{w, Interface, HSTRING};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
@@ -210,6 +211,7 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["journal"] = json!(crate::journal::path(&self.data_dir).is_file());
         state["backup"] = json!(self.backup_status);
         if let Some(places) = crate::install::Places::new().filter(|_| self.panel == Some(PanelKind::Settings)) {
             state["install"] = json!({ "here": places.running_installed(), "present": places.exe().is_file(), "status": self.install_status });
@@ -498,6 +500,12 @@ impl App {
                 }
             }
             "clearData" if from == From::Side => self.clear_site_data(),
+            "journal" if from == From::Side && !self.hidden => {
+                let file = HSTRING::from(crate::journal::path(&self.data_dir).as_os_str());
+                unsafe {
+                    ShellExecuteW(None, w!("open"), w!("notepad.exe"), &HSTRING::from(format!("\"{file}\"")), None, SW_SHOWNORMAL);
+                }
+            }
             "bkSave" | "bkLoad" if from == From::Side => self.backup_command(word("cmd"), v),
             "appCheck" | "appApply" | "appRestart" if from == From::Side => self.update_command(word("cmd")),
             "install" if from == From::Side => self.install(),

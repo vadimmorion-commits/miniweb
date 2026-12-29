@@ -2,17 +2,19 @@
 use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::vault::{self, Key};
-use crate::{post, WM_VERIFIED};
+use crate::{post, WM_MASTER, WM_VERIFIED};
 use miniweb_core::passwords::{account_name, export_csv, fits, origin, parse_csv, safe_without_click, same_account};
 use miniweb_core::settings::{Autofill, Module, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use std::collections::hash_map::{Entry, HashMap};
+use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 use webview2_com::ExecuteScriptCompletedHandler;
 use windows::core::HSTRING;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, PostMessageW, SetTimer};
 
 /// Самый большой CSV, который берём.
 const CSV_LIMIT: usize = 5 * 1024 * 1024;
@@ -45,6 +47,16 @@ pub enum After {
     Backup(String),
     /// Восстановить копию, в которой есть пароли под мастер-паролем.
     Restore(crate::backup::Contents),
+    /// Загрузить пароли из CSV: без Windows Hello сначала заводим мастер-пароль.
+    Import(String),
+}
+
+/// Что посчитано в стороне по введённому мастер-паролю.
+struct Checked {
+    /// Новый отпечаток, если его надо записать.
+    verifier: Option<String>,
+    salt: String,
+    key: Key,
 }
 
 /// Что предложено сохранить после входа на сайт.
@@ -72,12 +84,15 @@ pub struct Secrets {
     flashed: Option<(Instant, String)>,
     /// Что ждёт мастер-пароля.
     pending: Option<After>,
+    /// Идёт проверка мастер-пароля.
+    checking: Option<Receiver<Result<Checked, &'static str>>>,
 }
 
 impl Secrets {
     /// Панель закрылась: незаконченное отменяется. Ключ живёт свой срок.
     pub fn dismiss(&mut self) {
         self.pending = None;
+        self.checking = None;
         self.status.clear();
     }
 
@@ -292,6 +307,9 @@ impl App {
             self.toggle_panel(PanelKind::Passwords);
         }
         self.secrets.status.clear();
+        if matches!(after, After::Import(_)) {
+            self.secrets.status = "Придумайте мастер-пароль: без него загруженные пароли сможет посмотреть любой, кто сядет за компьютер".into();
+        }
         self.secrets.pending = Some(after);
         self.ui_changed = true;
     }
@@ -422,11 +440,12 @@ impl App {
         }
         self.secrets.serial += 1;
         let serial = self.secrets.serial;
+        let import = matches!(after, After::Import(_));
         self.secrets.waiting = Some((serial, after));
         // Скрытому окну проверок спрашивать некого: показа и копирования там нет.
         if self.hidden {
             self.verified(serial, vault::NO_HELLO);
-        } else if !vault::verify(self.main, WM_VERIFIED, serial) {
+        } else if !(if import { vault::available(self.main, WM_VERIFIED, serial) } else { vault::verify(self.main, WM_VERIFIED, serial) }) {
             self.verified(serial, vault::DENIED);
         }
     }
@@ -447,45 +466,58 @@ impl App {
         }
     }
 
-    /// Ввод мастер-пароля, а в первый раз его создание.
+    /// Ввод мастер-пароля, а в первый раз его создание. Подсчёт нарочно долгий: окно его не ждёт.
     fn enter_master(&mut self, password: &str) {
         self.ui_changed = true;
-        if self.secrets.pending.is_none() {
+        if self.secrets.pending.is_none() || self.secrets.checking.is_some() {
             return;
         }
-        match self.master() {
-            Some(stored) if !vault::check_master(&stored, password) => {
-                self.secrets.status = "Неверный мастер-пароль".into();
-                return;
-            }
-            // Запись прежнего вида заодно прячем под DPAPI.
-            Some(stored) if !stored.starts_with("v2:") => {
-                if let Some(sealed) = vault::seal(&stored) {
-                    let _ = self.storage.set_setting(MASTER, &sealed);
-                }
-            }
-            Some(_) => {}
-            None if password.chars().count() < MASTER_MIN => {
-                self.secrets.status = format!("Нужно не меньше {MASTER_MIN} знаков");
-                return;
-            }
-            None => {
-                let saved = vault::seal_master(password).is_some_and(|sealed| self.storage.set_setting(MASTER, &sealed).is_ok());
-                if !saved {
-                    self.secrets.status = "Не удалось сохранить мастер-пароль".into();
-                    return;
-                }
-            }
+        let stored = self.master();
+        if stored.is_none() && password.chars().count() < MASTER_MIN {
+            self.secrets.status = format!("Нужно не меньше {MASTER_MIN} знаков");
+            return;
         }
         let mut salt = self.stored(KEY_SALT);
         if salt.is_empty() {
             salt = vault::salt().unwrap_or_default();
-            if salt.is_empty() || self.storage.set_setting(KEY_SALT, &salt).is_err() {
-                self.secrets.status = "Не удалось сохранить мастер-пароль".into();
-                return;
-            }
         }
-        self.secrets.key = vault::master_key(password, &salt).map(|k| (k, Instant::now()));
+        let (tx, rx) = channel();
+        self.secrets.checking = Some(rx);
+        self.secrets.status = "Проверяю…".into();
+        let (password, main) = (password.to_string(), self.main.0 as isize);
+        std::thread::spawn(move || {
+            let check = || {
+                let verifier = match &stored {
+                    Some(stored) if !vault::check_master(stored, &password) => return Err("Неверный мастер-пароль"),
+                    // Запись прежнего вида заодно прячем под DPAPI.
+                    Some(stored) if !stored.starts_with("v2:") => vault::seal(stored),
+                    Some(_) => None,
+                    None => Some(vault::seal_master(&password).ok_or("Не удалось сохранить мастер-пароль")?),
+                };
+                let key = vault::master_key(&password, &salt).ok_or("Не удалось сохранить мастер-пароль")?;
+                Ok(Checked { verifier, salt, key })
+            };
+            let _ = tx.send(check());
+            unsafe {
+                let _ = PostMessageW(Some(HWND(main as _)), WM_MASTER, WPARAM(0), LPARAM(0));
+            }
+        });
+    }
+
+    /// Ответ из потока. Если пока считали всё заперли или панель закрыли, он пропадает.
+    pub(crate) fn master_checked(&mut self) {
+        let Some(answer) = self.secrets.checking.as_ref().and_then(|c| c.try_recv().ok()) else { return };
+        self.secrets.checking = None;
+        self.ui_changed = true;
+        let checked = match answer {
+            Ok(checked) => checked,
+            Err(why) => return self.secrets.status = why.into(),
+        };
+        let stored = checked.verifier.is_none_or(|v| self.storage.set_setting(MASTER, &v).is_ok());
+        if !stored || self.storage.set_setting(KEY_SALT, &checked.salt).is_err() {
+            return self.secrets.status = "Не удалось сохранить мастер-пароль".into();
+        }
+        self.secrets.key = Some((checked.key, Instant::now()));
         self.secrets.status.clear();
         if let Some(after) = self.secrets.pending.take() {
             self.open(after);
@@ -527,6 +559,7 @@ impl App {
             After::Export => self.export_passwords(),
             After::Backup(password) => self.backup_save(&password),
             After::Restore(contents) => self.restore(contents),
+            After::Import(text) => self.import(&text),
             after @ (After::SyncKey | After::SyncSetup(..)) => self.sync_allowed(after),
             After::Fill(id) => self.fill(id),
             After::Protect(site, on) => self.protect_site(&site, on),
@@ -596,7 +629,8 @@ impl App {
             return;
         }
         match cmd {
-            "pwImport" => self.import(word("text")),
+            "pwImport" if self.master().is_some() => self.import(word("text")),
+            "pwImport" => self.ask(After::Import(word("text").to_string()), false),
             "pwExport" => self.ask(After::Export, self.secrets.logins.iter().any(|l| l.locked)),
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),

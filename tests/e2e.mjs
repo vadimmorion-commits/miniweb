@@ -75,6 +75,14 @@ function check(name, ok, extra = '') {
   if (!ok) failed++
 }
 
+// У нового профиля списки блокировщика разбираются после запуска, и страница может перезагрузиться:
+// ждём, пока разбор ляжет в кэш, иначе перезагрузка снимет вопрос или ответ.
+async function ready(dir) {
+  const cache = join(dir, 'cache')
+  await until(async () => existsSync(cache) && readdirSync(cache).some((f) => f.endsWith('.bin')), 60000)
+  await sleep(2000)
+}
+
 async function until(f, ms = 10000) {
   const end = Date.now() + ms
   for (;;) {
@@ -365,14 +373,6 @@ try {
   await send('panel', { kind: 'passwords' })
   await until(async () => (await inSide(`!!document.getElementById('pw-add')`)))
   check('верхней панели пароли не доверены', (await inSide(`document.querySelectorAll('.login').length`)) === 0)
-  await pw({ cmd: 'pwImport', text: `name,url,username,password\nhere,${base}/login,me,${SECRET}\nother,https://bank.test/,you,other-pw\n` })
-  check('импорт CSV', await until(async () => (await status()).startsWith('Загружено: 2, пропущено: 0')), await status())
-  check('значок ключа на своём сайте', await until(async () => (await keys()) === '🔑 1'), await keys())
-  check('в панели нет самих паролей', !(await inSide('document.body.innerHTML')).includes(SECRET))
-  await inSide(`document.querySelector('.login .fill').click()`)
-  check('заполнение формы', await until(async () => (await fields('/login')) === `me,${SECRET}`), await fields('/login'))
-  const id = await inSide(`document.querySelectorAll('.login').length`)
-  await inSide(`document.querySelector('.login .show').click()`)
   const has = (css) => inSide(`!!document.querySelector('${css}')`)
   const type = (css, value) => inSide(`(() => { const e = document.querySelector('${css}'); e.value = '${value}'; e.dispatchEvent(new Event('input', { bubbles: true })) })()`)
   const revealed = () => inSide(`document.querySelector('.login code')?.textContent ?? ''`)
@@ -381,12 +381,19 @@ try {
     if (again !== undefined) await type('#pw-repeat', again)
     await inSide(`document.getElementById('pw-unlock').click()`)
   }
-  check('без Windows Hello просят придумать мастер-пароль', await until(() => has('#pw-repeat')) && (await revealed()) === '' && id === 2)
+  await pw({ cmd: 'pwImport', text: `name,url,username,password\nhere,${base}/login,me,${SECRET}\nother,https://bank.test/,you,other-pw\n` })
+  check('без Windows Hello до загрузки паролей просят придумать мастер-пароль', (await until(() => has('#pw-repeat'))) && (await inSide(`document.querySelectorAll('.login').length`)) === 0 && (await status()).includes('Придумайте'), await status())
   await unlock('master-1', 'другое')
   await sleep(500)
-  check('повтор не совпал — ничего не открылось', (await has('#pw-repeat')) && (await revealed()) === '')
+  check('повтор не совпал — ничего не загружено', (await has('#pw-repeat')) && (await inSide(`document.querySelectorAll('.login').length`)) === 0)
   await unlock('master-1', 'master-1')
-  check('мастер-пароль задан, пароль показан', await until(async () => (await revealed()) === SECRET), await revealed())
+  check('импорт CSV', await until(async () => (await status()).startsWith('Загружено: 2, пропущено: 0')), await status())
+  check('значок ключа на своём сайте', await until(async () => (await keys()) === '🔑 1'), await keys())
+  check('в панели нет самих паролей', !(await inSide('document.body.innerHTML')).includes(SECRET))
+  await inSide(`document.querySelector('.login .fill').click()`)
+  check('заполнение формы', await until(async () => (await fields('/login')) === `me,${SECRET}`), await fields('/login'))
+  await inSide(`document.querySelector('.login .show').click()`)
+  check('пароль показан без повторного вопроса', await until(async () => (await revealed()) === SECRET), await revealed())
   await inSide(`document.getElementById('pw-lock-now').click()`)
   await until(async () => !(await has('#pw-lock-now')) && (await revealed()) === '')
   await inSide(`document.querySelector('.login .show').click()`)
@@ -863,7 +870,7 @@ try {
 
   // Ссылки средней и правой кнопкой, меню страницы.
   await start(`--data-dir=${join(data, 'links')}`)
-  await sleep(3000)
+  await ready(join(data, 'links'))
   await send('navigate', { text: `${base}/links` })
   await until(async () => (await activeTitle()) === 'Links')
   const links = async () => site('/links')
@@ -888,8 +895,7 @@ try {
   // Разрешения сайтов: вопрос в нашей панели, ответ запоминается на сайт.
   const perms = join(data, 'perms')
   await start(`--data-dir=${perms}`)
-  // У нового профиля списки разбираются после запуска, и страница может перезагрузиться: ждём, иначе вопрос снимется.
-  await sleep(3000)
+  await ready(perms)
   const open3 = async () => {
     await send('navigate', { text: `${base}/perm` })
     await until(async () => (await evaluate(await site('/perm'), 'document.readyState')) === 'complete')
@@ -1049,7 +1055,7 @@ try {
   const backupStatus = () => inSide(`document.getElementById('bk-status')?.textContent ?? ''`)
   const logins = () => inSide(`document.body.innerText`)
   await start(`--data-dir=${copyFrom}`)
-  await sleep(3000)
+  await ready(copyFrom)
   await send('navigate', { text: `${base}/a` })
   await until(async () => (await activeTitle()) === 'A')
   await send('bookmark')
@@ -1060,7 +1066,8 @@ try {
   await sleep(500)
   await post({ cmd: 'pwProtect', on: true })
   await unlockMaster()
-  await until(async () => (await inSide(`document.getElementById('pw-status')?.textContent ?? ''`)) !== '')
+  // Мастер-пароль проверяется в стороне: ждём итог, иначе закрытие панели отменит защиту.
+  await until(async () => (await inSide(`document.getElementById('pw-status')?.textContent ?? ''`)).includes('под мастер-паролем'))
   await send('panel')
   await settingsPanel()
   await post({ cmd: 'bkSave', password: 'short' })
@@ -1075,7 +1082,7 @@ try {
   await quit()
 
   await start(`--data-dir=${copyTo}`)
-  await sleep(3000)
+  await ready(copyTo)
   // Свой другой пароль той же записи: восстановление не должно его затереть.
   await passwordsPanel()
   await post({ cmd: 'pwAdd', url: 'https://copy.test', username: 'me', password: 'other-own-pw' })
@@ -1101,6 +1108,26 @@ try {
   }
   check('пароли из копии на месте, свой не затёрт', await until(all), await logins())
   check('защищённый остался под мастер-паролем', await until(() => inSide(`[...document.querySelectorAll('.login')].some(l => l.textContent.includes('guarded-user') && l.textContent.includes('🔒'))`)), await inSide(`[...document.querySelectorAll('.login')].map(l => l.textContent).join('|')`))
+  await send('panel')
+  await quit()
+
+  // Технический журнал: сбой вкладки записывается, адресов в нём нет.
+  const logged = join(data, 'journal')
+  await start(`--data-dir=${logged}`)
+  await ready(logged)
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  const journal = () => (existsSync(join(logged, 'miniweb.log')) ? readFileSync(join(logged, 'miniweb.log'), 'utf8') : '')
+  check('без сбоев журнала нет', journal() === '', journal())
+  const crash = await site('/a')
+  const socket = new WebSocket(crash.webSocketDebuggerUrl)
+  await new Promise((ok, no) => ((socket.onopen = ok), (socket.onerror = no)))
+  socket.send(JSON.stringify({ id: 1, method: 'Page.crash' }))
+  check('упавшая вкладка записана в журнал', await until(async () => journal().includes('Страница упала')), journal())
+  socket.close()
+  check('в журнале нет адресов', !journal().includes('127.0.0.1') && !journal().includes('http'), journal())
+  await send('panel', { kind: 'settings' })
+  check('журнал можно открыть из настроек', await until(() => inSide(`!!document.getElementById('journal')`)))
   await send('panel')
   await quit()
 

@@ -483,6 +483,10 @@ pub unsafe fn wire(
             let Some(args) = args else { return Ok(()) };
             let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
             args.ProcessFailedKind(&mut kind)?;
+            // Сбои помощников (видеокарта, служебные) WebView2 чинит сам, но в журнале они нужны.
+            if kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                crate::journal::note(&format!("Сбой процесса WebView2, вид {}", kind.0));
+            }
             if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                 post(Msg::EngineDied);
             } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
