@@ -28,11 +28,12 @@ const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 const HARMLESS: [&str; 20] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "mp4", "mkv", "avi", "zip", "7z", "docx", "xlsx", "pptx", "odt", "csv", "epub"];
 
 /// Команды, которые находятся поиском.
-const COMMANDS: [(&str, Command); 10] = [
+const COMMANDS: [(&str, Command); 11] = [
     ("Новая вкладка", Command::New),
     ("Новая приватная вкладка", Command::NewPrivate),
     ("Вернуть закрытую вкладку", Command::Reopen),
     ("Добавить в избранное", Command::Bookmark),
+    ("Добавить в быстрый доступ", Command::Pin),
     ("Избранное", Command::Bookmarks),
     ("История", Command::History),
     ("Загрузки", Command::Downloads),
@@ -46,7 +47,7 @@ fn now() -> i64 {
 }
 
 /// Имя и пароль в самом адресе в историю и избранное не пишем.
-fn public(url: &str) -> Option<String> {
+pub(crate) fn public(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
     if scheme != "http" && scheme != "https" {
         return None;

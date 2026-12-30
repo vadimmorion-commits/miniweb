@@ -2,6 +2,7 @@
 pub mod address;
 pub mod blocker;
 pub mod bookmarks;
+pub mod dial;
 pub mod launch;
 pub mod library;
 pub mod look;

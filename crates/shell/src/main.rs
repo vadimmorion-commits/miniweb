@@ -2,6 +2,7 @@
 //! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
 mod app;
 mod backup;
+mod dial;
 mod filtering;
 mod install;
 mod journal;

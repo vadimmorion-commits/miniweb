@@ -65,6 +65,8 @@ pub enum Command {
     Bookmarks,
     History,
     Passwords,
+    /// В быстрый доступ или обратно.
+    Pin,
 }
 
 impl Command {
@@ -558,10 +560,15 @@ impl App {
         self.flush_ui();
     }
 
-    /// Панель растягивается на всё окно только ради боковых вкладок: её площадь стоит
+    /// Панель растягивается на всё окно только ради боковых вкладок и пустой вкладки: её площадь стоит
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
-        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom
+        // И ради быстрого доступа на пустой вкладке: его рисует сама панель.
+        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom || self.dial_shown()
+    }
+
+    pub(crate) fn has_view(&self, id: TabId) -> bool {
+        self.views.contains_key(&id)
     }
 
     fn controllers(&self) -> Vec<ICoreWebView2Controller> {
@@ -1116,6 +1123,10 @@ impl App {
                         format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))
                     };
                     self.titles_changed = true;
+                    // Значок сайта достаётся и его плитке в быстром доступе.
+                    if !private && !t.icon.is_empty() {
+                        let _ = self.storage.set_tile_icon(&t.url, &t.icon);
+                    }
                 }
             }
             PageEvent::History(back, forward) => (view.back, view.forward) = (back, forward),
@@ -1200,7 +1211,7 @@ impl App {
     }
 
     /// Ссылка из меню открывается в фоне, как в других браузерах; из приватной — приватной.
-    fn open_link(&mut self, opener: TabId, url: String) {
+    pub(crate) fn open_link(&mut self, opener: TabId, url: String) {
         if self.tabs.get(opener).is_none() {
             return;
         }
@@ -1363,6 +1374,7 @@ impl App {
             Command::Bookmarks => self.toggle_panel(PanelKind::Bookmarks),
             Command::History => self.toggle_panel(PanelKind::History),
             Command::Passwords => self.toggle_panel(PanelKind::Passwords),
+            Command::Pin => self.pin_tab(self.tabs.active()),
         }
     }
 
@@ -1456,12 +1468,21 @@ impl App {
             "off": MODULES.iter().filter(|m| !self.settings.enabled(m.0)).map(|m| m.1).collect::<Vec<_>>(),
             "bar": self.settings.bar.name(),
             "awake": self.kept_awake(active),
+            "pinned": self.pinned(url),
         });
         self.look.state(&mut state);
+        // Плитки нужны только пустой вкладке.
+        let tiles = if self.dial_shown() { self.storage.tiles().unwrap_or_default() } else { Vec::new() };
+        state["dial"] = if self.dial_shown() {
+            tiles.iter().map(|t| json!({ "url": t.url, "title": t.title, "icon": icons::key(&t.icon) })).collect()
+        } else {
+            Value::Null
+        };
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
             if let Some(core) = self.ui.as_ref().and_then(|u| u.CoreWebView2().ok()) {
-                state["icons"] = icons::fresh(&self.tabs, &mut self.strip_icons);
+                let used = self.tabs.list().iter().map(|t| t.icon.as_str()).chain(tiles.iter().map(|t| t.icon.as_str()));
+                state["icons"] = icons::fresh(used, &mut self.strip_icons);
                 let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
             }
             let mark = if self.tabs.is_private(active) { " (приватно)" } else { "" };

@@ -20,12 +20,12 @@ pub struct Entry {
     pub held: bool,
 }
 
-/// Ключи: `b\tадрес` — ссылка, `f\tпапка`, `p\tсайт\tимя` — пароль, `s\tнастройка`, `l\tсайт` — уровень защиты.
+/// Ключи: `d\tадрес` — плитка быстрого доступа, `b\tадрес` — ссылка, `f\tпапка`, `p\tсайт\tимя` — пароль, `s\tнастройка`, `l\tсайт` — уровень защиты.
 pub type Ledger = BTreeMap<String, Entry>;
 
 /// Настройки, общие для всех компьютеров.
 pub fn synced_setting(key: &str) -> bool {
-    const KEYS: [&str; 15] = ["theme", "tabs", "tabs_width", "bar", "frame", "search", "level", "auto_update", "autofill", "offer_save", "toolbar", "palette", "custom_theme", "custom_rules", "mod_passwords"];
+    const KEYS: [&str; 16] = ["dial_layout", "theme", "tabs", "tabs_width", "bar", "frame", "search", "level", "auto_update", "autofill", "offer_save", "toolbar", "palette", "custom_theme", "custom_rules", "mod_passwords"];
     KEYS.contains(&key) || ["mod_history", "mod_downloads"].contains(&key) || LISTS.iter().any(|l| l.id == key) || ["awake:", "nosave:", "autofill:"].iter().any(|p| key.starts_with(p))
 }
 
@@ -35,9 +35,10 @@ pub fn readable(key: &str, value: Option<&str>) -> bool {
     match (key.split_once('\t'), value) {
         (Some(("s", name)), _) => synced_setting(name),
         (Some(("b", _)), Some(v)) => bookmark_fields(v).is_some(),
+        (Some(("d", _)), Some(v)) => tile_fields(v).is_some(),
         (Some(("f", _)), Some(v)) => v.is_empty(),
         (Some(("l", _)), Some(v)) => Level::parse(v).is_some(),
-        (Some(("b" | "f" | "l" | "p", _)), _) => true,
+        (Some(("b" | "d" | "f" | "l" | "p", _)), _) => true,
         _ => false,
     }
 }
@@ -49,6 +50,11 @@ fn bookmark_fields(value: &str) -> Option<(String, String, String)> {
         Ok([title, folder, tags]) => Some((title, folder, tags)),
         Err(fields) => <[String; 2]>::try_from(fields).ok().map(|[title, folder]| (title, folder, String::new())),
     }
+}
+
+/// Название и место плитки быстрого доступа.
+fn tile_fields(value: &str) -> Option<(String, i64)> {
+    serde_json::from_str(value).ok()
 }
 
 /// Какая это сверка.
@@ -228,6 +234,9 @@ impl Storage {
             value.extend(Some(b.tags).filter(|t| !t.is_empty()));
             out.insert(format!("b\t{}", b.url), serde_json::json!(value).to_string());
         }
+        for (url, title, pos) in self.tile_places()? {
+            out.insert(format!("d\t{url}"), serde_json::json!((title, pos)).to_string());
+        }
         for folder in self.folders()? {
             out.insert(format!("f\t{folder}"), String::new());
         }
@@ -246,7 +255,7 @@ impl Storage {
         Ok(out)
     }
 
-    /// Ссылки и папки из чужих изменений.
+    /// Ссылки, папки и плитки из чужих изменений.
     pub fn apply_bookmark_change(&self, key: &str, value: Option<&str>, now: i64) -> Result<()> {
         match (key.split_once('\t'), value) {
             (Some(("b", url)), Some(value)) => {
@@ -255,6 +264,8 @@ impl Storage {
                 self.put_bookmark(url, &title, &folder, &tags, now)
             }
             (Some(("b", url)), None) => self.bookmarked(url)?.map_or(Ok(()), |id| self.delete_bookmark(id)),
+            (Some(("d", url)), Some(value)) => tile_fields(value).map_or(Ok(()), |(title, pos)| self.put_tile(url, &title, pos)),
+            (Some(("d", url)), None) => self.remove_tile(url),
             (Some(("f", folder)), Some(_)) => self.add_folder(folder),
             (Some(("f", folder)), None) => self.delete_folder(folder),
             _ => Ok(()),
@@ -421,6 +432,23 @@ mod tests {
         assert_eq!(decode(&text.to_lowercase().replace('-', " ")), Some(key));
         assert_eq!(decode(&text[..text.len() - 1]), None);
         assert_eq!(decode("1111"), None);
+    }
+
+    #[test]
+    fn tiles_travel_and_older_versions_keep_them() {
+        let (one, two) = (Storage::in_memory().unwrap(), Storage::in_memory().unwrap());
+        one.add_tile("https://a.test/", "А", "data:своё").unwrap();
+        one.add_tile("https://b.test/", "Б", "").unwrap();
+        let snapshot = one.sync_snapshot().unwrap();
+        for (k, v) in snapshot.iter().filter(|(k, _)| k.starts_with("d\t")) {
+            assert!(readable(k, Some(v)));
+            two.apply_bookmark_change(k, Some(v), 1).unwrap();
+        }
+        assert_eq!(two.tiles().unwrap().iter().map(|t| (t.title.as_str(), t.icon.as_str())).collect::<Vec<_>>(), [("А", ""), ("Б", "")]);
+        two.apply_bookmark_change("d\thttps://a.test/", None, 2).unwrap();
+        assert_eq!(two.tiles().unwrap().len(), 1);
+        // Плитка из версии новее не применяется и не удаляется.
+        assert!(!readable("d\thttps://c.test/", Some("[\"В\",0,\"круг\"]")));
     }
 
     #[test]

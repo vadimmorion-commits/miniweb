@@ -1,6 +1,7 @@
 <script lang="ts">
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
+  import Dial from './Dial.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean }
   type State = {
@@ -27,9 +28,11 @@
     bar: 'top' | 'bottom'
     toolbar: [string, boolean][]
     editView: boolean
+    pinned: boolean
+    dial: { url: string; title: string; icon: string }[] | null
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
@@ -47,6 +50,8 @@
   let icon: Record<string, string> = $state({})
 
   host.addEventListener('message', (e: MessageEvent) => {
+    // Предложения для быстрого доступа разбирает он сам.
+    if (e.data.suggest) return
     Object.assign(icon, e.data.icons)
     if (e.data.focusAddress) {
       input.focus()
@@ -61,7 +66,7 @@
       const from = s.tabs.findIndex((t) => t.id === carried!.id)
       if (from >= 0) s.tabs.splice(at, 0, ...s.tabs.splice(from, 1))
     }
-    for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
+    for (const key in icon) if (!s.tabs.some((t) => t.icon === key) && !s.dial?.some((t) => t.icon === key)) delete icon[key]
   })
   send('ready')
 
@@ -189,7 +194,7 @@
   }
 
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', shield: 'Блокировщик', search: 'Поиск везде', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
@@ -304,6 +309,8 @@
     </form>
   {:else if id === 'star'}
     <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
+  {:else if id === 'pin'}
+    <button class="pin" class:pressed={s.pinned} disabled={!tab?.url && !s.editView} title={s.pinned ? 'Убрать из быстрого доступа' : 'Добавить сайт в быстрый доступ (плитки на новой вкладке)'} onclick={() => send('pin')}>📌</button>
   {:else if id === 'shield'}
     {#if s.protected !== null || s.editView}
       <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>
@@ -380,7 +387,11 @@
 
 <div class="middle">
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
-  <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}></div>
+  <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}>
+    {#if s.dial}
+      {#key s.active}<Dial tiles={s.dial} icons={icon} incognito={!!tab?.private} />{/key}
+    {/if}
+  </div>
   {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
   {#if s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
 </div>
@@ -715,6 +726,7 @@
     min-height: 0;
   }
   .page {
+    position: relative;
     flex: 1;
     min-width: 0;
     background: var(--surface);

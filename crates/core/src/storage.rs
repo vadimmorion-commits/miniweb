@@ -37,6 +37,8 @@ const MIGRATIONS: &[&str] = &["
     INSERT INTO pages SELECT url, title, count(*), max(time) FROM visits GROUP BY url;
 ", "
     ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+", "
+    CREATE TABLE dial (url TEXT PRIMARY KEY, title TEXT NOT NULL, icon TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL);
 "];
 
 /// Запись без пароля.

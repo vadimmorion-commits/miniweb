@@ -9,7 +9,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
-const ACTIONS: [&str; 7] = ["duplicate", "awake", "close", "others", "right", "reopen", "private"];
+const ACTIONS: [&str; 8] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin"];
 
 impl App {
     pub(crate) fn tab_menu(&mut self, id: TabId) {
@@ -20,10 +20,12 @@ impl App {
         let empty = self.tabs.get(id).is_some_and(|t| t.url.is_empty());
         // «Не усыплять» пишет имя сайта на диск: из приватной вкладки нельзя.
         let private = self.tabs.is_private(id);
+        let pinned = self.pinned(self.shown_url(id));
         let chosen = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED), 1, w!("Дублировать"));
             let _ = AppendMenuW(menu, flag(empty || private, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
+            let _ = AppendMenuW(menu, flag(empty, MF_GRAYED) | flag(pinned, MF_CHECKED), 8, w!("В быстром доступе"));
             let _ = AppendMenuW(menu, MF_STRING, 7, w!("Новая приватная вкладка\tCtrl+Shift+N"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, 3, w!("Закрыть\tCtrl+W"));
@@ -59,6 +61,7 @@ impl App {
                 }
             }
             "private" => self.command(Command::NewPrivate),
+            "pin" => self.pin_tab(id),
             "awake" => {
                 if let Some(host) = self.tabs.get(id).filter(|t| !t.private).and_then(|t| host_of(&t.url)) {
                     let value = if self.kept_awake(id) { "0" } else { "1" };

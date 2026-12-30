@@ -240,7 +240,7 @@ impl App {
         if self.panel == Some(PanelKind::Downloads) {
             self.send_downloads();
         }
-        state["icons"] = crate::icons::fresh(&self.tabs, &mut self.side_icons);
+        state["icons"] = crate::icons::fresh(self.tabs.list().iter().map(|t| t.icon.as_str()), &mut self.side_icons);
         unsafe {
             let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
         }
@@ -462,6 +462,12 @@ impl App {
                     }
                 }
             },
+            cmd if cmd.starts_with("dial") => {
+                if from == From::Strip {
+                    self.dial_command(cmd, v);
+                }
+            }
+            "pin" => self.command(Command::Pin),
             // Ответ на «сохранить пароль?» приходит из верхней панели.
             "offer" if from == From::Strip => self.answer_offer(word("answer")),
             // И на «разрешить ли камеру?» отвечают только там.
