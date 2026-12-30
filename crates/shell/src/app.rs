@@ -456,9 +456,15 @@ impl App {
             Msg::Classes(id, gen, json) => self.hide_generic(id, gen, &json),
             Msg::External(url) => {
                 if let Some(url) = address::resolve(&url, self.search_url()) {
-                    self.leave_active();
-                    open_external(&mut self.tabs, &url);
-                    self.switched();
+                    // Пустая вкладка бывает и с живой страницей (прежняя ссылка оказалась файлом): просто
+                    // вписать адрес мало, туда надо перейти. В приватную ссылка извне не попадает.
+                    if self.tabs.get(self.tabs.active()).is_some_and(|t| t.url.is_empty() && !t.private) {
+                        self.navigate(&url);
+                    } else {
+                        self.leave_active();
+                        self.tabs.open(&url, None, true);
+                        self.switched();
+                    }
                 }
                 // Скрытое окно не поднимаем и не делаем активным.
                 if self.hidden {
