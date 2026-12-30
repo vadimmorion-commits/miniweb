@@ -61,7 +61,7 @@
 </header>
 <ul bind:this={list}>
   {#each found as t, i (t.id)}
-    <li class:active={t.id === active} class:picked={i === at} class:private={t.private}>
+    <li class:active={t.id === active} class:picked={i === at} class:private={t.private} oncontextmenu={(e) => (e.preventDefault(), send('tabMenu', { id: t.id }))}>
       <button class="card" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
         <span class="head">
           {#if t.private}<i>🕶</i>{:else if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}<i class="letter">{label(t)[0].toUpperCase()}</i>{/if}

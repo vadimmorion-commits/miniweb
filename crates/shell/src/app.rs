@@ -1525,8 +1525,9 @@ impl App {
         }
     }
 
-    /// Как «очистка кэша и жёсткая перезагрузка» в Chrome: кэш сайта (cache storage, service worker) и общий
-    /// HTTP-кэш удаляются, страница берётся заново мимо кэша. Cookies и данные сайта остаются — вход не теряется.
+    /// Жёсткая перезагрузка: всё, что нужно этой странице, берётся из сети заново (и то, что она просит позже),
+    /// кэш сайта (cache storage, service worker) удаляется. Кэш остальных сайтов не трогается, cookies и данные
+    /// сайта остаются — вход не теряется.
     fn hard_reload(&mut self) {
         let view = self.views.get(&self.tabs.active()).and_then(|v| Some((v.ctrl.as_ref()?.1.clone(), v.shared.clone())));
         // Страницы нет (выгружена или упала): она и так загрузится заново.
@@ -1541,12 +1542,21 @@ impl App {
         });
         let origin = miniweb_core::passwords::origin(self.shown_url(self.tabs.active()));
         let page = core.clone();
-        let http: Box<dyn FnOnce()> = Box::new(move || devtools_call(&page, "Network.clearBrowserCache", json!({}), reload));
+        // Кэш выключается только этой странице; обратно его включает следующий переход (`page.rs`).
+        let nocache = self.views.get(&self.tabs.active()).map(|v| v.shared.clone());
+        let http: Box<dyn FnOnce()> = Box::new(move || {
+            if let Some(shared) = nocache {
+                shared.fresh.set(1);
+            }
+            let target = page.clone();
+            let off = Box::new(move || devtools_call(&target, "Network.setCacheDisabled", json!({ "cacheDisabled": true }), reload));
+            devtools_call(&page, "Network.enable", json!({}), off);
+        });
         match origin {
             Some(origin) => devtools_call(&core, "Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": "cache_storage,service_workers" }), http),
             None => http(),
         }
-        self.flash("Кэш удалён, страница загружается заново");
+        self.flash("Страница загружается заново, мимо кэша");
     }
 
     pub(crate) fn reset_zoom(&self) -> windows::core::Result<()> {
@@ -1888,7 +1898,7 @@ fn system_is_dark() -> bool {
 }
 
 /// Команда протокола DevTools самой странице (порт при этом не открывается). `then` — после ответа, любого.
-fn devtools_call(core: &ICoreWebView2, method: &str, params: Value, then: Box<dyn FnOnce()>) {
+pub(crate) fn devtools_call(core: &ICoreWebView2, method: &str, params: Value, then: Box<dyn FnOnce()>) {
     let then = Rc::new(std::cell::Cell::new(Some(then)));
     let after = then.clone();
     let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {

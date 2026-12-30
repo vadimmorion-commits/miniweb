@@ -90,6 +90,12 @@
 
   const focus = (node: HTMLInputElement) => node.focus()
 
+  // То же меню, что у вкладки в ряду.
+  function menu(e: MouseEvent, id: number) {
+    e.preventDefault()
+    send('tabMenu', { id })
+  }
+
   // Пароли: показанный живёт здесь и сам прячется.
   let shown: { id: number; password: string } | null = $state(null)
   let wanted = $state('')
@@ -240,7 +246,7 @@
     <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
     <ul>
       {#each found as t, i (t.id)}
-        <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked}>
+        <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked} oncontextmenu={(e) => menu(e, t.id)}>
           <button class="name" title={t.private ? `Приватная: ${t.url}` : t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
             {#if t.private}<i class="mask">🕶</i>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
             <span>{label(t)}</span>

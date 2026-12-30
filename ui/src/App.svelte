@@ -312,7 +312,7 @@
       <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
     {/if}
   {:else if id === 'hard'}
-    <button class="hard" title="Обновить начисто: удалить кэш и загрузить всё заново, вход на сайт останется (Ctrl+F5)" disabled={!tab?.url && !s.editView} onclick={() => send('hardReload')}>🧹</button>
+    <button class="hard" title="Обновить начисто: взять всё для этой страницы заново, мимо кэша; вход на сайт останется (Ctrl+F5)" disabled={!tab?.url && !s.editView} onclick={() => send('hardReload')}>🧹</button>
   {:else if id === 'address'}
     <form onsubmit={go} class:private={tab?.private}>
       {#if tab?.private}<span class="incognito" title="История, вкладка и пароли после закрытия не сохраняются">🕶 Приватная</span>{/if}

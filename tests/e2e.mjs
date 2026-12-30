@@ -1438,6 +1438,7 @@ try {
   check('в поиске по вкладкам только своя группа', !(await inSide(`[...document.querySelectorAll('li')].some(li => li.textContent.includes('Вкладка') && li.textContent.includes('/b'))`)))
   await send('panel')
   await send('panel', { kind: 'tabs' })
+  check('по вкладке в списке правая кнопка открывает своё меню, а не меню страницы', await until(() => inSide(`document.querySelector('li.tab') && !document.querySelector('li.tab .name').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`)))
   check('в списке вкладок только своя группа и метки групп', await until(() => inSide(`[...document.querySelectorAll('li.tab')].map(li => li.textContent.replace('×', '').trim()).join() === 'Iconic' && [...document.querySelectorAll('.groups .pick')].map(b => b.textContent).join() === '1,2'`)))
   await send('panel')
   await group('rename', 2, { name: '  Кино  ' })
@@ -1573,7 +1574,7 @@ try {
   await send('navigate', { text: `${base}/cached` })
   await until(async () => (await activeTitle()) === 'Cached')
   const inPage = async (js) => evaluate(await site('/cached'), js)
-  await inPage(`(async () => { document.cookie = 'login=yes; max-age=600'; localStorage.setItem('keep', '1'); await (await caches.open('shell')).put('/x', new Response('x')); await navigator.serviceWorker.register('/sw.js'); await fetch('/cached.txt') })()`)
+  await inPage(`(async () => { document.cookie = 'login=yes; max-age=600'; localStorage.setItem('keep', '1'); await (await caches.open('shell')).put('/x', new Response('x')); await navigator.serviceWorker.register('/sw.js'); await fetch('/cached.txt'); await fetch('/cached-other.txt') })()`)
   const cacheLeft = () => inPage(`(async () => [document.cookie, localStorage.getItem('keep'), (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length].join())()`)
   check('у сайта есть кэш, cookie и service worker', await until(async () => (await cacheLeft()) === 'login=yes,1,1,1'), await cacheLeft())
   await inPage(`window.old = true`)
@@ -1588,6 +1589,11 @@ try {
   await inPage(`fetch('/cached.txt').then((r) => r.text())`)
   check('и то, что страница просит позже, тоже', hits['/cached.txt'] === 2, `${hits['/cached.txt']}`)
   check('кэш сайта и service worker удалены, вход остался', await until(async () => (await cacheLeft()) === 'login=yes,1,0,0'), await cacheLeft())
+  await inPage(`window.old = true`)
+  await send('reload')
+  await until(async () => (await inPage(`!window.old && document.readyState === 'complete'`)) === true)
+  await inPage(`Promise.all(['/cached.txt', '/cached-other.txt'].map((f) => fetch(f).then((r) => r.text())))`)
+  check('потом кэш снова работает, а чужой для страницы не стёрт', hits['/cached.txt'] === 2 && hits['/cached-other.txt'] === 1, `${hits['/cached.txt']} ${hits['/cached-other.txt']}`)
   await quit()
 
   // Параллельный просмотр.

@@ -1,4 +1,5 @@
 //! Настройка одной страницы: события WebView2, перехват запросов, горячие клавиши.
+use crate::app::devtools_call;
 use crate::app::{Msg, PageEvent};
 use miniweb_core::keys::shortcut;
 use crate::post;
@@ -24,6 +25,8 @@ pub struct Shared {
     pub private: Cell<bool>,
     /// Вкладка из скрытой группы: ей нельзя ни звучать, ни показывать уведомления.
     pub away: Cell<bool>,
+    /// Жёсткая перезагрузка: 1 — ждём её переход, 2 — идёт страница с выключенным кэшем.
+    pub fresh: Cell<u8>,
     /// Окно скрыто (проверки): меню не показываем, а называем его пункты странице.
     pub hidden: Cell<bool>,
     /// Когда на странице последний раз нажали среднюю кнопку.
@@ -338,6 +341,14 @@ pub unsafe fn wire(
             if let Some(args) = args {
                 let url = text(|p| args.Uri(p));
                 if let Some(core) = core {
+                    match s.fresh.get() {
+                        1 => s.fresh.set(2),
+                        2 => {
+                            s.fresh.set(0);
+                            devtools_call(&core, "Network.disable", serde_json::json!({}), Box::new(|| {}));
+                        }
+                        _ => {}
+                    }
                     inject(&core, &s, &filtering, &url, None);
                 }
                 *s.url.borrow_mut() = url;
