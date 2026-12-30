@@ -33,9 +33,12 @@ jobs:
           $tag = $env:TAG -replace '^v', ''
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
+          # Хвосты вроде -beta программа не различает и GitHub счёл бы выпуск обычным.
+          if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "Version $ver must be digits X.Y.Z" }
           $lines = Get-Content CHANGELOG.md -Encoding UTF8
           $start = ($lines | Select-String -Pattern "^## $([regex]::Escape($ver))\b" | Select-Object -First 1).LineNumber
           if (-not $start) { throw "CHANGELOG.md has no section for $ver" }
+          if ($lines[$start - 1] -match 'не выпущена') { throw "CHANGELOG.md: put the release date for $ver" }
           $body = @()
           for ($i = $start; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^## ') { break }; $body += $lines[$i] }
           $body -join "`n" | Set-Content -Path release-notes.md -Encoding UTF8
