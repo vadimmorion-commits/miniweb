@@ -16,7 +16,7 @@ use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::look;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
+use miniweb_core::settings::{BarAt, Effects, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{GroupId, TabId, Tabs, GROUP_LIMIT};
 use serde_json::{json, Value};
@@ -53,6 +53,13 @@ pub enum From {
     Side,
 }
 
+/// Что страница сказала о видео.
+pub enum Pip {
+    Video,
+    On,
+    Off,
+}
+
 pub enum PageEvent {
     Loading(bool),
     Content,
@@ -67,6 +74,9 @@ pub enum PageEvent {
     History(bool, bool),
     Zoom(u32),
     FullScreen(bool),
+    /// Заиграл звук или стих.
+    Audio(bool),
+    Pip(Pip),
     Icon(Vec<u8>),
     Download(bool),
     CloseRequested,
@@ -132,6 +142,8 @@ pub enum Msg {
     MasterChecked,
     /// Событие с окном движка: появилось, пропало, его подвинули.
     DevtoolsWindow(u32, isize),
+    /// Что ответила страница на «вынести видео»: вкладка, поколение, ответ.
+    PipDone(TabId, u32, Option<String>),
 }
 
 type Popup = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
@@ -150,6 +162,11 @@ pub(crate) struct View {
     forward: bool,
     zoom: u32,
     downloads: u32,
+    /// Страница сейчас звучит (в том числе выключенная человеком).
+    pub(crate) audio: bool,
+    /// Есть ли на странице видео и вынесено ли оно в маленькое окно.
+    pub(crate) video: bool,
+    pub(crate) pip: bool,
     dirty_form: bool,
     /// Видео или блок на странице просит весь экран.
     fullscreen: bool,
@@ -169,6 +186,8 @@ pub struct App {
     pub(crate) storage: Storage,
     pub(crate) tabs: Tabs,
     pub(crate) views: HashMap<TabId, View>,
+    /// Вкладки, которым человек выключил звук. Держится и после выгрузки, до закрытия вкладки.
+    pub(crate) muted: HashSet<TabId>,
     /// Когда вкладку последний раз видели.
     seen: HashMap<TabId, Instant>,
     /// Вкладки, чьей страницы сейчас нет: выгружены или ещё не открывались после запуска.
@@ -225,7 +244,7 @@ pub struct App {
     pub(crate) custom_rules: String,
     pub(crate) reload_after_build: bool,
     pub(crate) shown_log: u64,
-    limits: Limits,
+    pub(crate) limits: Limits,
     pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
@@ -264,6 +283,7 @@ impl App {
         if safe {
             let plain = Settings::default();
             (settings.theme, settings.tabs, settings.frame, settings.bar, settings.tabs_width) = (plain.theme, plain.tabs, plain.frame, plain.bar, plain.tabs_width);
+            settings.effects = plain.effects;
         }
         let look = Look::load(&storage, safe);
         let mut hold = crashed && tabs.get(tabs.active()).is_some_and(|t| !t.url.is_empty());
@@ -296,6 +316,7 @@ impl App {
             storage,
             tabs,
             views: HashMap::new(),
+            muted: HashSet::new(),
             seen: HashMap::new(),
             env: None,
             ui_host: HWND::default(),
@@ -440,6 +461,7 @@ impl App {
             Msg::PermissionsChanged => self.permissions_changed(),
             Msg::MasterChecked => self.master_checked(),
             Msg::Command(c) => self.command(c),
+            Msg::PipDone(id, gen, answer) => self.pip_done(id, gen, answer),
             Msg::DevtoolsWindow(event, window) => self.devtools_event(event, window),
             Msg::FromUi(from, v) => self.from_ui(from, &v),
             Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
@@ -948,6 +970,9 @@ impl App {
                 forward: false,
                 zoom: 100,
                 downloads: 0,
+                audio: false,
+                video: false,
+                pip: false,
                 dirty_form: false,
                 fullscreen: false,
                 generic: None,
@@ -1023,8 +1048,9 @@ impl App {
                 let target = url.clone();
                 // Вкладка скрытой группы молчит с самого начала.
                 // И та, что возвращается на место в видео: сама она звучать не должна.
-                if view.shared.away.get() || view.quiet.is_some() {
-                    unsafe { set_muted(&core, true, self.hidden) };
+                let mute = view.shared.away.get() || view.quiet.is_some() || self.muted.contains(&id);
+                if mute || self.hidden && silent() {
+                    unsafe { set_muted(&core, mute, self.hidden) };
                 }
                 // Скрипты блокировщика должны встать раньше, чем страница начнёт грузиться.
                 let go: Box<dyn FnOnce()> = Box::new(move || unsafe {
@@ -1086,6 +1112,11 @@ impl App {
             PageEvent::Content => {
                 // Новый документ: вопросы прежнего больше некому задавать.
                 self.drop_asks(id);
+                // И видео прежнего тоже нет.
+                if let Some(v) = self.views.get_mut(&id) {
+                    self.ui_changed |= v.video || v.pip;
+                    (v.video, v.pip) = (false, false);
+                }
                 return self.hide_specific(id);
             }
             PageEvent::Parsed => return self.collect_classes(id),
@@ -1172,6 +1203,9 @@ impl App {
             PageEvent::History(back, forward) => (view.back, view.forward) = (back, forward),
             PageEvent::Zoom(zoom) => view.zoom = zoom,
             PageEvent::FullScreen(on) => view.fullscreen = on,
+            PageEvent::Audio(on) => view.audio = on,
+            PageEvent::Pip(Pip::Video) => view.video = true,
+            PageEvent::Pip(what) => view.pip = matches!(what, Pip::On),
             PageEvent::Download(true) => view.downloads += 1,
             PageEvent::Download(false) => view.downloads = view.downloads.saturating_sub(1),
             PageEvent::CloseRequested => self.close(id),
@@ -1303,7 +1337,8 @@ impl App {
             }
             if let Some((ctrl, core)) = &v.ctrl {
                 unsafe {
-                    set_muted(core, away, self.hidden);
+                    // Выключенный человеком звук вместе с группой не возвращается.
+                    set_muted(core, away || self.muted.contains(&id), self.hidden);
                     if away {
                         let _ = ctrl.SetIsVisible(false);
                     }
@@ -1393,6 +1428,44 @@ impl App {
         }
     }
 
+    /// Пункт меню вкладки: закрепить значком или открепить.
+    pub(crate) fn toggle_pinned(&mut self, id: TabId) {
+        let on = !self.tabs.is_pinned(id);
+        if self.tabs.is_away(id) || on && self.tabs.get(id).is_none_or(|t| t.url.is_empty() || t.private) {
+            return;
+        }
+        if self.tabs.set_pinned(id, on) {
+            (self.session_changed, self.ui_changed) = (true, true);
+        }
+    }
+
+    /// Значок звука на вкладке и пункт её меню: выключить или вернуть.
+    pub(crate) fn toggle_sound(&mut self, id: TabId) {
+        if self.tabs.get(id).is_none() || self.tabs.is_away(id) {
+            return;
+        }
+        let off = !self.muted.remove(&id);
+        if off {
+            self.muted.insert(id);
+        }
+        if let Some(v) = self.views.get(&id) {
+            if let Some((_, core)) = &v.ctrl {
+                // Пока видео возвращается на место, звук вернёт `video.rs`.
+                unsafe { set_muted(core, off || v.quiet.is_some(), self.hidden) };
+            }
+        }
+        self.ui_changed = true;
+    }
+
+    /// Что показать значком: выключен человеком, играет или ничего.
+    fn sound(&self, id: TabId) -> Option<&'static str> {
+        if self.muted.contains(&id) {
+            Some("muted")
+        } else {
+            self.views.get(&id).filter(|v| v.audio).map(|_| "playing")
+        }
+    }
+
     pub(crate) fn activate(&mut self, id: TabId) {
         self.leave_active();
         if self.tabs.activate(id) {
@@ -1401,11 +1474,17 @@ impl App {
     }
 
     pub(crate) fn close(&mut self, id: TabId) {
+        // Закреплённую случайно не закрыть: ни клавишами, ни средней кнопкой, ни самой странице.
+        if self.tabs.is_pinned(id) {
+            self.flash("Вкладка закреплена: сначала открепите её (правая кнопка по вкладке)");
+            return;
+        }
         let was_active = self.tabs.active() == id;
         let was_shown = self.tabs.shown().contains(&id);
         if self.tabs.close(id) {
             self.destroy(id);
             self.seen.remove(&id);
+            self.muted.remove(&id);
             if was_active {
                 self.switched();
             } else if was_shown {
@@ -1542,6 +1621,38 @@ impl App {
         }
     }
 
+    /// Кнопка «Картинка в картинке»: вынести самое большое видео страницы в маленькое окно или вернуть.
+    /// Просить это можно только «из нажатия», поэтому команда идёт через протокол DevTools самой странице.
+    pub(crate) fn toggle_pip(&mut self) {
+        let id = self.tabs.active();
+        let Some((core, gen)) = self.views.get(&id).and_then(|v| Some((v.ctrl.as_ref()?.1.clone(), v.gen))) else { return };
+        // В проверках окно скрыто: маленькое окно легло бы на чужой экран, поэтому только отмечаем видео.
+        let act = if self.hidden { "v.dataset.miniwebPip = '1'; return 'test'" } else { "await v.requestPictureInPicture(); return 'on'" };
+        let js = format!("(async () => {{ if (document.pictureInPictureElement) {{ await document.exitPictureInPicture(); return 'off' }} const v = [...document.querySelectorAll('video')].filter(v => v.videoWidth && !v.disablePictureInPicture).sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!v) return 'none'; {act} }})()");
+        let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |code, result| {
+            let answer = serde_json::from_str::<Value>(&result).ok().filter(|r| code.is_ok() && r.get("exceptionDetails").is_none());
+            post(Msg::PipDone(id, gen, answer.and_then(|r| r["result"]["value"].as_str().map(str::to_string))));
+            Ok(())
+        }));
+        let params = json!({ "expression": js, "awaitPromise": true, "returnByValue": true, "userGesture": true });
+        if unsafe { core.CallDevToolsProtocolMethod(w!("Runtime.evaluate"), &HSTRING::from(params.to_string()), &handler) }.is_err() {
+            self.flash("Не удалось вынести видео");
+        }
+    }
+
+    fn pip_done(&mut self, id: TabId, gen: u32, answer: Option<String>) {
+        let Some(v) = self.views.get_mut(&id).filter(|v| v.gen == gen) else { return };
+        match answer.as_deref() {
+            Some("none") => {
+                v.video = false;
+                self.flash("На странице уже нет видео");
+            }
+            Some(_) => {}
+            None => self.flash("Сайт не разрешает вынести это видео"),
+        }
+        self.ui_changed = true;
+    }
+
     /// Жёсткая перезагрузка: всё, что нужно этой странице, берётся из сети заново (и то, что она просит позже),
     /// кэш сайта (cache storage, service worker) удаляется. Кэш остальных сайтов не трогается, cookies и данные
     /// сайта остаются — вход не теряется.
@@ -1634,7 +1745,7 @@ impl App {
                     Some(State::Sleeping) => "sleeping",
                     _ => "unloaded",
                 };
-                json!({ "id": t.id, "title": t.title, "url": self.shown_url(t.id), "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private, "split": self.tabs.split_of(t.id).is_some() })
+                json!({ "id": t.id, "title": t.title, "url": self.shown_url(t.id), "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private, "split": self.tabs.split_of(t.id).is_some(), "sound": self.sound(t.id), "pinned": t.pinned })
             })
             .collect();
         let view = self.views.get(&active);
@@ -1655,6 +1766,10 @@ impl App {
             "notice": self.notice,
             "tabsAt": self.settings.tabs.name(),
             "theme": self.settings.theme.name(),
+            "dialLayout": self.settings.dial_layout.name(),
+            "overviewLayout": self.settings.overview_layout.name(),
+            "fx": { "on": self.settings.effects == Effects::On, "glass": self.settings.glass.0, "sheen": self.settings.sheen.0, "speed": self.settings.speed.name() },
+            "style": self.settings.style.name(),
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
@@ -1671,6 +1786,8 @@ impl App {
             "group": self.tabs.current(),
             "split": self.split_state(),
             "inspecting": self.inspected(active),
+            "video": view.is_some_and(|v| v.video),
+            "pip": view.is_some_and(|v| v.pip),
         });
         self.look.state(&mut state);
         // Плитки нужны только пустой вкладке.
@@ -1788,11 +1905,11 @@ impl App {
                     id,
                     state: v.state,
                     idle: self.seen.get(&id).map(|t| t.elapsed()).unwrap_or_default(),
-                    busy: shown.contains(&id) || self.inspected(id) || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
+                    busy: shown.contains(&id) || self.tabs.is_pinned(id) || self.inspected(id) || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
                 }
             })
             .collect();
-        for action in lifecycle::plan(&tabs, self.limits, memory().is_some_and(|m| m.dwMemoryLoad >= TIGHT_PERCENT)) {
+        for action in lifecycle::plan(&tabs, self.limits.chosen(self.settings.sleep_after), memory().is_some_and(|m| m.dwMemoryLoad >= TIGHT_PERCENT)) {
             let (id, unload) = match action {
                 Action::Sleep(id) => (id, false),
                 Action::Unload(id) => (id, true),
@@ -1957,14 +2074,22 @@ fn open_external(tabs: &mut Tabs, url: &str) {
     }
 }
 
+/// Только для проверки значка звука: движок молчит всегда. С ключом `--mute-audio` он не сообщает, что вкладка играет,
+/// а без него тест не должен быть слышен.
+fn silent() -> bool {
+    std::env::var_os("MINIWEB_SILENT").is_some()
+}
+
 /// `report`: в проверках (окно скрыто) страница получает то, что ответил сам WebView2.
-unsafe fn set_muted(core: &ICoreWebView2, muted: bool, report: bool) {
+pub(crate) unsafe fn set_muted(core: &ICoreWebView2, muted: bool, report: bool) {
     let Ok(c) = core.cast::<ICoreWebView2_8>() else { return };
-    let _ = c.SetIsMuted(muted);
+    let silent = report && silent();
+    let _ = c.SetIsMuted(muted || silent);
     if report {
         let mut now = BOOL::default();
         if c.IsMuted(&mut now).is_ok() {
-            let js = HSTRING::from(format!("window.__muted = {}", now.as_bool()));
+            // При вечной немоте движка странице сообщается то, что решила программа.
+            let js = HSTRING::from(format!("window.__muted = {}", if silent { muted } else { now.as_bool() }));
             let _ = core.ExecuteScript(&js, &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
         }
     }

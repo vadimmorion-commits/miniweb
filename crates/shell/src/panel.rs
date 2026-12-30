@@ -219,6 +219,9 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["sleepAfter"] = json!(self.settings.sleep_after.name());
+        // Что значит «как сейчас» на этом компьютере: минуты до сна и до выгрузки.
+        state["sleepUsual"] = json!([self.limits.sleep_after.as_secs() / 60, self.limits.unload_after.as_secs() / 60]);
         state["videoResume"] = json!(self.settings.video_resume.name() == "on");
         state["journal"] = json!(crate::journal::path(&self.data_dir).is_file());
         state["backup"] = json!(self.backup_status);
@@ -440,6 +443,8 @@ impl App {
                 self.ui_changed = true;
             }
             "activate" => self.activate(id),
+            "mute" => self.toggle_sound(id),
+            "pip" if from == From::Strip => self.toggle_pip(),
             "moveTab" => {
                 if self.tabs.move_to(id, v["to"].as_u64().unwrap_or(0) as usize) {
                     (self.session_changed, self.ui_changed) = (true, true);

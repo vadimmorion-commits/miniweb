@@ -34,10 +34,38 @@ choice!(Frame { Tabs = "tabs", System = "system" });
 choice!(DevtoolsAt { Right = "right", Window = "window" });
 // Где панель с адресом и кнопками.
 choice!(BarAt { Top = "top", Bottom = "bottom" });
-// Как разложены плитки быстрого доступа. Пока только сетка: строка, круг, листание — потом.
-choice!(DialLayout { Grid = "grid" });
+// Как разложены плитки быстрого доступа и карточки обзора вкладок.
+choice!(DialLayout { Grid = "grid", Circle = "circle", Pages = "pages" });
+choice!(OverviewLayout { Grid = "grid", Carousel = "carousel", Sheets = "sheets" });
 // Порядок как в `address::SEARCH_ENGINES`.
 choice!(Search { Google = "google", DuckDuckGo = "duckduckgo", Bing = "bing" });
+
+// «Стекло и анимации». Выключено: сначала память.
+choice!(Effects { Off = "off", On = "on" });
+// Скорость переходов при включённых эффектах.
+choice!(Speed { Normal = "normal", Fast = "fast", Smooth = "smooth" });
+
+/// Доля в процентах: сила стекла и яркость бликов.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Percent<const DEFAULT: u8>(pub u8);
+
+impl<const D: u8> Default for Percent<D> {
+    fn default() -> Self {
+        Self(D)
+    }
+}
+
+impl<const D: u8> Percent<D> {
+    fn parse(s: &str) -> Option<Self> {
+        s.parse().ok().filter(|p| *p <= 100).map(Self)
+    }
+}
+
+// Стиль оформления: форма вкладок, панели и кнопок групп. Цвета — отдельно, это палитра.
+choice!(Style { Strict = "strict", Soft = "soft", Arch = "arch" });
+
+// Через сколько минут усыплять вкладку. «auto» — как было всегда: сроки по объёму памяти компьютера.
+choice!(SleepAfter { Auto = "auto", M15 = "15", M30 = "30", M60 = "60", Never = "never" });
 
 // Запоминать место в видео. Выключено: пока не просили, на страницы ничего не ставим и адреса не копим.
 choice!(VideoResume { Off = "off", On = "on" });
@@ -100,8 +128,15 @@ pub struct Settings {
     pub autofill: Autofill,
     pub offer_save: Switch,
     pub dial_layout: DialLayout,
+    pub overview_layout: OverviewLayout,
     pub devtools: DevtoolsAt,
     pub video_resume: VideoResume,
+    pub effects: Effects,
+    pub glass: Percent<65>,
+    pub sheen: Percent<55>,
+    pub speed: Speed,
+    pub sleep_after: SleepAfter,
+    pub style: Style,
     /// Включённые модули, по порядку `MODULES`.
     pub modules: [Switch; MODULES.len()],
 }
@@ -110,7 +145,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -136,8 +171,15 @@ impl Settings {
             "autofill" => put(&mut self.autofill, Autofill::parse(value)),
             "offer_save" => put(&mut self.offer_save, Switch::parse(value)),
             "dial_layout" => put(&mut self.dial_layout, DialLayout::parse(value)),
+            "overview_layout" => put(&mut self.overview_layout, OverviewLayout::parse(value)),
             "devtools" => put(&mut self.devtools, DevtoolsAt::parse(value)),
             "video_resume" => put(&mut self.video_resume, VideoResume::parse(value)),
+            "effects" => put(&mut self.effects, Effects::parse(value)),
+            "glass" => put(&mut self.glass, Percent::parse(value)),
+            "sheen" => put(&mut self.sheen, Percent::parse(value)),
+            "speed" => put(&mut self.speed, Speed::parse(value)),
+            "style" => put(&mut self.style, Style::parse(value)),
+            "sleep_after" => put(&mut self.sleep_after, SleepAfter::parse(value)),
             _ => match (LISTS.iter().position(|l| l.id == key), MODULES.iter().position(|m| m.0.key() == key)) {
                 (Some(i), _) => put(&mut self.lists[i], Switch::parse(value)),
                 (_, Some(i)) => put(&mut self.modules[i], Switch::parse(value)),
@@ -149,12 +191,12 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
-            .chain([("tabs_width".to_string(), width)])
+            .chain([("tabs_width".to_string(), width), ("glass".to_string(), d.glass.0.to_string()), ("sheen".to_string(), d.sheen.0.to_string())])
             .chain(LISTS.iter().map(|l| (l.id.to_string(), Switch::On.name().to_string())))
             .chain(MODULES.iter().map(|m| (m.0.key(), Switch::On.name().to_string())))
             .collect()
@@ -198,6 +240,17 @@ mod tests {
         assert_eq!(s.devtools, DevtoolsAt::Right);
         assert!(s.set(&db, "devtools", "window").unwrap());
         assert_eq!(Settings::load(&db).unwrap().devtools, DevtoolsAt::Window);
+    }
+
+    #[test]
+    fn effects_are_off_until_asked() {
+        let db = Storage::in_memory().unwrap();
+        let mut s = Settings::load(&db).unwrap();
+        assert_eq!((s.effects, s.glass.0, s.sheen.0, s.speed), (Effects::Off, 65, 55, Speed::Normal));
+        assert!(s.set(&db, "effects", "on").unwrap() && s.set(&db, "glass", "100").unwrap() && s.set(&db, "speed", "fast").unwrap());
+        assert!(!s.set(&db, "glass", "101").unwrap() && !s.set(&db, "sheen", "-1").unwrap());
+        let loaded = Settings::load(&db).unwrap();
+        assert_eq!((loaded.effects, loaded.glass.0, loaded.speed), (Effects::On, 100, Speed::Fast));
     }
 
     #[test]

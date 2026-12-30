@@ -6,8 +6,8 @@
   // границы между ними и то, что видно в части без страницы. Места считает программа.
   type Tab = { id: number; title: string; url: string; icon: string; private: boolean }
   type Pane = { id: number; x: number; y: number; w: number; h: number; loaded: boolean }
-  type Props = { split: { stacked: boolean; panes: Pane[] }; tabs: Tab[]; active: number; icons: Record<string, string>; dial: { url: string; title: string; icon: string }[] | null }
-  let { split, tabs, active, icons, dial }: Props = $props()
+  type Props = { split: { stacked: boolean; panes: Pane[] }; tabs: Tab[]; active: number; icons: Record<string, string>; dial: { url: string; title: string; icon: string }[] | null; layout: string }
+  let { split, tabs, active, icons, dial, layout }: Props = $props()
 
   const label = (t?: Tab) => t?.title || t?.url || 'Новая вкладка'
   const find = (id: number) => tabs.find((t) => t.id === id)
@@ -58,7 +58,7 @@
       <div class="body">
         {#if !t?.url}
           {#if p.id === active && dial}
-            <Dial tiles={dial} {icons} incognito={!!t?.private} />
+            <Dial tiles={dial} {icons} incognito={!!t?.private} {layout} />
           {:else}
             <button class="empty" onclick={() => activate(p.id)}>Пустая часть. Нажмите, чтобы выбрать сайт</button>
           {/if}

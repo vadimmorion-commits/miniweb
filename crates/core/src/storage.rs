@@ -55,6 +55,9 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE history_gone (url INTEGER NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (url, since, until));
 ", "
     CREATE TABLE video (url TEXT PRIMARY KEY, pos INTEGER NOT NULL, at INTEGER NOT NULL);
+", "
+    -- Закреплённые вкладки: как и группа, сверяются по месту и адресу.
+    CREATE TABLE tab_pinned (pos INTEGER PRIMARY KEY, url TEXT NOT NULL);
 "];
 
 /// Запись без пароля.
@@ -98,7 +101,7 @@ impl Storage {
 
     pub fn save_session(&mut self, tabs: &Tabs) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs; DELETE FROM tab_groups; DELETE FROM tab_group; DELETE FROM closed_group; DELETE FROM tab_split;")?;
+        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs; DELETE FROM tab_groups; DELETE FROM tab_group; DELETE FROM closed_group; DELETE FROM tab_split; DELETE FROM tab_pinned;")?;
         // Приватные на диск не идут. Если активна приватная, после запуска откроется соседняя обычная из той же группы.
         let at = tabs.active_index();
         let near = |t: &&Tab| !t.private && t.group == tabs.current();
@@ -114,6 +117,9 @@ impl Storage {
             )?;
             let last = Some(t.id) == active || t.group != tabs.current() && tabs.groups().iter().any(|g| g.active == t.id);
             tx.execute("INSERT INTO tab_group VALUES (?1, ?2, ?3, ?4)", params![pos, t.url, t.group, last])?;
+            if t.pinned {
+                tx.execute("INSERT INTO tab_pinned VALUES (?1, ?2)", params![pos, t.url])?;
+            }
         }
         let saved: Vec<TabId> = tabs.list().iter().filter(|t| !t.private).map(|t| t.id).collect();
         for (n, split) in tabs.splits().iter().enumerate() {
@@ -142,6 +148,8 @@ impl Storage {
         let open = grouped("SELECT pos, url, grp, last FROM tab_group")?;
         let gone = grouped("SELECT pos, url, grp, 0 FROM closed_group")?;
         let place = |map: &HashMap<usize, (String, u32, bool)>, pos: usize, url: &str| map.get(&pos).filter(|g| g.0 == url).map_or((0, false), |g| (g.1, g.2));
+        let mut q = self.db.prepare("SELECT pos, url FROM tab_pinned")?;
+        let pinned = q.query_map([], |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, String>(1)?)))?.collect::<Result<HashMap<_, _>>>()?;
         let mut active = 0;
         let mut list = Vec::new();
         let mut last = Vec::new();
@@ -154,6 +162,7 @@ impl Storage {
             let mut t = tab(r)?;
             let (group, was) = place(&open, list.len(), &t.url);
             t.group = group;
+            t.pinned = pinned.get(&list.len()) == Some(&t.url);
             if was {
                 last.push(list.len());
             }
@@ -323,6 +332,20 @@ mod tests {
         for ext in ["db", "db-wal", "db-shm"] {
             let _ = std::fs::remove_file(path.with_extension(ext));
         }
+    }
+
+    #[test]
+    fn pinned_tabs_survive_a_restart() {
+        let mut s = Storage::in_memory().unwrap();
+        let mut tabs = s.load_session().unwrap();
+        let first = tabs.active();
+        tabs.get_mut(first).unwrap().url = "a".into();
+        let b = tabs.open("b", None, true);
+        assert!(tabs.set_pinned(b, true));
+        s.save_session(&tabs).unwrap();
+        let back = s.load_session().unwrap();
+        let got: Vec<(&str, bool)> = back.list().iter().map(|t| (t.url.as_str(), t.pinned)).collect();
+        assert_eq!(got, [("b", true), ("a", false)]);
     }
 
     #[test]

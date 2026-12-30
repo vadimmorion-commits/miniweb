@@ -5,8 +5,9 @@
   import Split from './Split.svelte'
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
+  import Sound from './Sound.svelte'
 
-  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean; split: boolean }
+  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean; split: boolean; sound: 'playing' | 'muted' | null; pinned: boolean }
   type State = {
     tabs: Tab[]
     active: number
@@ -32,14 +33,17 @@
     toolbar: [string, boolean][]
     editView: boolean
     pinned: boolean
+    dialLayout: string
     dial: { url: string; title: string; icon: string }[] | null
     groups: [number, string][]
     group: number
     inspecting?: boolean
+    video?: boolean
+    pip?: boolean
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null, groups: [], group: 1, split: null })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dialLayout: 'grid', dial: null, groups: [], group: 1, split: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
@@ -149,7 +153,7 @@
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
 
   // Перетаскивание вкладок: копия едет под мышью, остальные расступаются. Программе уходит итог.
-  type Carry = { id: number; pointer: number; x: number; y: number; dx: number; dy: number; box: DOMRect; area: DOMRect; strip: HTMLElement }
+  type Carry = { id: number; pinned: boolean; pointer: number; x: number; y: number; dx: number; dy: number; box: DOMRect; area: DOMRect; strip: HTMLElement }
   let grabbed: Carry | null = null
   // Что сейчас несут и где оно нарисовано.
   let carried: { id: number; left: number; top: number; width: number; height: number } | null = $state(null)
@@ -162,7 +166,7 @@
     const tab = (e.currentTarget as HTMLElement).parentElement!
     const strip = tab.parentElement!
     const box = tab.getBoundingClientRect()
-    grabbed = { id, pointer: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top, box, area: strip.getBoundingClientRect(), strip }
+    grabbed = { id, pinned: tab.classList.contains('pinned'), pointer: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top, box, area: strip.getBoundingClientRect(), strip }
   }
 
   function shift(e: PointerEvent) {
@@ -180,20 +184,30 @@
     // Копия не уходит за пределы полосы: выше и ниже уже страница.
     const fit = (v: number, from: number, to: number) => Math.min(Math.max(v, from), Math.max(from, to))
     const row = s.tabsAt === 'top'
-    const left = row ? fit(e.clientX - g.dx, g.area.left, g.area.right - g.box.width) : g.box.left
+    // Закреплённые в широкой колонке стоят рядком: их несут в обе стороны.
+    const free = g.pinned && !row && !icons
+    const left = row || free ? fit(e.clientX - g.dx, g.area.left, g.area.right - g.box.width) : g.box.left
     const top = row ? g.box.top : fit(e.clientY - g.dy, g.area.top, g.area.bottom - g.box.height)
     carried = { id: g.id, left, top, width: g.box.width, height: g.box.height }
     const chip = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.group).find((id) => id !== undefined)
     onto = chip !== undefined && chip !== String(s.group) ? chip : null
     if (onto !== null) return
-    // Место меняется, когда копия прошла середину соседа.
-    const centre = row ? left + g.box.width / 2 : top + g.box.height / 2
-    const places = [...g.strip.querySelectorAll<HTMLElement>('[data-tab]')].map((n) => (row ? n.offsetLeft + n.offsetWidth / 2 : n.offsetTop - g.strip.scrollTop + n.offsetHeight / 2))
     const from = s.tabs.findIndex((t) => t.id === g.id)
+    if (from < 0) return
     let to = from
-    while (to > 0 && centre < places[to - 1]) to--
-    while (to < places.length - 1 && centre > places[to + 1]) to++
-    if (from >= 0 && to !== from) s.tabs.splice(to, 0, ...s.tabs.splice(from, 1))
+    if (free) {
+      // Рядком: место той закреплённой, что под указателем.
+      const under = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).closest<HTMLElement>('.tab.pinned:not(.carried)')).find(Boolean)
+      if (under) to = s.tabs.findIndex((t) => t.id === +under.dataset.tab!)
+    } else {
+      // Место меняется, когда копия прошла середину соседа. Соседи — только своего вида.
+      const centre = row ? left + g.box.width / 2 : top + g.box.height / 2
+      const places = [...g.strip.querySelectorAll<HTMLElement>('[data-tab]')].map((n) => (row ? n.offsetLeft + n.offsetWidth / 2 : n.offsetTop - g.strip.scrollTop + n.offsetHeight / 2))
+      const same = (i: number) => !!s.tabs[i]?.pinned === g.pinned
+      while (to > 0 && same(to - 1) && centre < places[to - 1]) to--
+      while (to < places.length - 1 && same(to + 1) && centre > places[to + 1]) to++
+    }
+    if (to >= 0 && to !== from) s.tabs.splice(to, 0, ...s.tabs.splice(from, 1))
   }
 
   function put() {
@@ -272,13 +286,14 @@
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   <Groups groups={s.groups} current={s.group} compact={icons} drop={onto} />
   {#each s.tabs as t (t.id)}
-    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} class:parted={t.split} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
-      <button class="name" title={`${t.private ? 'Приватная: ' : ''}${label(t)}${t.split ? ' (в параллельном просмотре)' : ''}`} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} class:parted={t.split} class:pinned={t.pinned} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
+      <button class="name" title={`${t.private ? 'Приватная: ' : ''}${t.pinned ? 'Закреплена: ' : ''}${label(t)}${t.split ? ' (в параллельном просмотре)' : ''}${t.pinned ? '. Правая кнопка: открепить' : ''}`} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
         {#if t.private}<i class="mask">🕶</i>{/if}
-        {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
+        {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons || t.pinned}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
-      <button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>
+      {#if t.sound}<Sound id={t.id} state={t.sound} />{/if}
+      {#if !t.pinned}<button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>{/if}
     </div>
   {/each}
   {@render newTabs()}
@@ -292,9 +307,9 @@
 {/snippet}
 
 {#if carried && ghost}
-  <div class="ghost" class:icons class:private={ghost.private} style:left={`${carried.left}px`} style:top={`${carried.top}px`} style:width={`${carried.width}px`} style:height={`${carried.height}px`}>
-    {#if icon[ghost.icon]}<img src={icon[ghost.icon]} alt="" draggable="false" />{:else if icons}<b>{label(ghost)[0].toUpperCase()}</b>{/if}
-    {#if !icons}<span>{label(ghost)}</span>{/if}
+  <div class="ghost" class:icons={icons || ghost.pinned} class:private={ghost.private} style:left={`${carried.left}px`} style:top={`${carried.top}px`} style:width={`${carried.width}px`} style:height={`${carried.height}px`}>
+    {#if icon[ghost.icon]}<img src={icon[ghost.icon]} alt="" draggable="false" />{:else if icons || ghost.pinned}<b>{label(ghost)[0].toUpperCase()}</b>{/if}
+    {#if !icons && !ghost.pinned}<span>{label(ghost)}</span>{/if}
   </div>
 {/if}
 
@@ -326,6 +341,12 @@
         spellcheck="false"
       />
     </form>
+    <!-- Только когда на странице есть видео; поверх самой страницы ничего не рисуется. -->
+    {#if s.video && !s.editView}
+      <button class="pip" class:pressed={s.pip} aria-pressed={!!s.pip} title={s.pip ? 'Видео в маленьком окне: нажмите, чтобы вернуть на страницу' : 'Картинка в картинке: видео в маленьком окне поверх других программ'} onclick={() => send('pip')}>
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.8" y="4.2" width="14.4" height="11.6" rx="1.6" /><rect x="9.2" y="9.6" width="6" height="4.4" rx="1" fill="currentColor" /></svg>
+      </button>
+    {/if}
   {:else if id === 'star'}
     <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
   {:else if id === 'pin'}
@@ -417,9 +438,9 @@
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
   <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}>
     {#if s.split}
-      <Split split={s.split} tabs={s.tabs} active={s.active} icons={icon} dial={s.dial} />
+      <Split split={s.split} tabs={s.tabs} active={s.active} icons={icon} dial={s.dial} layout={s.dialLayout} />
     {:else if s.dial}
-      {#key s.active}<Dial tiles={s.dial} icons={icon} incognito={!!tab?.private} />{/key}
+      {#key s.active}<Dial tiles={s.dial} icons={icon} incognito={!!tab?.private} layout={s.dialLayout} />{/key}
     {/if}
   </div>
   {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
@@ -473,13 +494,38 @@
     display: none;
   }
   .tab {
+    position: relative;
     display: flex;
     flex: 0 1 220px;
     min-width: 0;
+    /* Узость вкладки меряется по ней самой: значку звука решать, где встать. */
+    container-type: inline-size;
     border-radius: var(--radius) var(--radius) 0 0;
   }
   .tab.active {
     background: var(--surface);
+  }
+  .tab.private :global(.sound) {
+    color: #fff;
+  }
+  @container (max-width: 110px) {
+    .tab :global(.sound) {
+      position: absolute;
+      right: 0;
+      bottom: 0;
+      width: 16px;
+      height: 16px;
+      border: 1px solid var(--border);
+      border-radius: 50%;
+      background: var(--field);
+    }
+    .tab :global(.sound svg) {
+      width: 10px;
+      height: 10px;
+    }
+    .tab.private :global(.sound) {
+      background: #5b3a8e;
+    }
   }
   /* Вкладки, которые сейчас делят экран. */
   .tab.parted {
@@ -545,13 +591,58 @@
   :global(body:has(.ghost) *) {
     cursor: grabbing !important;
   }
+  /* Закреплённые: только значок, без крестика, перед остальными и отделены чертой. */
+  .tab.pinned {
+    flex: 0 0 36px;
+  }
+  .tab.pinned .name {
+    justify-content: center;
+    padding: 0;
+  }
+  .tab.pinned .name > span:not(.dot) {
+    display: none;
+  }
+  .tab.pinned + .tab:not(.pinned),
+  .tab.pinned + .new {
+    position: relative;
+    margin-left: 9px;
+  }
+  .tab.pinned + .tab:not(.pinned)::before,
+  .tab.pinned + .new::before {
+    content: '';
+    position: absolute;
+    top: 5px;
+    bottom: 5px;
+    left: -6px;
+    border-left: 1px solid var(--border);
+  }
+  .column .tab.pinned + .tab:not(.pinned),
+  .column .tab.pinned + .new {
+    margin: 9px 0 0;
+  }
+  .column .tab.pinned + .tab:not(.pinned)::before,
+  .column .tab.pinned + .new::before {
+    top: -6px;
+    right: 4px;
+    bottom: auto;
+    left: 4px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .column:not(.icons) .tab.pinned {
+    width: 34px;
+  }
   .tabs.column {
-    flex-direction: column;
+    flex-flow: row wrap;
+    align-content: flex-start;
     box-sizing: border-box;
     height: auto;
     padding: 6px;
     overflow: hidden auto;
     scrollbar-width: thin;
+  }
+  .column :global(.groups) {
+    width: 100%;
   }
   .column :global(.groups:not(.compact)) {
     flex: none;
@@ -560,11 +651,12 @@
   }
   .column .tab {
     flex: none;
+    width: 100%;
     height: 30px;
     border-radius: var(--radius);
   }
   .column .new {
-    width: auto;
+    width: 100%;
     height: 30px;
     flex: none;
   }
@@ -580,9 +672,6 @@
     background: var(--border);
   }
   /* Только значки: название в подсказке, крестик в углу при наведении. */
-  .icons .tab {
-    position: relative;
-  }
   .icons .name {
     justify-content: center;
     padding: 0;
@@ -717,6 +806,13 @@
     position: relative;
     outline: 1px dashed var(--border);
     border-radius: 6px;
+  }
+  /* Адрес и кнопка видео делят одно место в ряду. */
+  .bar .pip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
   }
   .editing .item.wide {
     flex: 1;

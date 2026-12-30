@@ -5,6 +5,8 @@
   import GroupName from './GroupName.svelte'
   import Overview from './Overview.svelte'
   import Help from './Help.svelte'
+  import Choice from './Choice.svelte'
+  import Sound from './Sound.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
@@ -28,17 +30,22 @@
     modules: [string, string, boolean][]
     offerSave: boolean
     videoResume: boolean
+    sleepAfter: string
+    style: string
+    sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
     journal?: boolean
     install?: { here: boolean; present: boolean; status: string }
     update?: { current: string; found: string | null; notes: string | null; ready: boolean; status: string; busy: boolean } | null
-    tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
+    tabs: { id: number; title: string; url: string; icon: string; private: boolean; sound: 'playing' | 'muted' | null; pinned: boolean }[]
     private: boolean
     active: number
     groups: [number, string][]
     group: number
     theme: string
+    overviewLayout: string
+    fx: { on: boolean; glass: number; sheen: number; speed: string }
     tabsAt: string
     frame: string
     blocked: number
@@ -55,6 +62,9 @@
   }
 
   const themes = [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] as const
+  const sleeps = [['auto', 'Как сейчас'], ['15', '15 мин'], ['30', '30 мин'], ['60', '60 мин'], ['never', 'Никогда']] as const
+  const styles = [['strict', 'Строгий'], ['soft', 'Мягкий'], ['arch', 'Собранный']] as const
+  const speeds = [['fast', 'Быстро'], ['normal', 'Обычно'], ['smooth', 'Плавно']] as const
   const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа'], ['hidden', 'Скрытые']] as const
   const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
 
@@ -238,13 +248,13 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
-<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'} class:help={s?.panel === 'help'}>
+<main class:ready={!!s} class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'} class:help={s?.panel === 'help'}>
   {#if s && (s.panel === 'search' || s.panel === 'bookmarks' || s.panel === 'history' || s.panel === 'downloads')}
     {#key s.panel}<Library panel={s.panel} />{/key}
   {:else if s?.panel === 'help'}
     {#if s.help}<Help sections={s.help} />{/if}
   {:else if s?.panel === 'overview'}
-    <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} />
+    <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} layout={s.overviewLayout} />
   {:else if s?.panel === 'tabs'}
     <h2>Вкладки</h2>
     <div class="chips"><Groups groups={s.groups} current={s.group} /><GroupName groups={s.groups} /></div>
@@ -256,7 +266,8 @@
             {#if t.private}<i class="mask">🕶</i>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
             <span>{label(t)}</span>
           </button>
-          <button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>
+          {#if t.sound}<Sound id={t.id} state={t.sound} />{/if}
+          {#if t.pinned}<small title="Закреплённая: открепить — правой кнопкой">закреплена</small>{:else}<button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>{/if}
         </li>
       {/each}
     </ul>
@@ -344,6 +355,41 @@
     <!-- Всегда наверху: блок не должен перепрыгивать, когда после проверки нашлась новая версия. -->
     {#if s.update}{@render updates(s.update)}{/if}
     <button class="wide" id="open-help" title="F1" onclick={() => send('panel', { kind: 'help' })}>Справка</button>
+    <!-- Не fieldset: проверки считают наборы полей по порядку. -->
+    <div class="box" id="appearance">
+      <h3>Оформление</h3>
+      <Choice id="style" label="Стиль" options={styles} value={s.style} pick={(v) => set('style', v)} />
+      <p>Цвета</p>
+      <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
+        {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}
+          <optgroup label={group}>
+            {#each s.palettes.filter((p) => p[2] === group) as [key, name] (key)}<option value={key}>{name}</option>{/each}
+          </optgroup>
+        {/each}
+      </select>
+      <label class="file">Загрузить тему из файла<input type="file" id="theme-file" accept=".json" onchange={loadTheme} /></label>
+      {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
+      <label><input type="checkbox" id="effects" checked={s.fx.on} onchange={(e) => set('effects', e.currentTarget.checked ? 'on' : 'off')} />Стекло и анимации</label>
+      {#if s.fx.on}
+        <label class="range">Сила стекла <b>{s.fx.glass}%</b><input type="range" id="glass" min="0" max="100" step="5" value={s.fx.glass} onchange={(e) => set('glass', e.currentTarget.value)} /></label>
+        <label class="range">Яркость бликов <b>{s.fx.sheen}%</b><input type="range" id="sheen" min="0" max="100" step="5" value={s.fx.sheen} onchange={(e) => set('sheen', e.currentTarget.value)} /></label>
+        <p>Скорость переходов</p>
+        <Choice id="speed" label="Скорость переходов" options={speeds} value={s.fx.speed} pick={(v) => set('speed', v)} />
+        <p>Стекло — только в окнах самого браузера: открытую страницу сайта размыть нельзя.</p>
+      {:else}
+        <p>Выключено: так браузер занимает меньше памяти.</p>
+      {/if}
+    </div>
+    <div class="box" id="sleeping">
+      <h3>Усыплять вкладки</h3>
+      <Choice id="sleep-after" label="Через сколько усыплять вкладки" options={sleeps} value={s.sleepAfter} pick={(v) => set('sleep_after', v)} />
+      <p id="sleep-note">
+        {#if s.sleepAfter === 'auto'}Неактивная вкладка засыпает через {s.sleepUsual[0]} мин и выгружается из памяти через {s.sleepUsual[1]}.
+        {:else if s.sleepAfter === 'never'}Вкладки не засыпают и не выгружаются сами: памяти уходит больше всего.
+        {:else}Засыпает через {s.sleepAfter} мин, выгружается ещё через столько же. Памяти уходит больше, чем «Как сейчас».{/if}
+      </p>
+      <p>Не усыпляются: закреплённые, со звуком и отмеченные «Не усыплять этот сайт». Ушли из группы — её вкладки выгружаются сразу.</p>
+    </div>
     <label><input type="checkbox" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} />Запоминать место в видео</label>
     <p>Если вкладка выгружалась из памяти или браузер перезапускали, видео откроется на том же месте, на паузе.</p>
     <fieldset>
@@ -360,15 +406,6 @@
     </fieldset>
     <fieldset>
       <legend>Вид</legend>
-      <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
-        {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}
-          <optgroup label={group}>
-            {#each s.palettes.filter((p) => p[2] === group) as [key, name] (key)}<option value={key}>{name}</option>{/each}
-          </optgroup>
-        {/each}
-      </select>
-      <label class="file">Загрузить тему из файла<input type="file" id="theme-file" accept=".json" onchange={loadTheme} /></label>
-      {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
       <label><input type="checkbox" id="bar-bottom" checked={s.bar === 'bottom'} onchange={(e) => set('bar', e.currentTarget.checked ? 'bottom' : 'top')} />Адресная панель снизу</label>
       <button class="wide" id="view-edit" onclick={() => send('viewEdit', { on: !s!.editView })}>{s.editView ? 'Закончить изменение' : 'Изменить вид…'}</button>
       {#if s.editView}<p>Тащите кнопки мышью. Крестик прячет кнопку, плюс возвращает. Закрытие настроек заканчивает изменение.</p>{/if}
@@ -663,6 +700,26 @@
     width: 1px;
     height: 1px;
     opacity: 0;
+  }
+  .box {
+    margin: 8px 0 12px;
+    padding: 0 8px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .box h3 {
+    margin: 8px 0 4px;
+  }
+  .box p {
+    margin: 6px 0 4px;
+  }
+  .range {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .range input {
+    width: 100%;
+    margin: 0;
   }
   h2 {
     font-size: 15px;

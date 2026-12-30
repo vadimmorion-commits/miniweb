@@ -1,4 +1,5 @@
 //! Когда вкладке засыпать и когда выгружаться.
+use crate::settings::SleepAfter;
 use crate::tabs::TabId;
 use std::time::Duration;
 
@@ -26,6 +27,20 @@ impl Limits {
         } else {
             Self { sleep_after: min(5), unload_after: min(30), max_live: usize::MAX }
         }
+    }
+
+    /// Выбор человека поверх обычных сроков этого компьютера. Свой срок: засыпает через него, выгружается ещё
+    /// через столько же, и числом живых вкладки не ограничиваются — иначе они уснули бы раньше обещанного.
+    pub fn chosen(self, choice: SleepAfter) -> Self {
+        let minutes = match choice {
+            SleepAfter::Auto => return self,
+            SleepAfter::M15 => 15,
+            SleepAfter::M30 => 30,
+            SleepAfter::M60 => 60,
+            SleepAfter::Never => return Self { sleep_after: Duration::MAX, unload_after: Duration::MAX, max_live: usize::MAX },
+        };
+        let after = Duration::from_secs(minutes * 60);
+        Self { sleep_after: after, unload_after: after * 2, max_live: usize::MAX }
     }
 }
 
@@ -103,6 +118,15 @@ mod tests {
             c(5, State::Live, 30, true),
         ];
         assert_eq!(plan(&tabs, l, false), [Action::Sleep(3), Action::Sleep(4)]);
+    }
+
+    #[test]
+    fn the_chosen_time_replaces_the_usual_one() {
+        let usual = Limits::for_memory(4_000);
+        assert_eq!(usual.chosen(SleepAfter::Auto).sleep_after, Duration::from_secs(60));
+        let tabs = [c(1, State::Live, 899, false), c(2, State::Live, 900, false), c(3, State::Sleeping, 1800, false), c(4, State::Live, 1, false), c(5, State::Live, 2, false), c(6, State::Live, 3, false)];
+        assert_eq!(plan(&tabs, usual.chosen(SleepAfter::M15), false), [Action::Sleep(2), Action::Unload(3)]);
+        assert!(plan(&tabs, usual.chosen(SleepAfter::Never), false).is_empty());
     }
 
     #[test]

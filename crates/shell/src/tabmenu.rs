@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
-const ACTIONS: [&str; 10] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin", "split", "unsplit"];
+const ACTIONS: [&str; 12] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin", "split", "unsplit", "mute", "lock"];
 
 /// Номера пунктов «в группу»: столько плюс номер группы.
 const TO_GROUP: usize = 100;
@@ -81,7 +81,6 @@ impl App {
     pub(crate) fn tab_menu(&mut self, id: TabId) {
         // Скрытому окну проверок меню показывать негде.
         let Some(index) = self.tabs.visible().position(|t| t.id == id).filter(|_| !self.hidden) else { return };
-        let count = self.tabs.visible().count();
         let others = self.other_groups(self.tabs.current());
         let room = self.tabs.groups().len() < GROUP_LIMIT;
         let flag = |on: bool, f| if on { f } else { MF_STRING };
@@ -90,6 +89,11 @@ impl App {
         let private = self.tabs.is_private(id);
         let pinned = self.pinned(self.shown_url(id));
         let parted = self.tabs.split_of(id).is_some();
+        let muted = self.muted.contains(&id);
+        let fixed = self.tabs.is_pinned(id);
+        // Есть ли что закрывать «остальными» и «следующими»: закреплённые не в счёт.
+        let others_open = self.tabs.visible().any(|t| t.id != id && !t.pinned);
+        let later = self.tabs.visible().skip(index + 1).any(|t| !t.pinned);
         let chosen = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
             // Как в Chrome; у вкладки, которая уже в просмотре, — обратное действие.
@@ -102,9 +106,11 @@ impl App {
                 let _ = AppendMenuW(menu, MF_STRING, 10, w!("Убрать из параллельного просмотра"));
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(menu, flag(!fixed && (empty || private), MF_GRAYED), 12, if fixed { w!("Открепить вкладку") } else { w!("Закрепить вкладку") });
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED), 1, w!("Дублировать"));
             let _ = AppendMenuW(menu, flag(empty || private, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED) | flag(pinned, MF_CHECKED), 8, w!("В быстром доступе"));
+            let _ = AppendMenuW(menu, flag(empty, MF_GRAYED), 11, if muted { w!("Включить звук на вкладке") } else { w!("Выключить звук на вкладке") });
             let _ = AppendMenuW(menu, MF_STRING, 7, w!("Новая приватная вкладка\tCtrl+Shift+N"));
             if let Ok(groups) = CreatePopupMenu() {
                 for (id, name) in &others {
@@ -116,9 +122,9 @@ impl App {
                 let _ = AppendMenuW(menu, MF_POPUP, groups.0 as usize, w!("Перенести в группу"));
             }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            let _ = AppendMenuW(menu, MF_STRING, 3, w!("Закрыть\tCtrl+W"));
-            let _ = AppendMenuW(menu, flag(count < 2, MF_GRAYED), 4, w!("Закрыть остальные"));
-            let _ = AppendMenuW(menu, flag(index + 1 >= count, MF_GRAYED), 5, w!("Закрыть следующие"));
+            let _ = AppendMenuW(menu, flag(fixed, MF_GRAYED), 3, if fixed { w!("Закрыть (сначала открепите)") } else { w!("Закрыть\tCtrl+W") });
+            let _ = AppendMenuW(menu, flag(!others_open, MF_GRAYED), 4, w!("Закрыть остальные"));
+            let _ = AppendMenuW(menu, flag(!later, MF_GRAYED), 5, w!("Закрыть следующие"));
             let _ = AppendMenuW(menu, flag(!self.tabs.can_reopen(), MF_GRAYED), 6, w!("Вернуть закрытую\tCtrl+Shift+T"));
             self.popup(menu)
         };
@@ -158,6 +164,8 @@ impl App {
             "split" => self.split_add(id),
             "unsplit" => self.split_command(id, &json!({ "action": "remove" })),
             "pin" => self.pin_tab(id),
+            "mute" => self.toggle_sound(id),
+            "lock" => self.toggle_pinned(id),
             "awake" => {
                 if let Some(host) = self.tabs.get(id).filter(|t| !t.private).and_then(|t| host_of(&t.url)) {
                     let value = if self.kept_awake(id) { "0" } else { "1" };
@@ -170,7 +178,7 @@ impl App {
             "others" => {
                 self.tabs.keep_closed(ids.len());
                 self.activate(id);
-                ids.into_iter().filter(|&other| other != id).for_each(|other| self.close(other));
+                ids.into_iter().filter(|&other| other != id && !self.tabs.is_pinned(other)).collect::<Vec<_>>().into_iter().for_each(|other| self.close(other));
             }
             "right" => {
                 // Активная из закрываемых: сначала переходим на ту, где открыто меню.
@@ -178,7 +186,7 @@ impl App {
                     self.activate(id);
                 }
                 self.tabs.keep_closed(ids.len());
-                ids.into_iter().skip(index + 1).for_each(|other| self.close(other));
+                ids.into_iter().skip(index + 1).filter(|&other| !self.tabs.is_pinned(other)).collect::<Vec<_>>().into_iter().for_each(|other| self.close(other));
             }
             "reopen" => self.command(Command::Reopen),
             _ => return,

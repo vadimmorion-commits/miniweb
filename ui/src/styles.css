@@ -1,0 +1,96 @@
+/* Стили «Мягкий» и «Собранный». «Строгий» — обычный вид, для него правил нет.
+   Высоты ряда вкладок (34) и панели (38) не меняются: по ним программа ставит страницу. */
+
+/* Мягкий: вкладки и панель — скруглённые островки. */
+:root[data-style='soft'] .tabs:not(.column) {
+  height: 28px;
+  padding: 3px 0 3px 8px;
+  gap: 5px;
+}
+:root[data-style='soft'] .tabs .tab,
+:root[data-style='soft'] .ghost,
+:root[data-style='soft'] .tabs .new {
+  border-radius: var(--radius);
+}
+:root[data-style='soft'] .tabs .tab:hover:not(.active):not(.private) {
+  background: var(--hover);
+}
+:root[data-style='soft'] .tabs .tab.active:not(.private) {
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+:root[data-style='soft'] .tabs .tab.active.parted {
+  box-shadow: inset 0 2px 0 var(--warning);
+}
+:root[data-style='soft'] .bar {
+  height: 32px;
+  margin: 3px 6px;
+  border: 0;
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+:root[data-style='soft'] .bar form input {
+  border-radius: var(--radius);
+}
+:root[data-style='soft'] .groups .chip {
+  width: 32px;
+  min-width: 32px;
+  border-radius: 999px;
+}
+:root[data-style='soft'] .groups.compact .chip {
+  width: 28px;
+  min-width: 28px;
+  border-radius: 10px;
+}
+
+/* Собранный: прямые вкладки с чертами, срезанные кнопки групп. */
+:root[data-style='arch'] .tabs:not(.column) {
+  height: 29px;
+  padding: 4px 0 0 4px;
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-style='arch'] .tabs .tab,
+:root[data-style='arch'] .ghost,
+:root[data-style='arch'] .tabs .new {
+  border-radius: 0;
+}
+:root[data-style='arch'] .tabs:not(.column) .tab {
+  border-right: 1px solid var(--border);
+}
+:root[data-style='arch'] .tabs .tab.active::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background: var(--text);
+}
+:root[data-style='arch'] .tabs .tab.private.active::after {
+  background: #fff;
+}
+:root[data-style='arch'] .bar {
+  height: 37px;
+  border-bottom: 1px solid var(--border);
+}
+:root[data-style='arch'] .bar.bottom {
+  border-top: 1px solid var(--border);
+  border-bottom: 0;
+}
+:root[data-style='arch'] .bar form input {
+  border-radius: max(2px, var(--radius));
+}
+:root[data-style='arch'] .groups .chip {
+  border-width: 0;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--border);
+  clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 5px, 100% calc(100% - 5px), calc(100% - 5px) 100%, 5px 100%, 0 calc(100% - 5px), 0 5px);
+}
+:root[data-style='arch'] .groups .chip.current,
+:root[data-style='arch'] .groups .chip.add {
+  box-shadow: none;
+}
+:root[data-style='arch'] .groups .chip.drop {
+  clip-path: none;
+}

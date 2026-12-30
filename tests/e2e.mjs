@@ -39,6 +39,9 @@ const pages = {
   '/normal-mark': page('NormalTitleMark'),
   '/private-asleep': page('Asleep'),
   '/perm': page('Perm'),
+  // Настоящее видео без файла: кадры рисует сама страница.
+  '/clip': page('Clip', '<canvas id=c width=320 height=180></canvas><video id=v muted></video><script>const g = c.getContext("2d"); let n = 0; setInterval(() => { g.fillStyle = n++ % 2 ? "red" : "blue"; g.fillRect(0, 0, 320, 180) }, 200); v.srcObject = c.captureStream(); v.play()</script>'),
+  '/tone': page('Tone', '<audio src=/tone.wav autoplay loop></audio>'),
   '/film': page('Film', '<video id=v src="/film.wav" controls autoplay preload=auto></video>'),
   '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p><a id=d href="file:///C:/Windows/win.ini" style=top:210px>файл</a>'),
 }
@@ -55,6 +58,11 @@ const film = (() => {
   head.writeUInt32LE(data.length, 40)
   return Buffer.concat([head, data])
 })()
+const tone = (() => {
+  const wave = Buffer.from(film)
+  for (let i = 44; i < wave.length; i++) wave[i] = 128 + Math.round(2 * Math.sin(i / 3))
+  return wave
+})()
 // Поддельный выпуск для проверки обновления. Настоящую программу по голому HTTP антивирус обрывает,
 // поэтому «новая версия» здесь — пустышка с заголовком программы; перед перезапуском кладём настоящую.
 const fresh = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(300 * 1024), Buffer.from('NEW-VERSION')])
@@ -67,6 +75,10 @@ const server = createServer((q, r) => {
   }
   if (q.url === '/release/miniweb.exe') return r.end(fresh)
   // С перемоткой: без ответа на часть файла проигрыватель не переходит по времени.
+  if (q.url === '/tone.wav') {
+    r.writeHead(200, { 'content-type': 'audio/wav', 'content-length': tone.length })
+    return r.end(tone)
+  }
   if (q.url === '/film.wav') {
     const range = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? '')
     const from = range ? Number(range[1]) : 0
@@ -176,9 +188,11 @@ const activeTitle = async () => (await state()).tabs.find((t) => t.active)?.titl
 let proc
 // Обновление проверяется на копии exe: настоящий файл не заменяется.
 let program = exe
+// Проверке значка звука нужен движок без `--mute-audio`: тогда немоту держит сама программа (`MINIWEB_SILENT`).
+let silent = false
 function start(...args) {
   proc = spawn(program, ['--hidden', `--data-dir=${data}`, ...args], {
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--mute-audio --remote-debugging-port=${PORT}` },
+    env: { ...process.env, ...(silent ? { MINIWEB_SILENT: '1' } : {}), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `${silent ? '' : '--mute-audio '}--remote-debugging-port=${PORT}` },
     stdio: 'ignore',
   })
   return until(async () => (await state()).tabs.length, 20000)
@@ -619,6 +633,27 @@ try {
   check('в списке все двенадцать тем дизайнера, по стилям', await until(async () => (await inSide(`[...document.querySelectorAll('#palette optgroup')].map(g => g.label + ':' + g.children.length).join()`)) === 'Строгие:4,Мягкие:4,Собранные:4'))
   await choose('#palette', 'indigo')
   check('тема из добавленных применяется', await until(async () => ['#f3f4f9', '#242736'].includes(await colour())), await colour())
+  // «Стекло и анимации»: сначала ни одного эффекта.
+  const fx = (where) => where(`[document.documentElement.dataset.effects ?? '', getComputedStyle(document.body).backgroundImage.startsWith('radial'), document.documentElement.style.getPropertyValue('--glass')].join()`)
+  check('эффекты сначала выключены', (await fx(inUi)) === ',false,' && (await fx(inSide)) === ',false,' && !(await inSide(`!!document.getElementById('glass')`)), `${await fx(inUi)} ${await fx(inSide)}`)
+  await clickSide('#effects')
+  check('включаются сразу в обоих окнах', await until(async () => (await fx(inUi)) === 'on,true,0.65' && (await fx(inSide)) === 'on,true,0.65'), `${await fx(inUi)} ${await fx(inSide)}`)
+  await choose('#glass', '90')
+  await clickSide('#speed [data-choice="fast"]')
+  check('сила стекла и скорость применяются', await until(async () => (await fx(inUi)) === 'on,true,0.9' && (await inUi(`document.documentElement.style.getPropertyValue('--speed')`)) === '0.6'), await fx(inUi))
+  await clickSide('#effects')
+  check('выключили — от эффектов не осталось ничего', await until(async () => (await fx(inUi)) === ',false,' && (await inUi(`document.documentElement.getAttribute('style') ?? ''`)) === ''), await fx(inUi))
+  // Три стиля: переключаются сразу, высота окна браузера не меняется.
+  const shape = () => inUi(`(() => { const t = document.querySelector('.tab.active'), c = getComputedStyle(t); return [document.documentElement.dataset.style ?? '', parseFloat(c.borderTopLeftRadius) > 0, parseFloat(c.borderBottomLeftRadius) > 0, getComputedStyle(t, '::after').height === '2px', document.querySelector('.bar').offsetTop + document.querySelector('.bar').offsetHeight].join() })()`)
+  const strictShape = await shape()
+  const bottom = +strictShape.split(',')[4]
+  check('стиль по умолчанию — строгий', strictShape.startsWith(',true,false,false,'), strictShape)
+  await clickSide('#style [data-choice="soft"]')
+  check('мягкий: вкладки островками', await until(async () => { const s = (await shape()).split(','); return s.slice(0, 4).join() === 'soft,true,true,false' && Math.abs(+s[4] - bottom) <= 3 }), await shape())
+  await clickSide('#style [data-choice="arch"]')
+  check('собранный: прямые с чертой под открытой', await until(async () => (await shape()) === `arch,false,false,true,${bottom}`), await shape())
+  await clickSide('#style [data-choice="strict"]')
+  check('и обратно строгий', await until(async () => (await shape()) === strictShape), await shape())
   await choose('#palette', 'warm')
   check('тема меняет цвета', await until(async () => ['#f6f1e8', '#2f2720'].includes(await colour())), await colour())
   const pack = (text) => JSON.stringify({ name: 'Проверка', light: { frame: '#ffffff', surface: '#fefefe', field: '#ffffff', border: '#000000', text, warning: '#6b3a00', danger: '#8b0000' }, dark: { frame: '#000000', surface: '#010101', field: '#000000', border: '#ffffff', text: '#ffffff', warning: '#ffd060', danger: '#ff9a90' } })
@@ -1558,6 +1593,27 @@ try {
   check('открытую вкладку можно выбрать вместо набора', await until(() => inUi(`[...document.querySelectorAll('.offer-site')].some(b => b.textContent.includes('B'))`)))
   await inUi(`[...document.querySelectorAll('.offer-site')].find(b => b.textContent.includes('B')).click()`)
   check('и она становится плиткой', await until(async () => (await tiles()) === 'Первый,B'), await tiles())
+  // Виды плиток: по кругу и листами.
+  const layout = () => inUi(`document.querySelector('.dial')?.dataset.layout`)
+  await uiClick('#dial-layout [data-choice="circle"]')
+  const hub = () => inUi(`document.querySelector('.hub b')?.textContent`)
+  check('плитки по кругу, в середине — верхняя', await until(async () => (await layout()) === 'circle' && (await hub()) === 'Первый'), `${await layout()} ${await hub()}`)
+  await uiClick('#dial-forward')
+  check('кольцо поворачивается', await until(async () => (await hub()) === 'B' && (await inUi(`document.querySelector('.tile.top .name').textContent`)) === 'B'), await hub())
+  for (let i = 0; i < 10; i++) await send('dialAdd', { url: `${base}/more${i}`, title: `Ещё ${i}` })
+  check('на кольце не больше десяти, счёт идёт по всем', await until(async () => (await inUi(`document.querySelectorAll('.dial [data-dial]').length`)) === 10 && (await inUi(`document.querySelector('.hub small').textContent`)).endsWith('из 12')))
+  await uiClick('#dial-layout [data-choice="pages"]')
+  const onSheet = () => inUi(`document.querySelectorAll('.dial [data-dial]').length + ' ' + document.querySelectorAll('.pager [data-page]').length + ' ' + !!document.querySelector('#dial-add')`)
+  check('листами: шесть на листе, три листа', await until(async () => (await onSheet()) === '6 3 false'), await onSheet())
+  const stage = () => inUi(`JSON.stringify(document.getElementById('dial-next').getBoundingClientRect())`)
+  const pagerAt = await stage()
+  await uiClick('.pager [data-page="2"]')
+  check('на последнем листе «Добавить сайт», стрелки не прыгают', await until(async () => (await onSheet()) === '0 3 true') && (await stage()) === pagerAt, `${await onSheet()} ${pagerAt} ${await stage()}`)
+  await uiClick('#dial-next')
+  check('стрелка листает по кругу', await until(async () => (await tiles()).startsWith('Первый,B')), await tiles())
+  for (let i = 0; i < 10; i++) await send('dialRemove', { url: `${base}/more${i}` })
+  await uiClick('#dial-layout [data-choice="grid"]')
+  await until(async () => (await layout()) === 'grid' && (await tiles()) === 'Первый,B')
   await quit()
 
   // Группы вкладок: видна только своя, чужая выгружается и молчит.
@@ -1727,6 +1783,38 @@ try {
   await inSide(`document.querySelector('li .card').click()`)
   check('щелчок по плитке открывает вкладку', await until(async () => !(await side()) && (await activeTitle()) === 'B'))
   await send('panel', { kind: 'settings' })
+  await send('panel')
+  await until(async () => !(await side()))
+  // Карусель и листы: выбор на виду и запоминается. Шесть вкладок — это два листа.
+  const tabList = () => inUi(`[...document.querySelectorAll('.tab')].map(t => +t.dataset.tab)`)
+  const own = await tabList()
+  for (let i = 0; i < 5; i++) await send('new')
+  await until(async () => (await tabList()).length === own.length + 5)
+  await send('activate', { id: own[0] })
+  await openOverview()
+  await clickSide('#overview-layout [data-choice="carousel"]')
+  const carousel = () => inSide(`document.getElementById('carousel-at')?.textContent + ' ' + document.querySelectorAll('.view[data-layout="carousel"] li').length`)
+  check('обзор каруселью: средняя и две справа', await until(async () => (await carousel()) === '1 / 6 3'), await carousel())
+  await clickSide('#carousel-next')
+  check('карусель листается', await until(async () => (await carousel()) === '2 / 6 4'), await carousel())
+  await inSide(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`)
+  check('и стрелкой', await until(async () => (await carousel()) === '3 / 6 5'), await carousel())
+  await send('panel')
+  await until(async () => !(await side()))
+  await openOverview()
+  check('вид обзора запоминается', await until(async () => (await inSide(`document.querySelector('.view')?.dataset.layout`)) === 'carousel'))
+  await clickSide('#overview-layout [data-choice="sheets"]')
+  const sheets = () => inSide(`document.querySelectorAll('.view[data-layout="sheets"] li').length + ' ' + document.querySelectorAll('[data-sheet]').length`)
+  check('обзор листами: четыре на листе, два листа', await until(async () => (await sheets()) === '4 2'), await sheets())
+  await clickSide('#sheet-next')
+  check('второй лист', await until(async () => (await sheets()) === '2 2' && (await inSide(`document.querySelector('[data-sheet="1"]').getAttribute('aria-pressed')`)) === 'true'), await sheets())
+  await clickSide('#overview-layout [data-choice="grid"]')
+  check('и обратно сеткой все шесть', await until(async () => (await inSide(`document.querySelectorAll('.view[data-layout="grid"] li').length`)) === 6))
+  await send('panel')
+  await until(async () => !(await side()))
+  for (const id of (await tabList()).filter((id) => !own.includes(id))) await send('close', { id })
+  await until(async () => (await tabList()).length === own.length)
+  await openOverview()
   check('кнопку обзора можно переставить в «Изменить вид»', await until(async () => !!(await side())))
   await send('viewEdit', { on: true })
   check('и спрятать', await until(() => inUi(`!!document.querySelector('[data-badge="overview"]')`)))
@@ -1965,8 +2053,108 @@ try {
     }
   }
 
+  // Значок звука на вкладке.
+  silent = true
+  await start(`--data-dir=${join(data, 'sound')}`)
+  await ready(join(data, 'sound'))
+  await send('navigate', { text: `${base}/tone` })
+  await until(async () => (await activeTitle()) === 'Tone')
+  await evaluate(await site('/tone'), `document.querySelector('audio').play().then(() => 1)`)
+  const sound = () => inUi(`(b => b ? (b.classList.contains('muted') ? 'muted' : 'playing') : 'нет')(document.querySelector('.tab .sound'))`)
+  check('играющая вкладка со значком звука', await until(async () => (await sound()) === 'playing', 20000), await sound())
+  const corner = () => inUi(`getComputedStyle(document.querySelector('.tab .sound')).position`)
+  check('на широкой вкладке это кнопка в ряду', (await corner()) === 'static' || (await corner()) === 'relative', await corner())
+  const toneId = await inUi(`+document.querySelector('.tab').dataset.tab`)
+  await inUi(`document.querySelector('.tab .sound').click()`)
+  check('нажатие выключает звук', await until(async () => (await sound()) === 'muted' && (await evaluate(await site('/tone'), 'window.__muted')) === true), await sound())
+  await send('set', { key: 'tabs', value: 'left' })
+  check('в колонке значков — кружок в углу', await until(async () => (await corner()) === 'absolute' && (await sound()) === 'muted'), await corner())
+  await send('set', { key: 'tabs', value: 'top' })
+  await inUi(`document.querySelector('.tab .sound').click()`)
+  check('и включает обратно', await until(async () => (await sound()) === 'playing' && (await evaluate(await site('/tone'), 'window.__muted')) === false), await sound())
+  await send('tabAction', { id: toneId, action: 'mute' })
+  check('то же из меню вкладки', await until(async () => (await sound()) === 'muted'), await sound())
+  await send('new')
+  for (let i = 0; i < 14; i++) await send('new')
+  check('на узкой вкладке — тоже кружок', await until(async () => (await corner()) === 'absolute'), await corner())
+  await quit()
+  silent = false
+
+  // Кнопка «Картинка в картинке».
+  await start(`--data-dir=${join(data, 'pip')}`)
+  await ready(join(data, 'pip'))
+  const pipButton = () => inUi(`!!document.querySelector('.bar .pip')`)
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  check('на странице без видео кнопки нет', (await pipButton()) === false)
+  await send('navigate', { text: `${base}/clip` })
+  check('есть видео — кнопка справа от адреса', await until(async () => (await pipButton()) === true && (await inUi(`document.querySelector('.bar .pip').getBoundingClientRect().left >= document.querySelector('.bar form').getBoundingClientRect().right`))), `${await pipButton()}`)
+  await inUi(`document.querySelector('.bar .pip').click()`)
+  check('нажатие доходит до видео', await until(async () => (await evaluate(await site('/clip'), `document.getElementById('v').dataset.miniwebPip`)) === '1'))
+  await send('navigate', { text: `${base}/a` })
+  check('ушли со страницы — кнопка пропала', await until(async () => (await activeTitle()) === 'A' && (await pipButton()) === false))
+  await quit()
+
+  // Закреплённые вкладки.
+  const pinDir = `--data-dir=${join(data, 'pinned')}`
+  await start(pinDir)
+  await ready(join(data, 'pinned'))
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  for (const [path, title] of [['/b', 'B'], ['/iconic', 'Iconic']]) {
+    await send('new')
+    await send('navigate', { text: base + path })
+    await until(async () => (await activeTitle()) === title)
+  }
+  const pinIds = () => inUi(`[...document.querySelectorAll('.tab')].map(t => +t.dataset.tab)`)
+  const pinned = () => inUi(`[...document.querySelectorAll('.tab')].map(t => t.classList.contains('pinned') ? 'p' : 'o').join('')`)
+  const [idA, idB, idI] = await pinIds()
+  await send('tabAction', { id: idI, action: 'lock' })
+  check('закреплённая встаёт первой, без крестика и без названия', await until(async () => (await titles()) === 'Iconic,A,B' && (await pinned()) === 'poo' && (await inUi(`(t => !t.querySelector('.x') && getComputedStyle(t.querySelector('.name span:last-child')).display === 'none' && t.getBoundingClientRect().width < 45)(document.querySelector('.tab.pinned'))`))), `${await titles()} ${await pinned()}`)
+  await send('close', { id: idI })
+  check('закрыть её нельзя, о причине сказано', await until(async () => (await state()).notice.includes('закреплена')) && (await titles()) === 'Iconic,A,B', (await state()).notice)
+  await send('tabAction', { id: idA, action: 'others' })
+  check('«Закрыть остальные» её пропускает', await until(async () => (await titles()) === 'Iconic,A'), await titles())
+  await send('moveTab', { id: idA, to: 0 })
+  await sleep(400)
+  check('обычную вперёд закреплённой не поставить', (await titles()) === 'Iconic,A', await titles())
+  await send('set', { key: 'tabs', value: 'left' })
+  await send('set', { key: 'tabs_width', value: '220' })
+  check('в широкой колонке значок сверху, вкладка во всю ширину под ним', await until(() => inUi(`(() => { const [p, t] = [...document.querySelectorAll('.tab')].map(e => e.getBoundingClientRect()); return !!t && p.width === 34 && t.width > 180 && t.top > p.bottom })()`)))
+  await send('set', { key: 'tabs', value: 'top' })
+  await inUi(`document.querySelector('.tabs .groups .add').click()`)
+  await until(async () => (await titles()) === 'Новая вкладка')
+  check('в другой группе чужой закреплённой нет', (await pinned()) === 'o')
+  await inUi(`document.querySelector('.groups .pick').click()`)
+  await until(async () => (await titles()) === 'Iconic,A')
+  await quit()
+  await start(pinDir)
+  check('после перезапуска на месте и закреплена', await until(async () => (await titles()) === 'Iconic,A' && (await pinned()) === 'po'), `${await titles()} ${await pinned()}`)
+  await send('tabAction', { id: (await pinIds())[0], action: 'lock' })
+  check('открепили — крестик вернулся', await until(async () => (await pinned()) === 'oo' && (await inUi(`document.querySelectorAll('.tab .x').length`)) === 2), await pinned())
+  await quit()
+
   // Сроки в секундах вместо минут.
   await start('--timers=5,25')
+  // «Никогда»: вкладка не засыпает и по прошествии срока.
+  await send('panel', { kind: 'settings' })
+  check('по умолчанию — как сейчас, со сроками этого компьютера', await until(async () => (await inSide(`document.querySelector('#sleep-after [aria-pressed="true"]')?.textContent`)) === 'Как сейчас' && /через \d+ мин/.test(await inSide(`document.getElementById('sleep-note').textContent`))))
+  await clickSide('#sleep-after [data-choice="never"]')
+  await send('panel')
+  await send('new')
+  await send('navigate', { text: `${base}/b` })
+  await until(async () => (await activeTitle()) === 'B')
+  const watched = await inUi(`+document.querySelector('.tab.active').dataset.tab`)
+  await send('new')
+  await sleep(18000)
+  const asleep = () => inUi(`document.querySelector('.tab[data-tab="${watched}"]').classList.contains('idle')`)
+  check('«никогда»: вкладка не засыпает', (await asleep()) === false)
+  await send('set', { key: 'sleep_after', value: '15' })
+  await sleep(15000)
+  check('«15 минут»: раньше срока не засыпает', (await asleep()) === false)
+  await send('set', { key: 'sleep_after', value: 'auto' })
+  check('вернули «как сейчас» — засыпает', await until(async () => (await asleep()) === true, 30000))
+  await send('close', { id: watched })
   await send('new')
   // Вкладка уже на этой странице: ждём новый документ, иначе набранное пропадёт при перезагрузке.
   await evaluate(await site('/form'), 'window.old = true').catch(() => {})

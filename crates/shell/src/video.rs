@@ -7,9 +7,8 @@ use miniweb_core::tabs::TabId;
 use miniweb_core::video::key;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_8;
 use webview2_com::{AddScriptToExecuteOnDocumentCreatedCompletedHandler, ExecuteScriptCompletedHandler};
-use windows::core::{Interface, HSTRING};
+use windows::core::HSTRING;
 
 /// Дольше страницу без звука не держим: видео на ней могло не оказаться.
 const QUIET: Duration = Duration::from_secs(20);
@@ -55,12 +54,13 @@ impl App {
     }
 
     fn let_sound(&mut self, id: TabId) {
+        let muted = self.muted.contains(&id);
         let Some(v) = self.views.get_mut(&id) else { return };
-        if v.quiet.take().is_none() || v.shared.away.get() {
+        if v.quiet.take().is_none() || v.shared.away.get() || muted {
             return;
         }
-        if let Some(c) = v.ctrl.as_ref().and_then(|c| c.1.cast::<ICoreWebView2_8>().ok()) {
-            let _ = unsafe { c.SetIsMuted(false) };
+        if let Some((_, core)) = &v.ctrl {
+            unsafe { crate::app::set_muted(core, false, self.hidden) };
         }
     }
 

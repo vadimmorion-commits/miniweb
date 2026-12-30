@@ -1,0 +1,188 @@
+/* «Стекло и анимации». Всё здесь — только под :root[data-effects='on']: без атрибута нет ни одного эффекта.
+   Только действия человека: в простое ничего не движется. Размыть страницу сайта нельзя — это другое окно,
+   поэтому «стекло» лежит на нашем же цветном фоне. */
+:root[data-effects='on'] {
+  --fast: calc(160ms * var(--speed, 1));
+  --mid: calc(180ms * var(--speed, 1));
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --blur: calc(20px * var(--glass, 0.65));
+  --glass-frame: color-mix(in srgb, var(--frame) calc(94% - 34% * var(--glass, 0.65)), transparent);
+  --glass-surface: color-mix(in srgb, var(--surface) calc(96% - 28% * var(--glass, 0.65)), transparent);
+  --glass-field: color-mix(in srgb, var(--field) calc(97% - 22% * var(--glass, 0.65)), transparent);
+  --edge: inset 0 1px 0 rgb(255 255 255 / calc(0.6 * var(--shine, 0.55)));
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-effects='on'] {
+    --edge: inset 0 1px 0 rgb(255 255 255 / calc(0.22 * var(--shine, 0.55)));
+  }
+}
+:root[data-effects='on'] body {
+  background:
+    radial-gradient(60% 55% at 14% 18%, #7298e047, transparent 65%),
+    radial-gradient(50% 50% at 86% 12%, #9a7ece3d, transparent 60%),
+    radial-gradient(55% 60% at 78% 88%, #5cb2a838, transparent 65%),
+    radial-gradient(45% 50% at 22% 86%, #d6a8762e, transparent 62%),
+    var(--frame);
+}
+
+/* Поверхности */
+:root[data-effects='on'] .bar,
+:root[data-effects='on'] .tab.active:not(.private),
+:root[data-effects='on'] .page,
+:root[data-effects='on'] main {
+  background: var(--glass-surface);
+  box-shadow: var(--edge);
+}
+:root[data-effects='on'] .dial .open:not(.add),
+:root[data-effects='on'] main li.sheen,
+:root[data-effects='on'] .box,
+:root[data-effects='on'] fieldset {
+  background: var(--glass-field);
+  box-shadow: var(--edge), 0 2px 10px #0000000f;
+}
+:root[data-effects='on'] .grip {
+  background: var(--glass-frame);
+}
+/* Размытие — только там, где под стеклом действительно что-то проезжает: на крупных поверхностях оно стоило бы
+   памяти и ничего не меняло. */
+:root[data-effects='on'] main header,
+:root[data-effects='on'] .ask:not(.offer),
+:root[data-effects='on'] .ghost,
+:root[data-effects='on'] .tile-ghost {
+  background: var(--glass-surface);
+  backdrop-filter: blur(var(--blur)) saturate(140%);
+}
+
+/* Блик за указателем: только на плитке под мышью. */
+:root[data-effects='on'] .dial .open {
+  position: relative;
+}
+:root[data-effects='on'] .sheen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(150px circle at var(--mx, 50%) var(--my, 50%), rgb(255 255 255 / calc(0.45 * var(--shine, 0.55))), transparent 65%);
+  transition: opacity var(--mid) ease-out;
+}
+:root[data-effects='on'] .sheen:hover::after {
+  opacity: 1;
+}
+
+/* Отклик на наведение и выбор */
+:root[data-effects='on'] button,
+:root[data-effects='on'] .tab {
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease),
+    transform var(--fast) var(--ease),
+    border-color var(--fast) var(--ease),
+    opacity var(--fast) ease-out;
+}
+:root[data-effects='on'] button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+:root[data-effects='on'] .dial .tile:not(.carried) .open:hover {
+  transform: translateY(-3px) scale(1.03);
+}
+:root[data-effects='on'] .view:not([data-layout='carousel']) li.sheen:hover {
+  transform: translateY(-2px);
+}
+:root[data-effects='on'] .view:not([data-layout='carousel']) li.sheen {
+  transition: transform var(--fast) var(--ease);
+}
+
+/* Раскладки: поворот кольца, ход карусели, перелистывание листа. */
+:root[data-effects='on'] .dial[data-layout='circle'] .tile {
+  transition: transform calc(300ms * var(--speed, 1)) var(--ease);
+}
+:root[data-effects='on'] .view[data-layout='carousel'] li {
+  transition:
+    transform calc(280ms * var(--speed, 1)) var(--ease),
+    opacity var(--mid) ease-out;
+}
+/* Два имени у одного движения: смена чётности листа запускает его заново, не пересоздавая плитки. */
+:root[data-effects='on'] .dial[data-layout='pages'] .tiles {
+  animation: page-a calc(260ms * var(--speed, 1)) var(--ease);
+}
+:root[data-effects='on'] .dial[data-layout='pages'] .tiles.odd {
+  animation-name: page-b;
+}
+:root[data-effects='on'] .view[data-layout='sheets'] > ul {
+  transform-origin: left center;
+  animation: sheet-a calc(320ms * var(--speed, 1)) var(--ease);
+}
+:root[data-effects='on'] .view[data-layout='sheets'] > ul.odd {
+  animation-name: sheet-b;
+}
+@keyframes page-a {
+  from {
+    opacity: 0.25;
+    transform: translateX(16px) rotate(1.1deg);
+  }
+}
+@keyframes page-b {
+  from {
+    opacity: 0.25;
+    transform: translateX(16px) rotate(1.1deg);
+  }
+}
+@keyframes sheet-a {
+  from {
+    opacity: 0.2;
+    transform: perspective(900px) rotateY(-12deg) translateX(22px);
+  }
+}
+@keyframes sheet-b {
+  from {
+    opacity: 0.2;
+    transform: perspective(900px) rotateY(-12deg) translateX(22px);
+  }
+}
+
+/* Появление окон и панелей: один раз, когда открыли. */
+:root[data-effects='on'][data-view='side'] main.ready {
+  animation: enter-right var(--mid) var(--ease);
+}
+:root[data-effects='on'][data-view='side'] main.ready.left {
+  animation: enter-left var(--mid) var(--ease);
+}
+:root[data-effects='on'][data-view='side'] main.ready.overview,
+:root[data-effects='on'][data-view='side'] main.ready.help,
+:root[data-effects='on'][data-view='side'] main.ready.palette {
+  animation: enter-up var(--mid) var(--ease);
+}
+@keyframes enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+}
+@keyframes enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+  }
+}
+@keyframes enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* В Windows выключены эффекты движения — стекло остаётся, движения нет. */
+@media (prefers-reduced-motion: reduce) {
+  :root[data-effects='on'] *,
+  :root[data-effects='on'] *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  :root[data-effects='on'] .dial .tile .open:hover,
+  :root[data-effects='on'] .view:not([data-layout='carousel']) li.sheen:hover,
+  :root[data-effects='on'] button:active:not(:disabled) {
+    transform: none;
+  }
+}

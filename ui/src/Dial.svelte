@@ -1,12 +1,17 @@
 <script lang="ts">
-  // Быстрый доступ на пустой вкладке: плитки сайтов. Пока только сеткой.
+  // Быстрый доступ на пустой вкладке: плитки сайтов сеткой, по кругу или листами.
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
+  import Choice from './Choice.svelte'
 
   type Tile = { url: string; title: string; icon: string }
   type Offer = { url: string; title: string; from: string }
 
-  let { tiles, icons, incognito }: { tiles: Tile[]; icons: Record<string, string>; incognito: boolean } = $props()
+  let { tiles, icons, incognito, layout }: { tiles: Tile[]; icons: Record<string, string>; incognito: boolean; layout: string } = $props()
+
+  const layouts = [['grid', 'Сетка'], ['circle', 'По кругу'], ['pages', 'Листами']] as const
+  const PER_PAGE = 6
+  const ON_RING = 10
 
   // Пока плитку несут, порядок здешний: пришедшее состояние его не сбивает.
   let order: string[] | null = $state(null)
@@ -22,6 +27,39 @@
   let sources = $derived([...new Set(offers.map((o) => o.from))])
   const label = (t: { title: string; url: string }) => t.title || t.url
   const focus = (node: HTMLInputElement) => node.focus()
+
+  // Листы: на каждом шесть мест, «+ Добавить сайт» занимает место после последней плитки.
+  let asked = $state(0)
+  let pages = $derived(Math.ceil((tiles.length + 1) / PER_PAGE))
+  let page = $derived(Math.min(asked, pages - 1))
+  // Кольцо: сверху стоит плитка `spin`, дальше по часовой стрелке; больше десяти сразу не показываем.
+  let spin = $state(0)
+  let pointed = $state('')
+  let top = $derived(shown.length ? ((spin % shown.length) + shown.length) % shown.length : 0)
+  let ring = $derived(Math.min(shown.length, ON_RING))
+  let centre = $derived(shown.find((t) => t.url === pointed) ?? shown[top])
+  // Что рисуем и каким по счёту на кольце.
+  let drawn = $derived(
+    layout === 'pages'
+      ? shown.slice(page * PER_PAGE, (page + 1) * PER_PAGE).map((t) => ({ t, at: 0 }))
+      : layout === 'circle'
+        ? shown.map((t, i) => ({ t, at: (i - top + shown.length) % shown.length })).filter((p) => p.at < ring)
+        : shown.map((t) => ({ t, at: 0 })),
+  )
+  const spot = (at: number) => {
+    const angle = (at / ring) * Math.PI * 2 - Math.PI / 2
+    return `translate(${Math.round(Math.cos(angle) * 160)}px, ${Math.round(Math.sin(angle) * 160)}px)`
+  }
+
+  function step(by: number) {
+    pointed = ''
+    if (layout === 'pages') asked = (page + by + pages) % pages
+    else spin = top + by
+  }
+
+  function wheel(e: WheelEvent) {
+    if (layout !== 'grid' && e.deltaY && !adding && (layout === 'circle' || pages > 1)) step(e.deltaY > 0 ? 1 : -1)
+  }
 
   $effect(() => {
     const listen = (e: MessageEvent) => e.data.suggest && (offers = e.data.suggest)
@@ -70,7 +108,8 @@
 
   function take(e: PointerEvent, url: string) {
     dragged = false
-    if (e.button !== 0) return
+    // По кругу переставлять некуда смотреть: порядок меняют в сетке и листами.
+    if (e.button !== 0 || layout === 'circle') return
     const box = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect()
     grabbed = { url, pointer: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top }
   }
@@ -88,6 +127,18 @@
     }
     dragged = true
     carried = { url: g.url, x: e.clientX - g.dx, y: e.clientY - g.dy }
+    // Над номером листа: открываем его и кладём плитку в начало.
+    const sheet = (document.elementFromPoint(e.clientX, e.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-page]')
+    if (sheet && order) {
+      const to = +sheet.dataset.page!
+      if (to !== page) {
+        asked = to
+        const list = order.filter((u) => u !== g.url)
+        list.splice(to * PER_PAGE, 0, g.url)
+        order = list
+      }
+      return
+    }
     // Места считаем по разметке, а не по тому, что сейчас едет на экране.
     const box = grid.getBoundingClientRect()
     const x = e.clientX - box.left
@@ -115,6 +166,9 @@
   }
 
   function keys(e: KeyboardEvent) {
+    if (layout !== 'grid' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !(e.target as HTMLElement).closest('input, textarea')) {
+      step(e.key === 'ArrowRight' ? 1 : -1)
+    }
     if (e.key === 'Escape') {
       adding = false
       renaming = null
@@ -125,33 +179,68 @@
 
 <svelte:window onkeydown={keys} onpointermove={shift} onpointerup={put} onpointercancel={put} />
 
-<div class="dial" data-layout="grid">
+{#snippet tile(t: Tile)}
+  {#if renaming?.url === t.url}
+    <form class="rename" onsubmit={rename}>
+      <input bind:value={renaming.title} aria-label="Название плитки" use:focus />
+      <button>Готово</button>
+    </form>
+  {:else}
+    <button class="open sheen" title={`${label(t)}\n${t.url}${layout === 'circle' ? '' : '\nПеретащите, чтобы переставить'}`} onpointerdown={(e) => take(e, t.url)} onclick={(e) => open(e, t.url)} onauxclick={(e) => e.button === 1 && open(e, t.url)}>
+      <span class="face">{#if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}{label(t)[0]?.toUpperCase()}{/if}</span>
+      <span class="name">{label(t)}</span>
+    </button>
+    <button class="act edit" title="Переименовать" onclick={() => (renaming = { url: t.url, title: t.title })}>✎</button>
+    <button class="act del" class:sure={doomed === t.url} title={doomed === t.url ? 'Нажмите ещё раз, чтобы убрать' : 'Убрать из быстрого доступа'} onclick={() => remove(t.url)} onpointerleave={() => (doomed = '')}>×</button>
+  {/if}
+{/snippet}
+
+{#snippet plus()}
+  <button class="open add" id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}>
+    <span class="face">+</span>
+    <span class="name">Добавить сайт</span>
+  </button>
+{/snippet}
+
+<div class="dial" data-layout={layout} onwheel={wheel}>
+  <div class="layouts"><Choice id="dial-layout" label="Как разложить плитки" options={layouts} value={layout} pick={(value) => send('set', { key: 'dial_layout', value })} /></div>
   {#if incognito}<p class="note">🕶 Приватная вкладка: история, пароли и сама вкладка не сохраняются.</p>{/if}
-  <div class="tiles" bind:this={grid}>
-    {#each shown as t (t.url)}
-      <div class="tile" data-dial={t.url} class:carried={carried?.url === t.url} animate:flip={{ duration: 140 }}>
-        {#if renaming?.url === t.url}
-          <form class="rename" onsubmit={rename}>
-            <input bind:value={renaming.title} aria-label="Название плитки" use:focus />
-            <button>Готово</button>
-          </form>
-        {:else}
-          <button class="open" title={`${label(t)}\n${t.url}\nПеретащите, чтобы переставить`} onpointerdown={(e) => take(e, t.url)} onclick={(e) => open(e, t.url)} onauxclick={(e) => e.button === 1 && open(e, t.url)}>
-            <span class="face">{#if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}{label(t)[0]?.toUpperCase()}{/if}</span>
-            <span class="name">{label(t)}</span>
-          </button>
-          <button class="act edit" title="Переименовать" onclick={() => (renaming = { url: t.url, title: t.title })}>✎</button>
-          <button class="act del" class:sure={doomed === t.url} title={doomed === t.url ? 'Нажмите ещё раз, чтобы убрать' : 'Убрать из быстрого доступа'} onclick={() => remove(t.url)} onpointerleave={() => (doomed = '')}>×</button>
-        {/if}
-      </div>
-    {/each}
-    <div class="tile">
-      <button class="open add" id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}>
-        <span class="face">+</span>
-        <span class="name">Добавить сайт</span>
-      </button>
+  <div class="stage">
+    {#if layout === 'pages'}<button class="arrow" id="dial-prev" title="Предыдущий лист (←)" disabled={pages < 2} data-page={(page + pages - 1) % pages} onclick={() => step(-1)}>‹</button>{/if}
+    <div class="tiles" class:odd={page % 2 === 1} bind:this={grid}>
+      {#each drawn as { t, at } (t.url)}
+        <div class="tile" data-dial={t.url} class:carried={carried?.url === t.url} class:top={layout === 'circle' && at === 0} style:transform={layout === 'circle' ? spot(at) : null} animate:flip={{ duration: layout === 'circle' ? 0 : 140 }} onpointerenter={() => (pointed = t.url)}>
+          {@render tile(t)}
+        </div>
+      {/each}
+      {#if layout === 'circle'}
+        <div class="hub">
+          {#if centre}
+            <small>{shown.indexOf(centre) + 1} из {shown.length}</small>
+            <b>{label(centre)}</b>
+            <small>{centre.url.replace(/^https?:\/\//, '')}</small>
+            <button id="dial-go" onclick={() => send('dialOpen', { url: centre.url, newTab: false })}>Открыть</button>
+          {/if}
+          <button id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}>+ Добавить сайт</button>
+        </div>
+      {:else if layout !== 'pages' || page === pages - 1}
+        <div class="tile">{@render plus()}</div>
+      {/if}
     </div>
+    {#if layout === 'pages'}<button class="arrow" id="dial-next" title="Следующий лист (→)" disabled={pages < 2} data-page={(page + 1) % pages} onclick={() => step(1)}>›</button>{/if}
   </div>
+  {#if layout === 'pages'}
+    <div class="pager">
+      {#each { length: pages } as _, i}
+        <button data-page={i} aria-pressed={i === page} onclick={() => (asked = i)}>Лист {i + 1}</button>
+      {/each}
+    </div>
+  {:else if layout === 'circle' && shown.length > 1}
+    <div class="pager">
+      <button id="dial-back" onclick={() => step(-1)}>‹ Повернуть</button>
+      <button id="dial-forward" onclick={() => step(1)}>Дальше ›</button>
+    </div>
+  {/if}
 
   {#if adding}
     <div class="adding">
@@ -186,8 +275,113 @@
     position: absolute;
     inset: 0;
     overflow: auto;
-    padding: 32px 24px;
+    padding: 12px 24px;
     scrollbar-width: thin;
+  }
+  .layouts {
+    display: flex;
+    justify-content: center;
+    margin-bottom: 12px;
+  }
+  .stage {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  .stage > .tiles {
+    flex: 1;
+  }
+  .arrow {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    font-size: 20px;
+  }
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .pager button {
+    height: 30px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+  }
+  .pager button[aria-pressed='true'] {
+    background: var(--text);
+    color: var(--surface);
+  }
+  /* Лист всегда одной высоты и ширины: стрелки и номера не прыгают. */
+  [data-layout='pages'] .stage > .tiles {
+    flex: 0 1 392px;
+    align-content: flex-start;
+    height: 212px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: 4px 4px 0 -1px var(--surface), 4px 4px 0 0 var(--border);
+  }
+  [data-layout='circle'] .stage > .tiles {
+    flex: none;
+    width: 420px;
+    max-width: none;
+    height: 396px;
+  }
+  [data-layout='circle'] .tile {
+    position: absolute;
+    top: 160px;
+    left: 166px;
+    width: 88px;
+    height: 76px;
+  }
+  [data-layout='circle'] .open {
+    width: 88px;
+    height: 76px;
+    gap: 4px;
+  }
+  [data-layout='circle'] .tile.top .open {
+    border-color: var(--text);
+  }
+  [data-layout='circle'] .rename input {
+    width: 88px;
+  }
+  .hub {
+    position: absolute;
+    top: 114px;
+    left: 126px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 168px;
+    height: 168px;
+    padding: 12px;
+    border: 1px dashed var(--border);
+    border-radius: 50%;
+    text-align: center;
+  }
+  .hub b,
+  .hub small {
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .hub small {
+    opacity: 0.65;
+  }
+  .hub button {
+    padding: 2px 10px;
+    border: 1px solid var(--border);
+    white-space: nowrap;
   }
   .note {
     text-align: center;
@@ -300,6 +494,7 @@
     user-select: text;
   }
   .adding {
+    position: relative;
     max-width: 744px;
     margin: 20px auto 0;
   }

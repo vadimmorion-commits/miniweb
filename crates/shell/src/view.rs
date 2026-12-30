@@ -99,10 +99,12 @@ impl App {
     /// «Вернуть как было»: тема, кнопки и расположение панелей. Загруженная тема остаётся в списке.
     fn reset_look(&mut self) -> miniweb_core::storage::StorageResult<()> {
         let plain = Settings::default();
-        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name())] {
+        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name()), ("effects", plain.effects.name()), ("speed", plain.speed.name()), ("style", plain.style.name())] {
             self.set_setting(key, value);
         }
         self.set_setting("tabs_width", &plain.tabs_width.0.to_string());
+        self.set_setting("glass", &plain.glass.0.to_string());
+        self.set_setting("sheen", &plain.sheen.0.to_string());
         self.look_command("toolbar", &json!({ "order": "" }));
         self.look.editing = false;
         self.use_palette(look::PRESETS[0].0)

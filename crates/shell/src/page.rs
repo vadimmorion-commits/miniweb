@@ -1,6 +1,6 @@
 //! Настройка одной страницы: события WebView2, перехват запросов, горячие клавиши.
 use crate::app::devtools_call;
-use crate::app::{Msg, PageEvent};
+use crate::app::{Msg, PageEvent, Pip};
 use miniweb_core::keys::shortcut;
 use crate::post;
 use crate::filtering::Filtering;
@@ -113,7 +113,7 @@ pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Sha
         inject(&page, &shared, &filtering, &url, Some(then));
     };
     // Слежение за формой входа и средней кнопкой должно стоять до первого перехода.
-    let mut script = if forms { concat!(include_str!("capture.js"), "\n;", include_str!("middle.js")) } else { include_str!("middle.js") }.to_string();
+    let mut script = if forms { concat!(include_str!("capture.js"), "\n;", include_str!("middle.js"), "\n;", include_str!("pip.js")) } else { concat!(include_str!("middle.js"), "\n;", include_str!("pip.js")) }.to_string();
     if video {
         script += "\n;";
         script += VIDEO_SCRIPT;
@@ -323,6 +323,12 @@ pub unsafe fn wire(
             let json = text(|p| args.WebMessageAsJson(p));
             if json == "\"miniweb-middle\"" {
                 s.middle.set(Some(Instant::now()));
+            } else if json.starts_with("{\"pip\"") {
+                post(Msg::Page(id, gen, PageEvent::Pip(match json.as_str() {
+                    "{\"pip\":\"video\"}" => Pip::Video,
+                    "{\"pip\":\"on\"}" => Pip::On,
+                    _ => Pip::Off,
+                })));
             } else if json.starts_with("{\"video\"") {
                 if json.len() <= 4096 && !s.private.get() {
                     post(Msg::PageVideo(id, text(|p| args.Source(p)), json));
@@ -487,6 +493,20 @@ pub unsafe fn wire(
         })),
         &mut token,
     )?;
+    // Заиграл или замолчал: значок звука на вкладке. Событие, а не опрос.
+    if let Ok(c) = core.cast::<ICoreWebView2_8>() {
+        c.add_IsDocumentPlayingAudioChanged(
+            &IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |core, _| {
+                if let Some(c) = core.and_then(|c| c.cast::<ICoreWebView2_8>().ok()) {
+                    let mut on = BOOL::default();
+                    c.IsDocumentPlayingAudio(&mut on)?;
+                    send(PageEvent::Audio(on.as_bool()));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
     core.add_ContainsFullScreenElementChanged(
         &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |core, _| {
             if let Some(core) = core {

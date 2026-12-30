@@ -2,9 +2,13 @@
   import { send } from './host'
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
+  import Choice from './Choice.svelte'
 
-  type Tab = { id: number; title: string; url: string; icon: string; private: boolean; split?: boolean }
-  let { tabs, active, groups, group, icons }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string> } = $props()
+  type Tab = { id: number; title: string; url: string; icon: string; private: boolean; split?: boolean; pinned?: boolean }
+  let { tabs, active, groups, group, icons, layout }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string>; layout: string } = $props()
+
+  const layouts = [['grid', 'Сетка'], ['carousel', 'Карусель'], ['sheets', 'Листы']] as const
+  const PER_SHEET = 4
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
   let query = $state('')
@@ -13,6 +17,22 @@
   let found = $derived(tabs.filter((t) => `${t.title} ${t.url}`.toLowerCase().includes(query.trim().toLowerCase())))
   let at = $derived(Math.max(0, Math.min(picked < 0 ? found.findIndex((t) => t.id === active) : picked, found.length - 1)))
   let list: HTMLUListElement
+  // Листы и карусель следуют за отмеченной вкладкой: отдельного «номера листа» нет.
+  let sheets = $derived(Math.max(1, Math.ceil(found.length / PER_SHEET)))
+  let sheet = $derived(Math.floor(at / PER_SHEET))
+  // Что рисуем: в карусели — среднюю и по две с боков, в листах — один лист.
+  let drawn = $derived(
+    found
+      .map((t, i) => ({ t, i }))
+      .filter(({ i }) => (layout === 'carousel' ? Math.abs(i - at) <= 2 : layout !== 'sheets' || Math.floor(i / PER_SHEET) === sheet)),
+  )
+  const go = (i: number) => (picked = Math.max(0, Math.min(i, found.length - 1)))
+
+  function wheel(e: WheelEvent) {
+    if (!e.deltaY || layout === 'grid') return
+    e.preventDefault()
+    go(at + Math.sign(e.deltaY) * (layout === 'sheets' ? PER_SHEET : 1))
+  }
 
   function choose(id: number) {
     send('activate', { id })
@@ -27,12 +47,19 @@
 
   // Сколько плиток в строке: столько стоят на одной высоте с первой.
   const columns = () => {
+    if (layout === 'carousel') return 1
     const cards = [...list.children] as HTMLElement[]
     return Math.max(1, cards.filter((c) => c.offsetTop === cards[0].offsetTop).length)
   }
 
   function key(e: KeyboardEvent) {
+    if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault()
+      return void go(at + (e.key === 'PageDown' ? PER_SHEET : -PER_SHEET))
+    }
     if (e.key === 'Enter') {
+      // На кнопке Enter нажимает её саму.
+      if ((e.target as HTMLElement).closest('button')) return
       if (found.length) choose(found[at].id)
       return
     }
@@ -45,35 +72,57 @@
 
   $effect(() => {
     void [at, found.length]
-    list.children[at]?.scrollIntoView({ block: 'nearest' })
+    if (layout === 'grid') list.children[at]?.scrollIntoView({ block: 'nearest' })
   })
 
   const focus = (node: HTMLInputElement) => node.focus()
 </script>
 
+<svelte:window onkeydown={key} />
+
 <header>
-  <input id="overview-search" placeholder="Поиск по названию и адресу" spellcheck="false" bind:value={query} oninput={() => (picked = query ? 0 : -1)} onkeydown={key} use:focus />
+  <input id="overview-search" placeholder="Поиск по названию и адресу" spellcheck="false" bind:value={query} oninput={() => (picked = query ? 0 : -1)} use:focus />
+  <Choice id="overview-layout" label="Вид обзора" options={layouts} value={layout} pick={(value) => send('set', { key: 'overview_layout', value })} />
   <Groups {groups} current={group} />
   <GroupName {groups} />
   <button id="overview-new" title="Новая вкладка (Ctrl+T)" onclick={() => open('new')}>+ Вкладка</button>
   <button id="overview-private" title="Приватная вкладка (Ctrl+Shift+N)" onclick={() => open('newPrivate')}>🕶 Приватная</button>
   <button id="overview-close" title="Закрыть обзор (Esc)" onclick={() => send('panel')}>✕ Закрыть</button>
 </header>
-<ul bind:this={list}>
-  {#each found as t, i (t.id)}
-    <li class:active={t.id === active} class:picked={i === at} class:private={t.private} oncontextmenu={(e) => (e.preventDefault(), send('tabMenu', { id: t.id }))}>
-      <button class="card" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
+<div class="view" data-layout={layout} onwheel={wheel}>
+{#if layout === 'sheets'}<button class="arrow" id="sheet-prev" title="Предыдущий лист (PageUp)" disabled={!sheet} onclick={() => go((sheet - 1) * PER_SHEET)}>‹</button>{/if}
+<ul bind:this={list} class:odd={sheet % 2 === 1}>
+  {#each drawn as { t, i } (t.id)}
+    <li class="sheen" data-offset={layout === 'carousel' ? i - at : null} style:--o={layout === 'carousel' ? i - at : null} class:active={t.id === active} class:picked={i === at} class:private={t.private} oncontextmenu={(e) => (e.preventDefault(), send('tabMenu', { id: t.id }))}>
+      <button class="card" title={t.url} onclick={() => (layout === 'carousel' && i !== at ? go(i) : choose(t.id))} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
         <span class="head">
           {#if t.private}<i>🕶</i>{:else if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}<i class="letter">{label(t)[0].toUpperCase()}</i>{/if}
           <b>{t.split ? '◫ ' : ''}{label(t)}</b>
         </span>
-        <small>{t.url || 'пустая'}</small>
+        <small>{t.pinned ? 'закреплена · ' : ''}{t.url || 'пустая'}</small>
       </button>
-      <button class="x" title="Закрыть вкладку" onclick={() => send('close', { id: t.id })}>×</button>
+      {#if !t.pinned}<button class="x" title="Закрыть вкладку" onclick={() => send('close', { id: t.id })}>×</button>{/if}
     </li>
   {/each}
 </ul>
-{#if !found.length}<p>Ничего не нашлось.</p>{/if}
+{#if layout === 'sheets'}<button class="arrow" id="sheet-next" title="Следующий лист (PageDown)" disabled={sheet >= sheets - 1} onclick={() => go((sheet + 1) * PER_SHEET)}>›</button>{/if}
+</div>
+{#if !found.length}
+  <p class="hint">Ничего не нашлось.</p>
+{:else if layout === 'carousel'}
+  <div class="pager">
+    <button id="carousel-prev" disabled={!at} onclick={() => go(at - 1)}>‹ Назад</button>
+    <span id="carousel-at">{at + 1} / {found.length}</span>
+    <button id="carousel-next" disabled={at >= found.length - 1} onclick={() => go(at + 1)}>Вперёд ›</button>
+  </div>
+  <p class="hint">Стрелки и колесо мыши листают, Enter открывает среднюю вкладку. Щелчок по боковой ставит её в середину.</p>
+{:else if layout === 'sheets'}
+  <div class="pager">
+    {#each { length: sheets } as _, n}
+      <button data-sheet={n} aria-pressed={n === sheet} onclick={() => go(n * PER_SHEET)}>Лист {n + 1}</button>
+    {/each}
+  </div>
+{/if}
 
 <style>
   header {
@@ -102,6 +151,100 @@
     height: 34px;
     padding: 0 12px;
     border: 1px solid var(--border);
+  }
+  .view {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .view > ul {
+    flex: 1;
+    min-width: 0;
+  }
+  .arrow {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    font-size: 20px;
+  }
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 18px;
+  }
+  .pager button {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+  }
+  .pager button[aria-pressed='true'] {
+    background: var(--text);
+    color: var(--surface);
+  }
+  .hint {
+    text-align: center;
+    opacity: 0.7;
+  }
+  /* Листы: два на два, стопка позади; высота не меняется на последнем листе. */
+  [data-layout='sheets'] {
+    justify-content: center;
+    margin-top: 24px;
+  }
+  [data-layout='sheets'] > ul {
+    flex: 0 1 760px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 80px;
+    align-content: start;
+    height: 202px;
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow:
+      6px 6px 0 -1px var(--surface),
+      6px 6px 0 0 var(--border);
+  }
+  /* Карусель: средняя крупнее и впереди, соседние меньше и бледнее. */
+  [data-layout='carousel'] > ul {
+    display: block;
+    position: relative;
+    height: 220px;
+    margin-top: 24px;
+    overflow: hidden;
+  }
+  [data-layout='carousel'] li {
+    position: absolute;
+    top: 24px;
+    left: calc(50% - 170px);
+    width: 340px;
+    transform: translateX(calc(var(--o) * 250px)) scale(0.85);
+    opacity: 0.75;
+    z-index: 2;
+  }
+  [data-layout='carousel'] li[data-offset='0'] {
+    transform: scale(1.04);
+    opacity: 1;
+    z-index: 3;
+  }
+  [data-layout='carousel'] li[data-offset='-2'],
+  [data-layout='carousel'] li[data-offset='2'] {
+    transform: translateX(calc(var(--o) * 230px)) scale(0.7);
+    opacity: 0.35;
+    z-index: 1;
+  }
+  [data-layout='carousel'] .card {
+    justify-content: space-between;
+    height: 164px;
+    padding: 20px 36px 20px 20px;
+    font-size: 15px;
+  }
+  li:hover {
+    border-color: var(--text);
   }
   ul {
     display: grid;

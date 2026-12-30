@@ -21,6 +21,8 @@ pub struct Tab {
     pub icon: String,
     /// Приватная: живёт только в памяти — ни сессии, ни списка закрытых.
     pub private: bool,
+    /// Закреплена значком: стоит в начале своей группы и сама не закрывается.
+    pub pinned: bool,
     pub group: GroupId,
 }
 
@@ -238,6 +240,33 @@ impl Tabs {
         split.tabs.get(at + 1).or_else(|| split.tabs.get(at.checked_sub(1)?)).copied()
     }
 
+    pub fn is_pinned(&self, id: TabId) -> bool {
+        self.get(id).is_some_and(|t| t.pinned)
+    }
+
+    /// Закрепить или открепить. Приватную не закрепить: она не переживает перезапуск.
+    pub fn set_pinned(&mut self, id: TabId, on: bool) -> bool {
+        let Some(tab) = self.get_mut(id).filter(|t| t.pinned != on && !(on && t.private)) else { return false };
+        tab.pinned = on;
+        self.settle(id);
+        true
+    }
+
+    /// Ставит вкладку на границу закреплённых своей группы: закреплённую — последней из них,
+    /// открепленную — первой из остальных.
+    fn settle(&mut self, id: TabId) {
+        let Some(from) = self.index(id) else { return };
+        let tab = self.list.remove(from);
+        let at = self.after_pinned(tab.group).unwrap_or(from);
+        self.list.insert(at, tab);
+    }
+
+    /// Место сразу после закреплённых группы; если их нет — перед первой её вкладкой.
+    fn after_pinned(&self, group: GroupId) -> Option<usize> {
+        let of = |t: &Tab| t.group == group;
+        self.list.iter().rposition(|t| of(t) && t.pinned).map(|i| i + 1).or_else(|| self.list.iter().position(of))
+    }
+
     /// Все вкладки всех групп.
     pub fn list(&self) -> &[Tab] {
         &self.list
@@ -297,7 +326,11 @@ impl Tabs {
         self.next_id += 1;
         let at = after.and_then(|a| self.index(a));
         let group = at.map_or(self.current, |i| self.list[i].group);
-        let pos = at.map_or(self.list.len(), |i| i + 1);
+        let mut pos = at.map_or(self.list.len(), |i| i + 1);
+        // Открытое из закреплённой не встаёт между закреплёнными.
+        if at.is_some_and(|i| self.list[i].pinned) {
+            pos = self.after_pinned(group).unwrap_or(pos);
+        }
         self.list.insert(pos, Tab { id, url: url.to_string(), group, ..Tab::default() });
         if activate && group == self.current {
             self.active = id;
@@ -386,6 +419,9 @@ impl Tabs {
         let mut tab = self.list.remove(i);
         tab.group = group;
         self.list.push(tab);
+        if self.is_pinned(id) {
+            self.settle(id);
+        }
         if self.active == id {
             match next {
                 Some(next) => self.active = next,
@@ -424,7 +460,9 @@ impl Tabs {
         }
         match into {
             Some(into) => {
+                let moved: Vec<TabId> = self.list.iter().filter(|t| t.group == group && t.pinned).map(|t| t.id).collect();
                 self.list.iter_mut().filter(|t| t.group == group).for_each(|t| t.group = into);
+                moved.into_iter().for_each(|id| self.settle(id));
                 self.closed.iter_mut().filter(|(_, t)| t.group == group).for_each(|(_, t)| t.group = into);
             }
             None => {
@@ -455,6 +493,9 @@ impl Tabs {
         let tab = self.list.remove(from);
         let group = tab.group;
         let places: Vec<usize> = self.list.iter().enumerate().filter(|(_, t)| t.group == group).map(|(i, _)| i).collect();
+        // Закреплённые переставляются только между собой, остальные — после них.
+        let pinned = places.iter().filter(|&&i| self.list[i].pinned).count();
+        let to = if tab.pinned { to.min(pinned) } else { to.max(pinned) };
         let at = places.get(to).copied().unwrap_or_else(|| places.last().map_or(from.min(self.list.len()), |i| i + 1));
         self.list.insert(at, tab);
         true
@@ -508,6 +549,36 @@ mod tests {
     fn three() -> Tabs {
         let tab = |u: &str| Tab { url: u.into(), ..Tab::default() };
         Tabs::new(vec![tab("a"), tab("b"), tab("c")], 1, vec![])
+    }
+
+    #[test]
+    fn pinned_stand_first_in_their_group() {
+        let mut t = three();
+        let id = |t: &Tabs, u: &str| t.list().iter().find(|x| x.url == u).unwrap().id;
+        let (a, b, c) = (id(&t, "a"), id(&t, "b"), id(&t, "c"));
+        assert!(t.set_pinned(c, true) && !t.set_pinned(c, true));
+        assert_eq!(urls(&t), ["c", "a", "b"]);
+        assert!(t.set_pinned(b, true));
+        assert_eq!(urls(&t), ["c", "b", "a"]);
+        // Обычную вперёд закреплённых не поставить, закреплённую — за них не увести.
+        t.move_to(a, 0);
+        t.move_to(c, 2);
+        assert_eq!(urls(&t), ["b", "c", "a"]);
+        t.open("d", Some(b), false);
+        assert_eq!(urls(&t), ["b", "c", "d", "a"]);
+        assert!(t.set_pinned(b, false));
+        assert_eq!(urls(&t), ["c", "b", "d", "a"]);
+        // В другой группе закреплённая тоже встаёт вперёд.
+        let group = t.add_group().unwrap();
+        t.switch_group(group);
+        t.move_to_group(a, group);
+        assert!(t.set_pinned(a, true));
+        t.switch_group(1);
+        t.move_to_group(c, group);
+        t.switch_group(group);
+        assert_eq!(urls(&t), ["a", "c", ""]);
+        let secret = t.open_private("p", None, false);
+        assert!(!t.set_pinned(secret, true));
     }
 
     fn urls(t: &Tabs) -> Vec<&str> {
