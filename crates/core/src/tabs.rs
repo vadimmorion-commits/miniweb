@@ -32,6 +32,45 @@ pub struct Group {
     pub active: TabId,
 }
 
+/// Столько вкладок помещается на экран сразу.
+pub const SPLIT_LIMIT: usize = 4;
+/// Ближе этого (в тысячных долях) граница к краю или соседней границе не подходит.
+const NARROWEST: u16 = 150;
+
+/// Параллельный просмотр: вкладки одной группы, которые показываются вместе. Не больше одного на группу.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split {
+    /// По порядку частей: слева направо или сверху вниз; у четырёх — по строкам сетки.
+    pub tabs: Vec<TabId>,
+    /// Две и три части друг под другом, а не рядом. У четырёх всегда сетка 2×2.
+    pub stacked: bool,
+    /// Границы в тысячных долях. В ряд — по возрастанию; у сетки первая — по ширине, вторая — по высоте.
+    pub cuts: Vec<u16>,
+}
+
+/// Равные части.
+fn even(count: usize) -> Vec<u16> {
+    match count {
+        4 => vec![500, 500],
+        n => (1..n).map(|i| (i * 1000 / n) as u16).collect(),
+    }
+}
+
+/// Прямоугольники частей внутри места `w`×`h`: (x, y, ширина, высота).
+pub fn cells(count: usize, stacked: bool, cuts: &[u16], w: i32, h: i32) -> Vec<(i32, i32, i32, i32)> {
+    let cuts = if cuts.len() == even(count).len() { cuts.to_vec() } else { even(count) };
+    let part = |size: i32, cut: u16| (i64::from(size) * i64::from(cut) / 1000) as i32;
+    if count == 4 {
+        let (x, y) = (part(w, cuts[0]), part(h, cuts[1]));
+        return vec![(0, 0, x, y), (x, 0, w - x, y), (0, y, x, h - y), (x, y, w - x, h - y)];
+    }
+    let size = if stacked { h } else { w };
+    let mut edges = vec![0];
+    edges.extend(cuts.iter().map(|&c| part(size, c)));
+    edges.push(size);
+    edges.windows(2).map(|e| if stacked { (0, e[0], w, e[1] - e[0]) } else { (e[0], 0, e[1] - e[0], h) }).collect()
+}
+
 #[derive(Debug)]
 pub struct Tabs {
     list: Vec<Tab>,
@@ -43,6 +82,7 @@ pub struct Tabs {
     /// Всегда хотя бы одна.
     groups: Vec<Group>,
     current: GroupId,
+    splits: Vec<Split>,
 }
 
 /// Имя в одну строку и не длиннее предела.
@@ -75,7 +115,7 @@ impl Tabs {
         }
         let closed = closed.into_iter().map(|mut t| (usize::MAX, { t.group = known(t.group); t })).collect();
         let wanted = list.get(active_index.min(list.len().saturating_sub(1))).filter(|t| t.group == current).map(|t| t.id);
-        let mut tabs = Self { list, active: 0, closed, next_id, room: 0, groups, current };
+        let mut tabs = Self { list, active: 0, closed, next_id, room: 0, groups, current, splits: Vec::new() };
         match wanted.or_else(|| tabs.visible().next().map(|t| t.id)) {
             Some(id) => tabs.active = id,
             None => {
@@ -91,6 +131,111 @@ impl Tabs {
         if let Some(g) = self.groups.iter_mut().find(|g| g.id == group) {
             g.active = id;
         }
+    }
+
+    /// Параллельный просмотр, в котором участвует вкладка.
+    pub fn split_of(&self, id: TabId) -> Option<&Split> {
+        self.splits.iter().find(|s| s.tabs.contains(&id))
+    }
+
+    pub fn splits(&self) -> &[Split] {
+        &self.splits
+    }
+
+    /// Что сейчас на экране: части параллельного просмотра активной вкладки или она одна.
+    pub fn shown(&self) -> Vec<TabId> {
+        self.split_of(self.active).map_or_else(|| vec![self.active], |s| s.tabs.clone())
+    }
+
+    /// Ставит `id` рядом с `base` (обе из одной группы). Прежний просмотр группы без `base` распадается.
+    /// `false`: нельзя или уже четыре.
+    pub fn join(&mut self, base: TabId, id: TabId) -> bool {
+        let group = |t: TabId| self.get(t).map(|t| t.group);
+        let (Some(of_base), Some(of_id)) = (group(base), group(id)) else { return false };
+        if base == id || of_base != of_id || self.split_of(base).is_some_and(|s| s.tabs.len() >= SPLIT_LIMIT || s.tabs.contains(&id)) {
+            return false;
+        }
+        self.unsplit(id);
+        if self.split_of(base).is_none() {
+            self.end_split(of_base);
+            self.splits.push(Split { tabs: vec![base], stacked: false, cuts: Vec::new() });
+        }
+        let Some(split) = self.splits.iter_mut().find(|s| s.tabs.contains(&base)) else { return false };
+        split.tabs.push(id);
+        split.cuts = even(split.tabs.len());
+        true
+    }
+
+    /// Убирает вкладку из параллельного просмотра; одна оставшаяся его не держит. Убрали главную часть —
+    /// главной становится соседняя: на экране остаются остальные.
+    pub fn unsplit(&mut self, id: TabId) -> bool {
+        if self.active == id {
+            self.active = self.partner(id).unwrap_or(id);
+        }
+        let Some(at) = self.splits.iter().position(|s| s.tabs.contains(&id)) else { return false };
+        let split = &mut self.splits[at];
+        split.tabs.retain(|&t| t != id);
+        split.cuts = even(split.tabs.len());
+        if split.tabs.len() < 2 {
+            self.splits.remove(at);
+        }
+        true
+    }
+
+    /// Закрывает параллельный просмотр группы: вкладки остаются.
+    pub fn end_split(&mut self, group: GroupId) {
+        let gone: Vec<TabId> = self.list.iter().filter(|t| t.group == group).map(|t| t.id).collect();
+        self.splits.retain(|s| !s.tabs.iter().any(|t| gone.contains(t)));
+    }
+
+    /// Рядом или друг под другом: для просмотра, в котором активная вкладка.
+    pub fn stack(&mut self, stacked: bool) -> bool {
+        let active = self.active;
+        let Some(split) = self.splits.iter_mut().find(|s| s.tabs.contains(&active)) else { return false };
+        let changed = split.stacked != stacked && split.tabs.len() < SPLIT_LIMIT;
+        split.stacked ^= changed;
+        changed
+    }
+
+    /// Двигает границу `index` просмотра активной вкладки.
+    pub fn cut(&mut self, index: usize, to: u16) -> bool {
+        let active = self.active;
+        let Some(split) = self.splits.iter_mut().find(|s| s.tabs.contains(&active)) else { return false };
+        if index >= split.cuts.len() {
+            return false;
+        }
+        let grid = split.tabs.len() == SPLIT_LIMIT;
+        let before = if grid || index == 0 { 0 } else { split.cuts[index - 1] };
+        let after = if grid { 1000 } else { split.cuts.get(index + 1).copied().unwrap_or(1000) };
+        let (low, high) = (before + NARROWEST, after.saturating_sub(NARROWEST));
+        if low > high {
+            return false;
+        }
+        let to = to.clamp(low, high);
+        std::mem::replace(&mut split.cuts[index], to) != to
+    }
+
+    /// При восстановлении: вкладки по местам в списке. Из одной или из разных групп просмотр не выходит.
+    pub fn restore_split(&mut self, places: &[usize], stacked: bool, cuts: Vec<u16>) {
+        let ids: Vec<TabId> = places.iter().filter_map(|&i| self.list.get(i).map(|t| t.id)).collect();
+        if ids.len() < 2 || ids.len() > SPLIT_LIMIT || ids.len() != places.len() {
+            return;
+        }
+        if ids[1..].iter().all(|&id| self.join(ids[0], id)) {
+            if let Some(split) = self.splits.last_mut() {
+                split.stacked = stacked && ids.len() < SPLIT_LIMIT;
+                if cuts.len() == split.cuts.len() && cuts.iter().all(|&c| c > 0 && c < 1000) && (ids.len() == SPLIT_LIMIT || cuts.windows(2).all(|w| w[0] < w[1])) {
+                    split.cuts = cuts;
+                }
+            }
+        }
+    }
+
+    /// Соседняя часть того же просмотра: ей переходит главное, когда вкладку убирают.
+    fn partner(&self, id: TabId) -> Option<TabId> {
+        let split = self.split_of(id)?;
+        let at = split.tabs.iter().position(|&t| t == id)?;
+        split.tabs.get(at + 1).or_else(|| split.tabs.get(at.checked_sub(1)?)).copied()
     }
 
     /// Все вкладки всех групп.
@@ -236,7 +381,8 @@ impl Tabs {
         if self.list[i].group == group || !self.groups.iter().any(|g| g.id == group) {
             return false;
         }
-        let next = (self.active == id).then(|| self.beside(i)).flatten();
+        let next = (self.active == id).then(|| self.partner(id).or_else(|| self.beside(i))).flatten();
+        self.unsplit(id);
         let mut tab = self.list.remove(i);
         tab.group = group;
         self.list.push(tab);
@@ -270,6 +416,11 @@ impl Tabs {
             let at = self.groups.iter().position(|g| g.id == group).unwrap_or(0);
             let next = into.unwrap_or_else(|| self.groups[if at == 0 { 1 } else { at - 1 }].id);
             self.switch_group(next);
+        }
+        // Просмотр переезжает, только если у принимающей группы своего нет.
+        let has = |g: GroupId| self.splits.iter().any(|s| s.tabs.first().and_then(|&t| self.get(t)).is_some_and(|t| t.group == g));
+        if into.is_none_or(|into| has(into)) {
+            self.end_split(group);
         }
         match into {
             Some(into) => {
@@ -312,7 +463,8 @@ impl Tabs {
     /// Закрывает вкладку. Последняя в текущей группе заменяется пустой, окно не закрывается.
     pub fn close(&mut self, id: TabId) -> bool {
         let Some(i) = self.index(id) else { return false };
-        let next = (self.active == id).then(|| self.beside(i)).flatten();
+        let next = (self.active == id).then(|| self.partner(id).or_else(|| self.beside(i))).flatten();
+        self.unsplit(id);
         let tab = self.list.remove(i);
         let group = tab.group;
         if !tab.url.is_empty() && !tab.private {
@@ -465,6 +617,71 @@ mod tests {
         assert!(t.move_to_group(a, other));
         assert!(t.move_to_group(t.active(), other));
         assert_eq!(urls(&t), [""], "унесли все — остаётся новая");
+    }
+
+    #[test]
+    fn split_shows_its_members_together() {
+        let mut t = three();
+        let [a, b, c] = [0, 1, 2].map(|i| t.list()[i].id);
+        assert_eq!(t.shown(), [b]);
+        assert!(t.join(b, c) && !t.join(b, c) && !t.join(b, b));
+        assert_eq!(t.shown(), [b, c]);
+        t.activate(a);
+        assert_eq!(t.shown(), [a], "вне просмотра вкладка одна");
+        t.activate(c);
+        assert_eq!(t.shown(), [b, c]);
+        assert!(t.join(c, a));
+        assert_eq!(t.split_of(a).unwrap().cuts, [333, 666]);
+        assert!(t.stack(true) && t.cut(0, 10));
+        assert_eq!((t.split_of(a).unwrap().stacked, t.split_of(a).unwrap().cuts[0]), (true, NARROWEST));
+        let d = t.open("d", None, false);
+        let e = t.open("e", None, false);
+        assert!(t.join(a, d) && !t.join(a, e), "пятой места нет");
+        assert!(!t.stack(false), "четыре — всегда сетка");
+        // Закрыли главную часть — главной становится соседняя часть, а не соседняя вкладка.
+        t.activate(b);
+        t.close(b);
+        assert_eq!((t.active(), t.shown()), (c, vec![c, a, d]));
+        t.close(a);
+        t.close(d);
+        assert_eq!((t.shown(), t.splits().len()), (vec![c], 0));
+    }
+
+    #[test]
+    fn removing_the_focused_part_keeps_the_others_on_screen() {
+        let mut t = three();
+        let [a, b, c] = [0, 1, 2].map(|i| t.list()[i].id);
+        assert!(t.join(b, c) && t.join(b, a));
+        assert!(t.unsplit(b));
+        assert_eq!((t.active(), t.shown()), (c, vec![c, a]));
+    }
+
+    #[test]
+    fn split_stays_in_its_group() {
+        let mut t = three();
+        let [a, b, c] = [0, 1, 2].map(|i| t.list()[i].id);
+        let other = t.add_group().unwrap();
+        t.switch_group(other);
+        let x = t.active();
+        assert!(!t.join(x, a), "чужую вкладку рядом не поставить");
+        t.switch_group(1);
+        assert!(t.join(a, b) && t.join(a, c));
+        t.move_to_group(c, other);
+        assert_eq!(t.split_of(a).unwrap().tabs, [a, b]);
+        t.move_to_group(b, other);
+        assert!(t.split_of(a).is_none());
+        t.switch_group(other);
+        assert!(t.join(c, b));
+        assert!(t.remove_group(other, Some(1)));
+        assert_eq!(t.split_of(b).unwrap().tabs, [c, b]);
+        assert!(t.remove_group(t.groups()[0].id, None) == false && t.splits().len() == 1);
+    }
+
+    #[test]
+    fn cells_fill_the_place() {
+        assert_eq!(cells(2, false, &[500], 101, 50), [(0, 0, 50, 50), (50, 0, 51, 50)]);
+        assert_eq!(cells(3, true, &[], 10, 300), [(0, 0, 10, 99), (0, 99, 10, 100), (0, 199, 10, 101)]);
+        assert_eq!(cells(4, false, &[250, 500], 400, 200), [(0, 0, 100, 100), (100, 0, 300, 100), (0, 100, 100, 100), (100, 100, 300, 100)]);
     }
 
     #[test]

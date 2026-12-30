@@ -444,6 +444,7 @@ impl App {
                 _ => {}
             },
             "tabAction" => self.tab_action(id, word("action")),
+            "split" if from == From::Strip => self.split_command(id, v),
             "downloadDir" if from == From::Side => self.set_download_dir(word("path")),
             "pickDownloads" if from == From::Side => self.pick_folder(Folder::Downloads, self.download_dir().unwrap_or_default()),
             "close" => self.close(id),
@@ -461,6 +462,8 @@ impl App {
             "focusPage" => self.focus_page(),
             "window" => self.window_button(word("action")),
             "testFullscreen" => self.pretend_fullscreen(v["on"].as_bool().unwrap_or(false)),
+            // Так скрытая проверка «щёлкает» по странице: настоящего фокуса у неё нет.
+            "testFocus" if self.hidden => post(Msg::PageFocused(id)),
             "panel" => match word("kind") {
                 "settings" => self.toggle_panel(PanelKind::Settings),
                 "blocker" => self.toggle_panel(PanelKind::Blocker),

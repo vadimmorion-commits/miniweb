@@ -323,8 +323,8 @@ pub unsafe fn wire(
     )?;
     let mut focus = 0;
     ctrl.add_GotFocus(
-        &FocusChangedEventHandler::create(Box::new(|_, _| {
-            post(Msg::PageFocused);
+        &FocusChangedEventHandler::create(Box::new(move |_, _| {
+            post(Msg::PageFocused(id));
             Ok(())
         })),
         &mut focus,

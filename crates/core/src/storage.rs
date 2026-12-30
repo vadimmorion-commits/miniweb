@@ -1,6 +1,6 @@
 //! SQLite: сессия, настройки, уровни защиты сайтов. Схема меняется миграциями.
 use crate::blocker::Level;
-use crate::tabs::{Tab, Tabs};
+use crate::tabs::{Tab, Tabs, TabId};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::Path;
@@ -45,6 +45,9 @@ const MIGRATIONS: &[&str] = &["
     CREATE TABLE tab_groups (pos INTEGER PRIMARY KEY, id INTEGER NOT NULL, name TEXT NOT NULL);
     CREATE TABLE tab_group (pos INTEGER PRIMARY KEY, url TEXT NOT NULL, grp INTEGER NOT NULL, last INTEGER NOT NULL);
     CREATE TABLE closed_group (pos INTEGER PRIMARY KEY, url TEXT NOT NULL, grp INTEGER NOT NULL);
+", "
+    -- Параллельный просмотр: части по порядку `slot`; вкладка, как и в `tab_group`, сверяется по месту и адресу.
+    CREATE TABLE tab_split (split INTEGER NOT NULL, slot INTEGER NOT NULL, pos INTEGER NOT NULL, url TEXT NOT NULL, stacked INTEGER NOT NULL, cuts TEXT NOT NULL);
 "];
 
 /// Запись без пароля.
@@ -88,7 +91,7 @@ impl Storage {
 
     pub fn save_session(&mut self, tabs: &Tabs) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs; DELETE FROM tab_groups; DELETE FROM tab_group; DELETE FROM closed_group;")?;
+        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs; DELETE FROM tab_groups; DELETE FROM tab_group; DELETE FROM closed_group; DELETE FROM tab_split;")?;
         // Приватные на диск не идут. Если активна приватная, после запуска откроется соседняя обычная из той же группы.
         let at = tabs.active_index();
         let near = |t: &&Tab| !t.private && t.group == tabs.current();
@@ -104,6 +107,15 @@ impl Storage {
             )?;
             let last = Some(t.id) == active || t.group != tabs.current() && tabs.groups().iter().any(|g| g.active == t.id);
             tx.execute("INSERT INTO tab_group VALUES (?1, ?2, ?3, ?4)", params![pos, t.url, t.group, last])?;
+        }
+        let saved: Vec<TabId> = tabs.list().iter().filter(|t| !t.private).map(|t| t.id).collect();
+        for (n, split) in tabs.splits().iter().enumerate() {
+            let cuts = split.cuts.iter().map(u16::to_string).collect::<Vec<_>>().join(",");
+            // Приватные части на диск не идут: остаётся то, что сохранено.
+            for (slot, pos) in split.tabs.iter().filter_map(|id| saved.iter().position(|s| s == id)).enumerate() {
+                let url = tabs.get(saved[pos]).map_or("", |t| &t.url);
+                tx.execute("INSERT INTO tab_split VALUES (?1, ?2, ?3, ?4, ?5, ?6)", params![n, slot, pos, url, split.stacked, cuts])?;
+            }
         }
         for (pos, t) in tabs.closed().enumerate() {
             tx.execute("INSERT INTO closed_tabs VALUES (?1, ?2, ?3, ?4)", params![pos, t.url, t.title, t.icon])?;
@@ -151,6 +163,16 @@ impl Storage {
         let mut tabs = Tabs::restore(list, active, closed, groups, current);
         for index in last {
             tabs.remember(index);
+        }
+        let mut q = self.db.prepare("SELECT split, pos, url, stacked, cuts FROM tab_split ORDER BY split, slot")?;
+        let parts = q
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)? as usize, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get::<_, String>(4)?)))?
+            .collect::<Result<Vec<_>>>()?;
+        for split in parts.chunk_by(|a, b| a.0 == b.0) {
+            if split.iter().all(|p| tabs.list().get(p.1).is_some_and(|t| t.url == p.2)) {
+                let places: Vec<usize> = split.iter().map(|p| p.1).collect();
+                tabs.restore_split(&places, split[0].3, split[0].4.split(',').filter_map(|c| c.parse().ok()).collect());
+            }
         }
         Ok(tabs)
     }
@@ -252,6 +274,21 @@ mod tests {
         s.save_logins(&[row("in", 4)], false).unwrap();
         s.commit().unwrap();
         assert_eq!(s.logins().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn split_view_is_saved() {
+        let mut s = Storage::in_memory().unwrap();
+        let tab = |u: &str| Tab { url: u.into(), ..Tab::default() };
+        let mut tabs = Tabs::new(vec![tab("a"), tab("b"), tab("c")], 0, vec![]);
+        let [a, _, c] = [0, 1, 2].map(|i| tabs.list()[i].id);
+        let secret = tabs.open_private("secret", None, false);
+        assert!(tabs.join(a, secret) && tabs.join(a, c) && tabs.stack(true) && tabs.cut(0, 300));
+        s.save_session(&tabs).unwrap();
+        let back = s.load_session().unwrap();
+        let split = &back.splits()[0];
+        assert_eq!(split.tabs.iter().map(|&id| back.get(id).unwrap().url.as_str()).collect::<Vec<_>>(), ["a", "c"]);
+        assert!(split.stacked);
     }
 
     #[test]

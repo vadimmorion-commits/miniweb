@@ -28,11 +28,12 @@ const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 const HARMLESS: [&str; 20] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "mp4", "mkv", "avi", "zip", "7z", "docx", "xlsx", "pptx", "odt", "csv", "epub"];
 
 /// Команды, которые находятся поиском.
-const COMMANDS: [(&str, Command); 13] = [
+const COMMANDS: [(&str, Command); 14] = [
     ("Новая вкладка", Command::New),
     ("Новая приватная вкладка", Command::NewPrivate),
     ("Новая группа вкладок", Command::NewGroup),
     ("Обзор вкладок плитками", Command::Overview),
+    ("Параллельный просмотр: несколько вкладок на экране", Command::Split),
     ("Вернуть закрытую вкладку", Command::Reopen),
     ("Добавить в избранное", Command::Bookmark),
     ("Добавить в быстрый доступ", Command::Pin),

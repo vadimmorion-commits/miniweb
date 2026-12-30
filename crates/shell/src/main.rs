@@ -11,6 +11,7 @@ mod page;
 mod panel;
 mod permissions;
 mod secrets;
+mod split;
 mod icons;
 mod picker;
 mod sync;

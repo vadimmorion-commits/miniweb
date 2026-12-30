@@ -3,7 +3,7 @@
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
 
-  type Tab = { id: number; title: string; url: string; icon: string; private: boolean }
+  type Tab = { id: number; title: string; url: string; icon: string; private: boolean; split?: boolean }
   let { tabs, active, groups, group, icons }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string> } = $props()
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'
@@ -65,7 +65,7 @@
       <button class="card" title={t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
         <span class="head">
           {#if t.private}<i>🕶</i>{:else if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}<i class="letter">{label(t)[0].toUpperCase()}</i>{/if}
-          <b>{label(t)}</b>
+          <b>{t.split ? '◫ ' : ''}{label(t)}</b>
         </span>
         <small>{t.url || 'пустая'}</small>
       </button>

@@ -10,7 +10,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
-const ACTIONS: [&str; 8] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin"];
+const ACTIONS: [&str; 10] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin", "split", "unsplit"];
 
 /// Номера пунктов «в группу»: столько плюс номер группы.
 const TO_GROUP: usize = 100;
@@ -22,7 +22,7 @@ unsafe fn append(menu: HMENU, id: usize, text: &str) {
 
 impl App {
     /// Показывает меню у мыши и возвращает номер выбранного пункта (0 — ничего).
-    unsafe fn popup(&self, menu: HMENU) -> usize {
+    pub(crate) unsafe fn popup(&self, menu: HMENU) -> usize {
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         // Без этого меню не закрывается щелчком по странице: она — окно другого процесса.
@@ -89,8 +89,19 @@ impl App {
         // «Не усыплять» пишет имя сайта на диск: из приватной вкладки нельзя.
         let private = self.tabs.is_private(id);
         let pinned = self.pinned(self.shown_url(id));
+        let parted = self.tabs.split_of(id).is_some();
         let chosen = unsafe {
             let Ok(menu) = CreatePopupMenu() else { return };
+            // Как в Chrome; у вкладки, которая уже в просмотре, — обратное действие.
+            let _ = if parted && id != self.tabs.active() {
+                AppendMenuW(menu, MF_STRING, 10, w!("Убрать из параллельного просмотра"))
+            } else {
+                AppendMenuW(menu, MF_STRING, 9, w!("Добавить вкладку для параллельного просмотра"))
+            };
+            if parted && id == self.tabs.active() {
+                let _ = AppendMenuW(menu, MF_STRING, 10, w!("Убрать из параллельного просмотра"));
+            }
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED), 1, w!("Дублировать"));
             let _ = AppendMenuW(menu, flag(empty || private, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED) | flag(pinned, MF_CHECKED), 8, w!("В быстром доступе"));
@@ -144,6 +155,8 @@ impl App {
                 }
             }
             "private" => self.command(Command::NewPrivate),
+            "split" => self.split_add(id),
+            "unsplit" => self.split_command(id, &json!({ "action": "remove" })),
             "pin" => self.pin_tab(id),
             "awake" => {
                 if let Some(host) = self.tabs.get(id).filter(|t| !t.private).and_then(|t| host_of(&t.url)) {

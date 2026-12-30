@@ -96,7 +96,8 @@ pub enum Msg {
     Layout,
     Moved,
     Focused,
-    PageFocused,
+    /// Щёлкнули по странице этой вкладки.
+    PageFocused(TabId),
     ClosePanel,
     Verified(usize, isize),
     /// Данные сайтов стёрты (или не вышло).
@@ -224,6 +225,8 @@ pub struct App {
     titles_changed: bool,
     pub(crate) ui_changed: bool,
     shown_blocked: u32,
+    /// Места частей, о которых панель уже знает (или вот-вот узнает).
+    split_sent: Value,
     ticks: u64,
     pub(crate) generation: u32,
 }
@@ -322,6 +325,7 @@ impl App {
             titles_changed: false,
             ui_changed: false,
             shown_blocked: 0,
+            split_sent: Value::Null,
             ticks: 0,
             generation: 0,
         })
@@ -456,9 +460,16 @@ impl App {
             }
             Msg::Focused => self.focus_page(),
             // Щелчок по странице закрывает выехавший список вкладок.
-            Msg::PageFocused => {
+            Msg::PageFocused(id) => {
                 if let Some(kind @ (PanelKind::Tabs | PanelKind::Search | PanelKind::Overview)) = self.panel {
                     self.toggle_panel(kind);
+                }
+                // Щелчок по другой части делает её главной.
+                if id != self.tabs.active() && self.tabs.shown().contains(&id) {
+                    self.leave_active();
+                    self.tabs.activate(id);
+                    self.hold = false;
+                    (self.session_changed, self.ui_changed) = (true, true);
                 }
             }
             Msg::DownloadStarted(op) => self.download_started(op),
@@ -528,8 +539,8 @@ impl App {
     /// Панель растягивается на всё окно только ради боковых вкладок и пустой вкладки: её площадь стоит
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
-        // И ради быстрого доступа на пустой вкладке: его рисует сама панель.
-        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom || self.dial_shown()
+        // И ради быстрого доступа на пустой вкладке: его рисует сама панель. И ради рамок параллельного просмотра.
+        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom || self.dial_shown() || self.tabs.shown().len() > 1
     }
 
     pub(crate) fn has_view(&self, id: TabId) -> bool {
@@ -629,16 +640,21 @@ impl App {
                 let _ = SetWindowPos(self.ui_host, None, 0, ui.top, ui.right, inner.bottom, SWP_NOZORDER | SWP_NOACTIVATE);
             }
         }
-        let page = self.views.get(&self.tabs.active()).and_then(|v| v.ctrl.as_ref()).map(|c| &c.0);
         let bars = self.fullscreen.is_none();
-        for (ctrl, area, visible) in [(self.ui.as_ref(), inner, bars), (page, rest, true)] {
-            let Some(ctrl) = ctrl else { continue };
+        if let Some(ctrl) = &self.ui {
             unsafe {
                 if shown {
-                    let _ = ctrl.SetBounds(area);
+                    let _ = ctrl.SetBounds(inner);
                 }
-                let _ = ctrl.SetIsVisible(shown && visible);
+                let _ = ctrl.SetIsVisible(shown && bars);
             }
+        }
+        self.place_pages(shown);
+        // Размеры частей знает только программа: изменились — панели нужно новое состояние.
+        let split = self.split_state();
+        if split != self.split_sent {
+            self.split_sent = split;
+            self.ui_changed = true;
         }
         self.layout_side(shown);
         crate::set_hover(if bars && self.settings.tabs == TabsAt::Hidden { rest.left } else { 0 });
@@ -646,6 +662,25 @@ impl App {
             self.maximized = !self.maximized;
             self.ui_changed = true;
         }
+    }
+
+    /// Ставит страницы по местам; не показанные прячет.
+    fn place_pages(&self, shown: bool) {
+        let panes = self.panes();
+        for (id, v) in &self.views {
+            let Some((ctrl, _)) = &v.ctrl else { continue };
+            let place = panes.iter().find(|p| p.0 == *id);
+            unsafe {
+                if let Some(p) = place.filter(|_| shown) {
+                    let _ = ctrl.SetBounds(p.2);
+                }
+                let _ = ctrl.SetIsVisible(shown && place.is_some());
+            }
+        }
+    }
+
+    pub(crate) fn fullscreen_wanted(&self, id: TabId) -> bool {
+        self.views.get(&id).is_some_and(|v| v.fullscreen)
     }
 
     fn frameless(&self) -> bool {
@@ -702,7 +737,7 @@ impl App {
 
     /// Весь экран нужен, пока его просит активная вкладка.
     fn sync_fullscreen(&mut self) {
-        let want = self.views.get(&self.tabs.active()).is_some_and(|v| v.fullscreen);
+        let want = self.full().is_some();
         match (want, self.fullscreen.is_some()) {
             (true, false) => self.enter_fullscreen(),
             (false, true) => self.leave_fullscreen(),
@@ -828,40 +863,33 @@ impl App {
         }
     }
 
-    /// Показывает активную вкладку, создавая или будя страницу, и прячет остальные.
-    fn show_active(&mut self) {
-        let id = self.tabs.active();
-        let (_, rest) = self.areas();
-        for (&other, v) in &self.views {
-            if let Some((c, _)) = v.ctrl.as_ref().filter(|_| other != id) {
-                unsafe {
-                    let _ = c.SetIsVisible(false);
-                }
-            }
-        }
-        self.seen.insert(id, Instant::now());
-        match self.views.get_mut(&id) {
-            Some(v) => {
-                if let Some((c, core)) = &v.ctrl {
-                    unsafe {
+    /// Показывает то, что должно быть на экране (активную вкладку или части параллельного просмотра),
+    /// создавая или будя страницы, и прячет остальные.
+    pub(crate) fn show_active(&mut self) {
+        for id in self.tabs.shown() {
+            self.seen.insert(id, Instant::now());
+            match self.views.get_mut(&id) {
+                Some(v) => {
+                    if let Some((_, core)) = &v.ctrl {
                         if v.state == State::Sleeping {
-                            if let Ok(c) = core.cast::<ICoreWebView2_3>() {
-                                let _ = c.Resume();
+                            unsafe {
+                                if let Ok(c) = core.cast::<ICoreWebView2_3>() {
+                                    let _ = c.Resume();
+                                }
+                                set_memory_low(core, false);
                             }
-                            set_memory_low(core, false);
                         }
-                        let _ = c.SetBounds(rest);
-                        let _ = c.SetIsVisible(true);
+                        v.state = State::Live;
                     }
-                    v.state = State::Live;
                 }
-            }
-            None => {
-                if self.tabs.get(id).is_some_and(|t| !t.url.is_empty()) {
-                    self.create(id, None);
+                None => {
+                    if self.tabs.get(id).is_some_and(|t| !t.url.is_empty()) {
+                        self.create(id, None);
+                    }
                 }
             }
         }
+        self.place_pages(!unsafe { IsIconic(self.main) }.as_bool());
     }
 
     fn create(&mut self, id: TabId, popup: Option<Popup>) {
@@ -929,7 +957,8 @@ impl App {
         }
         let filtering = self.filtering.clone();
         let active = self.tabs.active() == id;
-        let (_, rest) = self.areas();
+        let place = self.place_of(id);
+        let rest = place.unwrap_or_else(|| self.areas().1);
         let url = self.tabs.get(id).map(|t| t.url.clone()).unwrap_or_default();
         let private = self.tabs.is_private(id);
         // У приватного профиля свои настройки: тема и папка загрузок берутся заново.
@@ -950,7 +979,7 @@ impl App {
                 }
             }
             ctrl.SetBounds(rest)?;
-            ctrl.SetIsVisible(active)?;
+            ctrl.SetIsVisible(place.is_some())?;
             Ok((ctrl, core))
         });
         match result {
@@ -1295,6 +1324,7 @@ impl App {
             self.switched();
         } else {
             self.apply_groups();
+            self.show_active();
         }
         if let Some(name) = self.tabs.groups().iter().find(|g| g.id == group).map(|g| g.name.clone()) {
             self.flash(&format!("Вкладка перенесена в «{name}»"));
@@ -1331,11 +1361,14 @@ impl App {
 
     pub(crate) fn close(&mut self, id: TabId) {
         let was_active = self.tabs.active() == id;
+        let was_shown = self.tabs.shown().contains(&id);
         if self.tabs.close(id) {
             self.destroy(id);
             self.seen.remove(&id);
             if was_active {
                 self.switched();
+            } else if was_shown {
+                self.show_active();
             }
             self.session_changed = true;
             self.ui_changed = true;
@@ -1461,6 +1494,7 @@ impl App {
             Command::History => self.toggle_panel(PanelKind::History),
             Command::Passwords => self.toggle_panel(PanelKind::Passwords),
             Command::Pin => self.pin_tab(self.tabs.active()),
+            Command::Split => self.split_menu(),
         }
     }
 
@@ -1522,7 +1556,7 @@ impl App {
                     Some(State::Sleeping) => "sleeping",
                     _ => "unloaded",
                 };
-                json!({ "id": t.id, "title": t.title, "url": self.shown_url(t.id), "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private })
+                json!({ "id": t.id, "title": t.title, "url": self.shown_url(t.id), "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private, "split": self.tabs.split_of(t.id).is_some() })
             })
             .collect();
         let view = self.views.get(&active);
@@ -1557,6 +1591,7 @@ impl App {
             "pinned": self.pinned(url),
             "groups": self.tabs.groups().iter().map(|g| json!([g.id, g.name])).collect::<Vec<_>>(),
             "group": self.tabs.current(),
+            "split": self.split_state(),
         });
         self.look.state(&mut state);
         // Плитки нужны только пустой вкладке.
@@ -1648,8 +1683,10 @@ impl App {
     }
 
     fn manage_memory(&mut self) {
-        let active = self.tabs.active();
-        self.seen.insert(active, Instant::now());
+        let shown = self.tabs.shown();
+        for &id in &shown {
+            self.seen.insert(id, Instant::now());
+        }
         // Скрытые группы живут по своим правилам: выгружаются, как только отпустит причина их держать.
         let away: Vec<TabId> = self.views.keys().copied().filter(|&id| self.tabs.is_away(id)).collect();
         for &id in &away {
@@ -1670,7 +1707,7 @@ impl App {
                     id,
                     state: v.state,
                     idle: self.seen.get(&id).map(|t| t.elapsed()).unwrap_or_default(),
-                    busy: id == active || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
+                    busy: shown.contains(&id) || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
                 }
             })
             .collect();
@@ -1710,7 +1747,8 @@ impl App {
     }
 
     fn sleep(&mut self, id: TabId, gen: u32, dirty: bool) {
-        if self.tabs.active() == id {
+        // Показанные не засыпают.
+        if self.tabs.shown().contains(&id) {
             return;
         }
         let away = self.tabs.is_away(id);

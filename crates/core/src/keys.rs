@@ -29,6 +29,8 @@ pub enum Command {
     /// Группа по порядку, с нуля.
     Group(usize),
     NewGroup,
+    /// Меню параллельного просмотра.
+    Split,
 }
 
 impl Command {

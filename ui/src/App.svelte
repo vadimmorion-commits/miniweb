@@ -2,10 +2,11 @@
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Dial from './Dial.svelte'
+  import Split from './Split.svelte'
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
 
-  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean }
+  type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean; split: boolean }
   type State = {
     tabs: Tab[]
     active: number
@@ -34,9 +35,10 @@
     dial: { url: string; title: string; icon: string }[] | null
     groups: [number, string][]
     group: number
+    split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null, groups: [], group: 1 })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null, groups: [], group: 1, split: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
@@ -116,9 +118,11 @@
 
   const toggle = () => send('set', { key: 'tabs_width', value: String(s.tabsWidth > ICONS ? ICONS : 220) })
 
-  // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа).
+  // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа). Строка, а не само состояние:
+  // оно приходит целиком, и отчёт на каждое замыкал бы круг с программой.
+  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar}`)
   $effect(() => {
-    void [s.tabsAt, s.panel, s.bar]
+    void arranged
     report()
   })
 
@@ -205,7 +209,7 @@
   }
 
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
@@ -267,8 +271,8 @@
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   <Groups groups={s.groups} current={s.group} compact={icons} drop={onto} />
   {#each s.tabs as t (t.id)}
-    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
-      <button class="name" title={t.private ? `Приватная: ${label(t)}` : label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
+    <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} class:parted={t.split} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
+      <button class="name" title={`${t.private ? 'Приватная: ' : ''}${label(t)}${t.split ? ' (в параллельном просмотре)' : ''}`} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
         {#if t.private}<i class="mask">🕶</i>{/if}
         {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
@@ -333,6 +337,8 @@
     <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
   {:else if id === 'overview'}
     <button title="Обзор вкладок плитками (Ctrl+Shift+E)" class="overview" class:pressed={s.panel === 'overview'} onclick={() => send('panel', { kind: 'overview' })}>▦</button>
+  {:else if id === 'split'}
+    <button title="Параллельный просмотр: 2–4 вкладки на одном экране" class="parallel" class:pressed={!!s.split} onclick={() => send('split', { action: 'menu' })}>◫</button>
   {:else if id === 'bookmarks'}
     <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
   {:else if id === 'history'}
@@ -405,7 +411,9 @@
 <div class="middle">
   {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
   <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}>
-    {#if s.dial}
+    {#if s.split}
+      <Split split={s.split} tabs={s.tabs} active={s.active} icons={icon} dial={s.dial} />
+    {:else if s.dial}
       {#key s.active}<Dial tiles={s.dial} icons={icon} incognito={!!tab?.private} />{/key}
     {/if}
   </div>
@@ -467,6 +475,10 @@
   }
   .tab.active {
     background: var(--surface);
+  }
+  /* Вкладки, которые сейчас делят экран. */
+  .tab.parted {
+    box-shadow: inset 0 2px 0 var(--warning);
   }
   /* Приватную видно сразу в любой теме: свой цвет и значок. */
   .tab.private,
