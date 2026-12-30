@@ -26,7 +26,7 @@ const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 const HARMLESS: [&str; 20] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "mp4", "mkv", "avi", "zip", "7z", "docx", "xlsx", "pptx", "odt", "csv", "epub"];
 
 /// Команды, которые находятся поиском.
-const COMMANDS: [(&str, Command); 16] = [
+const COMMANDS: [(&str, Command); 17] = [
     ("Новая вкладка", Command::New),
     ("Новая приватная вкладка", Command::NewPrivate),
     ("Новая группа вкладок", Command::NewGroup),
@@ -43,6 +43,7 @@ const COMMANDS: [(&str, Command); 16] = [
     ("Пароли", Command::Passwords),
     ("Настройки", Command::Settings),
     ("Печать", Command::Print),
+    ("Справка", Command::Help),
 ];
 
 pub(crate) fn now() -> i64 {

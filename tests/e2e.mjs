@@ -930,6 +930,18 @@ try {
   check('и после перезапуска браузера', await until(async () => /^(5[1-6]),true$/.test(await where())), await where())
   await quit()
 
+  // Справка: из настроек и из поиска, текст приходит вместе с ней.
+  await start()
+  await send('panel', { kind: 'settings' })
+  check('справка открывается из настроек', await clickSide('#open-help'))
+  const sections = () => inSide(`document.querySelectorAll('article section').length`)
+  check('в справке все разделы и клавиши', await until(async () => (await sections()) > 10))
+  const helpText = await inSide(`document.querySelector('article').innerText`)
+  check('в тексте главное', ['Параллельный просмотр', 'Приватная вкладка', 'Ctrl+Shift+E', 'Два компьютера'].every((w) => helpText.includes(w)))
+  await clickSide('#help-close')
+  check('справка закрывается', await until(async () => !(await side())))
+  await quit()
+
   // Избранное, поиск Ctrl+K, история, загрузки.
   await start()
   await send('navigate', { text: `${base}/a` })
@@ -1027,6 +1039,8 @@ try {
   check('поиск в чужой раскладке', await until(async () => (await found()).includes('Квартальный отчёт')), await found())
   await enter('#find', 'квортальный')
   check('поиск с опечаткой', await until(async () => (await found()).includes('Квартальный отчёт')), await found())
+  await enter('#find', 'справк')
+  check('справка находится поиском', await until(async () => (await found()).startsWith('Справка')), await found())
   await enter('#find', 'настро')
   check('команды находятся', await until(async () => (await found()).startsWith('Настройки')), await found())
   await inSide(`document.getElementById('find').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`)

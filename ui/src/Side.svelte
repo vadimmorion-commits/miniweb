@@ -4,11 +4,13 @@
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
   import Overview from './Overview.svelte'
+  import Help from './Help.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
   type State = {
-    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'overview'
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'overview' | 'help'
+    help?: any
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     off: string[]
     bar: string
@@ -236,9 +238,11 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
-<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'}>
+<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'} class:help={s?.panel === 'help'}>
   {#if s && (s.panel === 'search' || s.panel === 'bookmarks' || s.panel === 'history' || s.panel === 'downloads')}
     {#key s.panel}<Library panel={s.panel} />{/key}
+  {:else if s?.panel === 'help'}
+    {#if s.help}<Help sections={s.help} />{/if}
   {:else if s?.panel === 'overview'}
     <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} />
   {:else if s?.panel === 'tabs'}
@@ -339,6 +343,7 @@
     {/snippet}
     <!-- Есть что ставить — это наверху, иначе ждёт внизу списка. -->
     {#if s.update && (s.update.found || s.update.ready)}{@render updates(s.update)}{/if}
+    <button class="wide" id="open-help" title="F1" onclick={() => send('panel', { kind: 'help' })}>Справка</button>
     <label><input type="checkbox" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} />Запоминать место в видео</label>
     <p>Если вкладка выгружалась из памяти или браузер перезапускали, видео откроется на том же месте, на паузе.</p>
     <fieldset>
@@ -548,9 +553,15 @@
     background: var(--surface);
     border-left: 1px solid var(--border);
   }
-  main.overview {
+  main.overview,
+  main.help {
     border: 0;
     padding: 0 16px 16px;
+  }
+  main.help {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
   }
   main.palette {
     padding-top: 12px;

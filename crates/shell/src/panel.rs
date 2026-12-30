@@ -36,6 +36,8 @@ pub enum PanelKind {
     Downloads,
     /// Вкладки плитками поверх страницы.
     Overview,
+    /// Справка на всю страницу.
+    Help,
 }
 
 impl PanelKind {
@@ -59,6 +61,7 @@ impl PanelKind {
             PanelKind::History => "history",
             PanelKind::Downloads => "downloads",
             PanelKind::Overview => "overview",
+            PanelKind::Help => "help",
         }
     }
 }
@@ -162,14 +165,14 @@ impl App {
         // Список вкладок слева, поиск посередине, остальное справа.
         let (width, height) = match self.panel {
             Some(PanelKind::Tabs) => (TABS_WIDTH, below),
-            // Обзор плитками — на всю страницу.
-            Some(PanelKind::Overview) => (all.right, below),
+            // Обзор плитками и справка — на всю страницу.
+            Some(PanelKind::Overview | PanelKind::Help) => (all.right, below),
             Some(PanelKind::Search) => (SEARCH_WIDTH, (SEARCH_HEIGHT * dpi / 96).min(below)),
             _ => (SIDE_WIDTH, below),
         };
         let width = (width * dpi / 96).min(all.right);
         let x = match self.panel {
-            Some(PanelKind::Tabs | PanelKind::Overview) => 0,
+            Some(PanelKind::Tabs | PanelKind::Overview | PanelKind::Help) => 0,
             Some(PanelKind::Search) => (all.right - width) / 2,
             _ => all.right - width,
         };
@@ -246,6 +249,10 @@ impl App {
         }
         if self.panel == Some(PanelKind::Downloads) {
             self.send_downloads();
+        }
+        // Текст справки — данные: его разбирают только для открытой справки.
+        if self.panel == Some(PanelKind::Help) {
+            state["help"] = serde_json::from_str(include_str!("help.json")).unwrap_or_default();
         }
         state["icons"] = crate::icons::fresh(self.tabs.visible().map(|t| t.icon.as_str()), &mut self.side_icons);
         unsafe {
@@ -481,6 +488,7 @@ impl App {
                 "history" => self.toggle_panel(PanelKind::History),
                 "downloads" => self.toggle_panel(PanelKind::Downloads),
                 "overview" => self.toggle_panel(PanelKind::Overview),
+                "help" => self.toggle_panel(PanelKind::Help),
                 _ => {
                     if let Some(kind) = self.panel {
                         self.toggle_panel(kind);

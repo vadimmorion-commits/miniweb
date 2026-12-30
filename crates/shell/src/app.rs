@@ -478,7 +478,7 @@ impl App {
             Msg::Focused => self.focus_page(),
             // Щелчок по странице закрывает выехавший список вкладок.
             Msg::PageFocused(id) => {
-                if let Some(kind @ (PanelKind::Tabs | PanelKind::Search | PanelKind::Overview)) = self.panel {
+                if let Some(kind @ (PanelKind::Tabs | PanelKind::Search | PanelKind::Overview | PanelKind::Help)) = self.panel {
                     self.toggle_panel(kind);
                 }
                 // Щелчок по другой части делает её главной.
@@ -1289,7 +1289,7 @@ impl App {
 
     /// Открыто то, где вкладки выбирают: клавиатура нужна ему.
     fn list_open(&self) -> bool {
-        matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search | PanelKind::Overview)) && self.side.is_some()
+        matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search | PanelKind::Overview | PanelKind::Help)) && self.side.is_some()
     }
 
     /// Группа сменилась или вкладку унесли: скрытые замолкают и выгружаются, вернувшиеся снова со звуком.
@@ -1527,6 +1527,7 @@ impl App {
             Command::Settings => self.toggle_panel(PanelKind::Settings),
             Command::TabList => self.toggle_panel(PanelKind::Tabs),
             Command::Overview => self.toggle_panel(PanelKind::Overview),
+            Command::Help => self.toggle_panel(PanelKind::Help),
             Command::Fill => self.fill_here(),
             Command::Downloads => self.toggle_panel(PanelKind::Downloads),
             Command::Search => self.toggle_panel(PanelKind::Search),

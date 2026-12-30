@@ -18,6 +18,7 @@ pub enum Command {
     TabList,
     /// Вкладки плитками.
     Overview,
+    Help,
     Fill,
     Search,
     Bookmark,
@@ -56,6 +57,7 @@ const F4: u16 = 0x73;
 const F5: u16 = 0x74;
 const F6: u16 = 0x75;
 const COMMA: u16 = 0xBC;
+const F1: u16 = 0x70;
 const F12: u16 = 0x7B;
 
 /// `in_ui`: фокус на нашей панели, где встроенные клавиши страницы выключены.
@@ -69,6 +71,9 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
             Some(n) if !ctrl && !shift => Some(Nth(n)),
             _ => (!ctrl && letter('D')).then_some(FocusAddress),
         };
+    }
+    if !ctrl && !shift && !alt && vk == F1 {
+        return Some(Command::Help);
     }
     if !ctrl && !shift && vk == F12 || ctrl && shift && letter('I') {
         return Some(DevTools);
@@ -111,6 +116,13 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_key() {
+        assert_eq!(shortcut(F1, false, false, false, false), Some(Command::Help));
+        assert_eq!(shortcut(F1, false, false, false, true), Some(Command::Help));
+        assert_eq!(shortcut(F1, true, false, false, false), None);
+    }
 
     #[test]
     fn developer_tools_keys() {
