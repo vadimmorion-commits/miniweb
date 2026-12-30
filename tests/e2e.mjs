@@ -929,7 +929,7 @@ try {
   }
   const onPage = async (js) => evaluate(await site('/perm'), js)
   const question = () => inUi(`document.querySelector('.ask > span')?.textContent ?? ''`)
-  const answer = (which) => until(() => inUi(`(e => e && (e.click(), true))(document.querySelector('.ask .${which}'))`))
+  const answer = (which) => until(() => inUi(`(e => e && !e.disabled && (e.click(), true))(document.querySelector('.ask .${which}'))`))
   const notify = () => onPage(`window.answer = ''; Notification.requestPermission().then(r => window.answer = r); 1`)
   const rows = () => inSide(`[...document.querySelectorAll('#permissions li span')].map(e => e.textContent).join('|')`)
   const settings = async () => {
@@ -943,6 +943,7 @@ try {
   check('«не сейчас» отказывает', await until(async () => (await onPage('window.answer')) !== '' && !(await question())), await onPage('window.answer'))
   await notify()
   check('и ничего не запоминает: спросят снова', await until(async () => (await question()).includes('уведомления')), await question())
+  check('сразу после появления вопроса «Разрешить» не нажимается', (await inUi(`document.querySelector('.ask .yes').disabled`)) === true)
   await answer('yes')
   check('разрешение дошло до страницы', await until(async () => (await onPage('window.answer')) === 'granted'), await onPage('window.answer'))
   await onPage(`window.geo = ''; navigator.geolocation.getCurrentPosition(() => (window.geo = 'ok'), (e) => (window.geo = 'error ' + e.code)); 1`)

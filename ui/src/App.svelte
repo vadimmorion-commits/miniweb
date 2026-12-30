@@ -32,6 +32,14 @@
   let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
+  // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
+  let asked = $derived(s.ask?.id ?? 0)
+  let ripe = $state(0)
+  $effect(() => {
+    const id = asked
+    const timer = setTimeout(() => (ripe = id), 600)
+    return () => clearTimeout(timer)
+  })
   let typed: string | null = $state(null)
   let input: HTMLInputElement
 
@@ -341,9 +349,10 @@
   {/if}
   {#if s.ask}
     <span class="offer ask" title={`Сайт ${s.ask.site} хочет ${s.ask.what}`}>
-      <span><b>{s.ask.site}</b> хочет {s.ask.what}</span>
-      <button class="yes" onclick={() => send('permit', { id: s.ask!.id, answer: 'allow' })}>Разрешить</button>
-      <button class="never" title="Запретить и запомнить" onclick={() => send('permit', { id: s.ask!.id, answer: 'deny' })}>Запретить</button>
+      <!-- У длинного имени важен конец: начало мог подобрать сам сайт (`bank.com.….evil.test`). -->
+      <span><b>{s.ask.site.length > 40 ? '…' + s.ask.site.slice(-40) : s.ask.site}</b> хочет {s.ask.what}</span>
+      <button class="yes" disabled={ripe !== s.ask.id} onclick={() => send('permit', { id: s.ask!.id, answer: 'allow' })}>Разрешить</button>
+      <button class="never" title="Запретить и запомнить" disabled={ripe !== s.ask.id} onclick={() => send('permit', { id: s.ask!.id, answer: 'deny' })}>Запретить</button>
       <button class="later" title="Не сейчас" onclick={() => send('permit', { id: s.ask!.id, answer: 'later' })}>✕</button>
     </span>
   {/if}
