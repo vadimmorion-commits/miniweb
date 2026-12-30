@@ -2,6 +2,7 @@
 //! Окно, очередь событий и запуск. Вся логика в `app`, связь со страницей в `page`.
 mod app;
 mod backup;
+mod devtools;
 mod dial;
 mod filtering;
 mod install;
@@ -200,6 +201,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_SIZE => post(Msg::Layout),
         WM_MOVE => post(Msg::Moved),
+        // Приставленные инструменты разработчика едут вместе с окном, не дожидаясь очереди.
+        WM_WINDOWPOSCHANGED => {
+            devtools::follow(hwnd);
+            return DefWindowProcW(hwnd, msg, w, l);
+        }
         WM_SETFOCUS => post(Msg::Focused),
         WM_TIMER => match w.0 {
             TICK_TIMER => post(Msg::Tick),

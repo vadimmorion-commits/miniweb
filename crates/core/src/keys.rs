@@ -33,6 +33,8 @@ pub enum Command {
     Split,
     /// Заново мимо кэша, удалив кэш сайта.
     HardReload,
+    /// Инструменты разработчика: открыть или закрыть.
+    DevTools,
 }
 
 impl Command {
@@ -54,6 +56,7 @@ const F4: u16 = 0x73;
 const F5: u16 = 0x74;
 const F6: u16 = 0x75;
 const COMMA: u16 = 0xBC;
+const F12: u16 = 0x7B;
 
 /// `in_ui`: фокус на нашей панели, где встроенные клавиши страницы выключены.
 pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<Command> {
@@ -66,6 +69,9 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
             Some(n) if !ctrl && !shift => Some(Nth(n)),
             _ => (!ctrl && letter('D')).then_some(FocusAddress),
         };
+    }
+    if !ctrl && !shift && vk == F12 || ctrl && shift && letter('I') {
+        return Some(DevTools);
     }
     if ctrl && vk == F5 || ctrl && shift && letter('R') {
         return Some(HardReload);
@@ -105,6 +111,13 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn developer_tools_keys() {
+        assert_eq!(shortcut(F12, false, false, false, false), Some(Command::DevTools));
+        assert_eq!(shortcut(u16::from(b'I'), true, true, false, false), Some(Command::DevTools));
+        assert_eq!(shortcut(u16::from(b'I'), true, false, false, false), None);
+    }
 
     #[test]
     fn hard_reload_has_two_keys() {

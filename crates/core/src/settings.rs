@@ -30,6 +30,8 @@ choice!(Switch { On = "on", Off = "off" });
 choice!(Autofill { Off = "off", On = "on" });
 // Свой заголовок: вкладки у самого верха окна.
 choice!(Frame { Tabs = "tabs", System = "system" });
+// Инструменты разработчика: приставить справа от страницы или отдельным окном.
+choice!(DevtoolsAt { Right = "right", Window = "window" });
 // Где панель с адресом и кнопками.
 choice!(BarAt { Top = "top", Bottom = "bottom" });
 // Как разложены плитки быстрого доступа. Пока только сетка: строка, круг, листание — потом.
@@ -95,6 +97,7 @@ pub struct Settings {
     pub autofill: Autofill,
     pub offer_save: Switch,
     pub dial_layout: DialLayout,
+    pub devtools: DevtoolsAt,
     /// Включённые модули, по порядку `MODULES`.
     pub modules: [Switch; MODULES.len()],
 }
@@ -103,7 +106,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -129,6 +132,7 @@ impl Settings {
             "autofill" => put(&mut self.autofill, Autofill::parse(value)),
             "offer_save" => put(&mut self.offer_save, Switch::parse(value)),
             "dial_layout" => put(&mut self.dial_layout, DialLayout::parse(value)),
+            "devtools" => put(&mut self.devtools, DevtoolsAt::parse(value)),
             _ => match (LISTS.iter().position(|l| l.id == key), MODULES.iter().position(|m| m.0.key() == key)) {
                 (Some(i), _) => put(&mut self.lists[i], Switch::parse(value)),
                 (_, Some(i)) => put(&mut self.modules[i], Switch::parse(value)),
@@ -140,7 +144,7 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("devtools", d.devtools.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()
@@ -180,6 +184,15 @@ mod tests {
             assert_eq!((s.tabs_width.0, Settings::load(&db).unwrap().tabs_width.0), (got, got));
         }
         assert!(!s.set(&db, "tabs_width", "широко").unwrap());
+    }
+
+    #[test]
+    fn developer_tools_stand_on_the_right_by_default() {
+        let db = Storage::in_memory().unwrap();
+        let mut s = Settings::load(&db).unwrap();
+        assert_eq!(s.devtools, DevtoolsAt::Right);
+        assert!(s.set(&db, "devtools", "window").unwrap());
+        assert_eq!(Settings::load(&db).unwrap().devtools, DevtoolsAt::Window);
     }
 
     #[test]

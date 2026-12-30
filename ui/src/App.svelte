@@ -35,6 +35,7 @@
     dial: { url: string; title: string; icon: string }[] | null
     groups: [number, string][]
     group: number
+    inspecting?: boolean
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
@@ -209,7 +210,7 @@
   }
 
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', hard: 'Обновить начисто', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', hard: 'Обновить начисто', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', devtools: 'Инструменты разработчика', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
@@ -347,6 +348,8 @@
     <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}>🕘</button>
   {:else if id === 'downloads'}
     <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}>⭳</button>
+  {:else if id === 'devtools'}
+    <button title="Инструменты разработчика (F12)" class="inspect" class:pressed={s.inspecting} disabled={!tab?.url && !s.editView} onclick={() => send('devtools')}>🛠</button>
   {:else if id === 'settings'}
     <button title="Настройки (Ctrl+,)" class="gear" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
   {/if}

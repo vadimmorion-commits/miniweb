@@ -128,6 +128,8 @@ pub enum Msg {
     Permissions(Saved),
     PermissionsChanged,
     MasterChecked,
+    /// Событие с окном движка: появилось, пропало, его подвинули.
+    DevtoolsWindow(u32, isize),
 }
 
 type Popup = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
@@ -227,6 +229,9 @@ pub struct App {
     shown_blocked: u32,
     /// Места частей, о которых панель уже знает (или вот-вот узнает).
     split_sent: Value,
+    pub(crate) devtools: crate::devtools::Devtools,
+    /// Какое окно инструментов разработчика стоит справа при последней расстановке.
+    devtools_seen: Option<isize>,
     ticks: u64,
     pub(crate) generation: u32,
 }
@@ -326,6 +331,8 @@ impl App {
             ui_changed: false,
             shown_blocked: 0,
             split_sent: Value::Null,
+            devtools: Default::default(),
+            devtools_seen: None,
             ticks: 0,
             generation: 0,
         })
@@ -424,6 +431,7 @@ impl App {
             Msg::PermissionsChanged => self.permissions_changed(),
             Msg::MasterChecked => self.master_checked(),
             Msg::Command(c) => self.command(c),
+            Msg::DevtoolsWindow(event, window) => self.devtools_event(event, window),
             Msg::FromUi(from, v) => self.from_ui(from, &v),
             Msg::SideReady(gen, ctrl) => self.side_ready(gen, ctrl),
             Msg::Classes(id, gen, json) => self.hide_generic(id, gen, &json),
@@ -530,7 +538,7 @@ impl App {
         }
         self.sync_fullscreen();
         crate::set_panel_open(self.panel.is_some());
-        if self.needs_whole_window() != self.ui_whole {
+        if self.needs_whole_window() != self.ui_whole || self.displayed_devtools() != self.devtools_seen {
             self.layout();
         }
         self.flush_ui();
@@ -604,8 +612,19 @@ impl App {
         core.NavigateToString(&HSTRING::from(html))
     }
 
-    /// Всё окно и место для страницы. Страница занимает то, что интерфейс оставил свободным.
+    /// Всё окно и место для страницы: то, что оставил свободным интерфейс, без инструментов разработчика.
     pub(crate) fn areas(&self) -> (RECT, RECT) {
+        let (all, mut page) = self.room();
+        page.right -= self.devtools_width(page.right - page.left);
+        (all, page)
+    }
+
+    pub(crate) fn is_fullscreen(&self) -> bool {
+        self.fullscreen.is_some()
+    }
+
+    /// Всё окно и всё свободное от интерфейса место.
+    pub(crate) fn room(&self) -> (RECT, RECT) {
         let mut r = RECT::default();
         unsafe {
             let _ = GetClientRect(self.main, &mut r);
@@ -650,6 +669,8 @@ impl App {
             }
         }
         self.place_pages(shown);
+        self.devtools_seen = self.displayed_devtools();
+        self.place_devtools(shown);
         // Размеры частей знает только программа: изменились — панели нужно новое состояние.
         let split = self.split_state();
         if split != self.split_sent {
@@ -889,7 +910,8 @@ impl App {
                 }
             }
         }
-        self.place_pages(!unsafe { IsIconic(self.main) }.as_bool());
+        // Не только страницы: у другой вкладки и рамки другие, и инструменты разработчика свои.
+        self.layout();
     }
 
     fn create(&mut self, id: TabId, popup: Option<Popup>) {
@@ -1006,7 +1028,9 @@ impl App {
                 // В приватной вход на сайт не отслеживается и сохранить пароль не предлагают.
                 let forms = self.settings.enabled(Module::Passwords) && !private;
                 unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, forms, go) };
+                let engine = core.clone();
                 view.ctrl = Some((ctrl, core));
+                self.watch_devtools(&engine);
                 self.keep_ui_below();
                 if active {
                     self.focus_page();
@@ -1028,6 +1052,7 @@ impl App {
 
     fn destroy(&mut self, id: TabId) {
         self.drop_asks(id);
+        self.drop_devtools(id);
         if let Some(v) = self.views.remove(&id) {
             unsafe {
                 if let Some((c, _)) = v.ctrl {
@@ -1294,7 +1319,7 @@ impl App {
 
     /// Идёт загрузка или сайт просили не усыплять: такая работает и в скрытой группе, только без звука.
     fn must_stay(&self, id: TabId) -> bool {
-        self.views.get(&id).is_some_and(|v| v.downloads > 0) || self.kept_awake(id)
+        self.views.get(&id).is_some_and(|v| v.downloads > 0) || self.kept_awake(id) || self.inspected(id)
     }
 
     pub(crate) fn switch_group(&mut self, group: GroupId) {
@@ -1496,6 +1521,7 @@ impl App {
             Command::Pin => self.pin_tab(self.tabs.active()),
             Command::Split => self.split_menu(),
             Command::HardReload => self.hard_reload(),
+            Command::DevTools => self.toggle_devtools(),
         }
     }
 
@@ -1617,6 +1643,7 @@ impl App {
             "groups": self.tabs.groups().iter().map(|g| json!([g.id, g.name])).collect::<Vec<_>>(),
             "group": self.tabs.current(),
             "split": self.split_state(),
+            "inspecting": self.inspected(active),
         });
         self.look.state(&mut state);
         // Плитки нужны только пустой вкладке.
@@ -1695,6 +1722,7 @@ impl App {
         if !self.hidden && self.settings.auto_update == Switch::On && self.ticks % 3600 == 60 && filtering::stale(&self.data_dir, &self.loaded_lists) {
             self.rebuild(true);
         }
+        self.devtools_tick();
         self.sync_tick(self.ticks);
         self.update_tick(self.ticks);
         if self.ticks % 10 == 0 {
@@ -1732,7 +1760,7 @@ impl App {
                     id,
                     state: v.state,
                     idle: self.seen.get(&id).map(|t| t.elapsed()).unwrap_or_default(),
-                    busy: shown.contains(&id) || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
+                    busy: shown.contains(&id) || self.inspected(id) || v.ctrl.is_none() || v.loading || v.downloads > 0 || audio.as_bool() || self.kept_awake(id) || v.dirty_form && v.state == State::Sleeping,
                 }
             })
             .collect();
@@ -1772,8 +1800,8 @@ impl App {
     }
 
     fn sleep(&mut self, id: TabId, gen: u32, dirty: bool) {
-        // Показанные не засыпают.
-        if self.tabs.shown().contains(&id) {
+        // Показанные и открытые в инструментах разработчика не засыпают.
+        if self.tabs.shown().contains(&id) || self.inspected(id) {
             return;
         }
         let away = self.tabs.is_away(id);

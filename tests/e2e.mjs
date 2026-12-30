@@ -1684,6 +1684,116 @@ try {
   check('просмотр закрывается, вкладки остаются', await until(async () => (await panes()) === 0 && (await state()).tabs.length === 4 && (await seen('/a'))), `${await panes()} ${await titles()}`)
   await quit()
 
+  // Инструменты разработчика открываются только настоящим окном: запускаем на отдельном, невидимом рабочем столе.
+  {
+    const desk = spawn('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'desktop.ps1')], {
+      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--mute-audio --remote-debugging-port=${PORT}` },
+      stdio: ['pipe', 'pipe', 'inherit'],
+      windowsHide: true,
+    })
+    let buffer = ''
+    const waiting = []
+    desk.stdout.on('data', (out) => {
+      buffer += out
+      for (let at; (at = buffer.indexOf('\n')) >= 0; buffer = buffer.slice(at + 1)) waiting.shift()?.(buffer.slice(0, at).trim())
+    })
+    const answer = () => new Promise((ok) => waiting.push(ok))
+    const ask = (command) => {
+      const reply = answer()
+      desk.stdin.write(command + '\n')
+      return reply
+    }
+    let pid = 0
+    const alive = () => {
+      try {
+        return process.kill(pid, 0)
+      } catch {
+        return false
+      }
+    }
+    try {
+      check('невидимый рабочий стол создан', (await answer()) === 'ready')
+      pid = +(await ask(`run "${exe}" "--data-dir=${join(data, 'devtools')}" "--update-url=${base}/release" "${base}/a"`))
+      await until(async () => (await activeTitle()) === 'A', 20000)
+      await send('set', { key: 'auto_update', value: 'off' })
+      await ready(join(data, 'devtools'))
+      const list = async (parent = 0) => JSON.parse(await ask(`list ${parent}`))
+      const main = async () => (await list()).find((w) => w.pid === pid && w.cls.startsWith('miniweb-'))
+      const tools = async () => (await list()).filter((w) => w.cls === 'Chrome_WidgetWin_1' && w.title.startsWith('DevTools'))
+      // Самое левое из больших окон движка — страница (боковая панель правее).
+      const host = async () => (await list((await main()).h)).filter((w) => w.cls === 'Chrome_WidgetWin_0' && w.visible && w.rect[3] - w.rect[1] > 200).sort((a, b) => a.rect[0] - b.rect[0])[0]
+      const full = async () => (await inner()) === (await inUi('innerWidth'))
+      const inner = async () => evaluate(await site('/a'), 'innerWidth')
+      const near = (a, b, by = 3) => Math.abs(a - b) <= by
+      // Окно стоит вплотную справа от страницы и доходит до края главного.
+      const docked = async () => {
+        const [m, p, [d]] = [await main(), await host(), await tools()]
+        return !!d && d.visible && d.owner === m.h && !(d.ex & 0x40000) && near(d.frame[0], p.rect[2]) && near(d.frame[1], p.rect[1]) && near(d.frame[3], p.rect[3]) && near(d.frame[2], m.frame[2], 12)
+      }
+      const where = async () => JSON.stringify([await main(), await host(), await tools()])
+      const whole = await inner()
+      await send('devtools')
+      check('инструменты разработчика встают справа от страницы, принадлежат окну, без кнопки на панели задач', await until(docked), await where())
+      check('страница при этом сужается', await until(async () => (await inner()) < whole * 0.75), `${whole} ${await inner()}`)
+      check('кнопка на панели нажата', await until(() => inUi(`!!document.querySelector('.bar .inspect.pressed')`)))
+      let m = await main()
+      const [x, y, w, h] = [m.rect[0], m.rect[1], m.rect[2] - m.rect[0], m.rect[3] - m.rect[1]]
+      await ask(`place ${m.h} ${x + 60} ${y + 40} ${w} ${h}`)
+      check('едут вместе с окном', await until(docked), await where())
+      await ask(`place ${m.h} ${x} ${y} ${w + 120} ${h + 60}`)
+      check('и меняют размер вместе с ним', await until(docked), await where())
+      await ask(`show ${m.h} 3`)
+      check('развёрнутое окно: всё так же вплотную', await until(async () => (await docked()) && (await main()).rect[2] - (await main()).rect[0] > w + 120), await where())
+      await ask(`show ${m.h} 9`)
+      await until(docked)
+      await ask(`show ${m.h} 6`)
+      check('свернули окно — пропали вместе с ним', await until(async () => (await main()).iconic && !(await tools())[0]?.visible), await where())
+      await ask(`show ${m.h} 9`)
+      check('развернули — вернулись на место', await until(docked), await where())
+      await send('new')
+      await send('navigate', { text: `${base}/b` })
+      check('на другой вкладке их нет, страница во всю ширину', await until(async () => !(await tools())[0]?.visible && (await evaluate(await site('/b'), 'innerWidth')) === (await inUi('innerWidth'))), await where())
+      await send('activate', { id: 1 })
+      check('вернулись на вкладку — они на месте', await until(docked), await where())
+      await send('panel', { kind: 'overview' })
+      check('под обзором вкладок они не мешают', await until(async () => !(await tools())[0]?.visible), await where())
+      await send('panel')
+      check('и возвращаются после него', await until(docked), await where())
+      await send('panel', { kind: 'settings' })
+      check('рядом с боковой панелью помещаются обе', await until(async () => {
+        const [p, [d], m] = [await host(), await tools(), await main()]
+        return d?.visible && near(d.frame[0], p.rect[2]) && d.frame[2] < m.frame[2] - 200
+      }), await where())
+      await send('panel')
+      await until(docked)
+      await ask(`post ${(await tools())[0].h} 16 0 0`)
+      check('закрыли крестиком — ширина страницы вернулась', await until(async () => !(await tools()).length && (await full())), `${await inner()} ${await where()}`)
+      // Настоящая клавиша на странице: WM_KEYDOWN F12.
+      const press12 = async () => {
+        const target = (await list((await host()).h)).find((c) => c.cls === 'Chrome_RenderWidgetHostHWND')
+        await ask(`post ${target.h} 256 123 0`)
+      }
+      await press12()
+      check('открытые клавишей F12 встают так же', await until(docked), await where())
+      await send('devtools')
+      check('и кнопка их закрывает', await until(async () => !(await tools()).length && (await full())), await where())
+      await send('set', { key: 'devtools', value: 'window' })
+      await send('devtools')
+      check('настройка «отдельным окном»: не приставляются, страница не сужается', await until(async () => {
+        const [d] = await tools()
+        return d?.visible && d.owner === 0
+      }) && (await full()), await where())
+      await send('set', { key: 'devtools', value: 'right' })
+      check('выбрали «справа» — открытое окно переезжает', await until(docked), await where())
+      await ask(`post ${(await main()).h} 16 0 0`)
+      check('окно с инструментами закрывается целиком', await until(async () => !alive()))
+    } finally {
+      if (pid && alive()) execFileSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore' })
+      desk.stdin.end('exit\n')
+      await until(async () => !(await targets().then(() => true).catch(() => false)))
+    }
+  }
+
   // Сроки в секундах вместо минут.
   await start('--timers=5,25')
   await send('new')

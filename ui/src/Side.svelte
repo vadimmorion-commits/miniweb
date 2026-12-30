@@ -19,6 +19,7 @@
     downloadDir: string | null
     sync: { dir: string | null; status: string; key: string | null; folders: string[]; picked: string; picks: number; locked: number }
     search: string
+    devtoolsAt: string
     searches: [string, string][]
     editView: boolean
     autofill: boolean
@@ -355,6 +356,13 @@
       {#if s.editView}<p>Тащите кнопки мышью. Крестик прячет кнопку, плюс возвращает. Закрытие настроек заканчивает изменение.</p>{/if}
       <button class="wide" id="view-all" onclick={() => send('toolbar', { order: '' })}>Показать все кнопки</button>
       <button class="wide" id="view-reset" onclick={() => send('lookReset')}>Вернуть как было</button>
+    </fieldset>
+    <fieldset>
+      <legend>Инструменты разработчика</legend>
+      <select id="devtools-at" value={s.devtoolsAt} onchange={(e) => set('devtools', e.currentTarget.value)}>
+        <option value="right">Справа от страницы</option>
+        <option value="window">Отдельным окном</option>
+      </select>
     </fieldset>
     <fieldset>
       <legend>Поиск из адресной строки</legend>

@@ -227,6 +227,7 @@ impl App {
         state["sync"] = self.sync_state();
         state["downloadDir"] = json!(download_dir);
         state["search"] = json!(self.settings.search.name());
+        state["devtoolsAt"] = json!(self.settings.devtools.name());
         state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
         state["lists"] = json!(lists);
@@ -329,6 +330,7 @@ impl App {
                 self.filtering.borrow_mut().policy.global = self.settings.level;
                 match key {
                     "theme" => self.apply_theme(),
+                    "devtools" => self.devtools_moved_setting(),
                     "frame" | "tabs" | "bar" => {
                         self.apply_frame();
                         self.layout();
@@ -453,6 +455,7 @@ impl App {
             "navigate" => self.navigate(word("text")),
             "reload" => self.command(Command::Reload),
             "hardReload" => self.command(Command::HardReload),
+            "devtools" => self.command(Command::DevTools),
             "print" => self.command(Command::Print),
             "bookmark" => self.command(Command::Bookmark),
             cmd if cmd.starts_with("lib") => {
