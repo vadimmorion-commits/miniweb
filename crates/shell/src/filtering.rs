@@ -43,12 +43,16 @@ pub struct Filtering {
 }
 
 impl Filtering {
-    /// Надо ли отменить запрос. Заблокированное попадает в журнал.
-    pub fn check(&mut self, url: &str, source: &str, kind: &'static str) -> bool {
+    /// Надо ли отменить запрос. Заблокированное попадает в журнал, кроме приватного: журнал остаётся
+    /// на виду и после закрытия вкладки.
+    pub fn check(&mut self, url: &str, source: &str, kind: &'static str, private: bool) -> bool {
         let Some(blocker) = &self.blocker else { return false };
         let site = host_of(source).unwrap_or_default();
         let level = self.policy.level(&site);
         let Some(list) = blocker.check(self.mine.as_ref(), url, source, kind, level) else { return false };
+        if private {
+            return true;
+        }
         if self.log.len() == LOG_LIMIT {
             self.log.pop_front();
         }

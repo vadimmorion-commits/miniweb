@@ -230,7 +230,7 @@ unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, s
         if ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT && without_fragment(&url) == without_fragment(&source) {
             return Ok(());
         }
-        if filtering.borrow_mut().check(&url, &source, kind(ctx)) {
+        if filtering.borrow_mut().check(&url, &source, kind(ctx), shared.private.get()) {
             shared.blocked.set(shared.blocked.get() + 1);
             let resp = env.CreateWebResourceResponse(None, 403, &HSTRING::from("Blocked"), &HSTRING::new())?;
             args.SetResponse(&resp)?;

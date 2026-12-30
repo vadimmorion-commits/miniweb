@@ -1174,7 +1174,8 @@ impl App {
     fn new_window(&mut self, opener: TabId, url: String, background: bool, popup: Popup) {
         let source = self.tabs.get(opener).map(|t| t.url.clone()).unwrap_or_default();
         // Рекламное всплывающее окно не открываем вовсе.
-        let blocked = self.filtering.borrow_mut().check(&url, &source, "subdocument");
+        let private = self.tabs.is_private(opener);
+        let blocked = self.filtering.borrow_mut().check(&url, &source, "subdocument", private);
         if blocked || self.tabs.get(opener).is_none() || self.env.is_none() {
             unsafe {
                 let _ = popup.1.Complete();
@@ -1185,7 +1186,7 @@ impl App {
             self.leave_active();
         }
         // Окно из приватной вкладки тоже приватное: иначе WebView2 не примет его и следы останутся.
-        let id = if self.tabs.is_private(opener) {
+        let id = if private {
             self.tabs.open_private(&url, Some(opener), !background)
         } else {
             self.tabs.open(&url, Some(opener), !background)
