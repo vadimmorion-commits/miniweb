@@ -62,6 +62,8 @@ struct Checked {
 
 /// Что предложено сохранить после входа на сайт.
 pub struct Offer {
+    /// Где вошли: из скрытой группы предложение не показываем.
+    tab: TabId,
     origin: String,
     username: String,
     password: String,
@@ -166,7 +168,7 @@ impl App {
 
     /// Предложение сохранить пароль для верхней панели: без самого пароля.
     pub(crate) fn offer_state(&self) -> Value {
-        match &self.secrets.offer {
+        match self.secrets.offer.as_ref().filter(|o| !self.tabs.is_away(o.tab)) {
             Some(o) => json!({ "site": o.origin.replace("https://", ""), "username": o.username, "update": o.update }),
             None => Value::Null,
         }
@@ -237,6 +239,7 @@ impl App {
         }
         let known = outdated;
         self.secrets.offer = Some(Offer {
+            tab: id,
             origin: known.map_or(site, |l| l.origin.clone()),
             update: known.is_some(),
             username,

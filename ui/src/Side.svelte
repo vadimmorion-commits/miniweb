@@ -1,6 +1,7 @@
 <script lang="ts">
   import { host, send } from './host'
   import Library from './Library.svelte'
+  import Groups from './Groups.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
@@ -29,6 +30,8 @@
     tabs: { id: number; title: string; url: string; icon: string; private: boolean }[]
     private: boolean
     active: number
+    groups: [number, string][]
+    group: number
     theme: string
     tabsAt: string
     frame: string
@@ -194,7 +197,7 @@
   host.addEventListener('message', (e: MessageEvent) => {
     Object.assign(icon, e.data.icons)
     // Ответы библиотеке разбирает она сама.
-    if (e.data.reply) return
+    if (e.data.reply || e.data.renameGroup !== undefined) return
     if (!e.data.reveal) {
       s = e.data as State
       for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
@@ -228,6 +231,7 @@
     {#key s.panel}<Library panel={s.panel} />{/key}
   {:else if s?.panel === 'tabs'}
     <h2>Вкладки</h2>
+    <div class="chips"><Groups groups={s.groups} current={s.group} /></div>
     <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
     <ul>
       {#each found as t, i (t.id)}
@@ -499,6 +503,9 @@
 </main>
 
 <style>
+  .chips :global(.groups) {
+    flex-wrap: wrap;
+  }
   .notes {
     white-space: pre-line;
   }

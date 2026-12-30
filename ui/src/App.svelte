@@ -2,6 +2,7 @@
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Dial from './Dial.svelte'
+  import Groups from './Groups.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean }
   type State = {
@@ -30,9 +31,11 @@
     editView: boolean
     pinned: boolean
     dial: { url: string; title: string; icon: string }[] | null
+    groups: [number, string][]
+    group: number
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dial: null, groups: [], group: 1 })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
@@ -51,7 +54,7 @@
 
   host.addEventListener('message', (e: MessageEvent) => {
     // Предложения для быстрого доступа разбирает он сам.
-    if (e.data.suggest) return
+    if (e.data.suggest || e.data.renameGroup !== undefined) return
     Object.assign(icon, e.data.icons)
     if (e.data.focusAddress) {
       input.focus()
@@ -145,6 +148,8 @@
   // Что сейчас несут и где оно нарисовано.
   let carried: { id: number; left: number; top: number; width: number; height: number } | null = $state(null)
   let ghost = $derived(s.tabs.find((t) => t.id === carried?.id))
+  // Метка группы, над которой несут вкладку: отпустить — значит перенести туда.
+  let onto: string | null = $state(null)
 
   function take(e: PointerEvent, id: number) {
     if (e.button !== 0) return
@@ -172,6 +177,9 @@
     const left = row ? fit(e.clientX - g.dx, g.area.left, g.area.right - g.box.width) : g.box.left
     const top = row ? g.box.top : fit(e.clientY - g.dy, g.area.top, g.area.bottom - g.box.height)
     carried = { id: g.id, left, top, width: g.box.width, height: g.box.height }
+    const chip = document.elementsFromPoint(e.clientX, e.clientY).map((n) => (n as HTMLElement).dataset?.group).find((id) => id !== undefined)
+    onto = chip !== undefined && chip !== String(s.group) ? chip : null
+    if (onto !== null) return
     // Место меняется, когда копия прошла середину соседа.
     const centre = row ? left + g.box.width / 2 : top + g.box.height / 2
     const places = [...g.strip.querySelectorAll<HTMLElement>('[data-tab]')].map((n) => (row ? n.offsetLeft + n.offsetWidth / 2 : n.offsetTop - g.strip.scrollTop + n.offsetHeight / 2))
@@ -183,7 +191,9 @@
   }
 
   function put() {
-    if (carried) send('moveTab', { id: carried.id, to: s.tabs.findIndex((t) => t.id === carried!.id) })
+    if (carried && onto !== null) send('tabAction', { id: carried.id, action: `group:${onto}` })
+    else if (carried) send('moveTab', { id: carried.id, to: s.tabs.findIndex((t) => t.id === carried!.id) })
+    onto = null
     grabbed = null
     carried = null
   }
@@ -254,6 +264,7 @@
 
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
+  <Groups groups={s.groups} current={s.group} compact={icons} drop={onto} />
   {#each s.tabs as t (t.id)}
     <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
       <button class="name" title={t.private ? `Приватная: ${label(t)}` : label(t)} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
@@ -345,6 +356,7 @@
     </div>
   {/each}
   {#if s.tabsAt === 'hidden'}
+    <Groups groups={s.groups} current={s.group} />
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
     {@render newTabs()}
   {/if}
@@ -518,6 +530,11 @@
     padding: 6px;
     overflow: hidden auto;
     scrollbar-width: thin;
+  }
+  .column :global(.groups:not(.compact)) {
+    flex: none;
+    flex-wrap: wrap;
+    margin: 0 0 4px;
   }
   .column .tab {
     flex: none;

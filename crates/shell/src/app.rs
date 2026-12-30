@@ -17,7 +17,7 @@ use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
 use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES};
 use miniweb_core::storage::Storage;
-use miniweb_core::tabs::{TabId, Tabs};
+use miniweb_core::tabs::{GroupId, TabId, Tabs, GROUP_LIMIT};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -67,6 +67,9 @@ pub enum Command {
     Passwords,
     /// В быстрый доступ или обратно.
     Pin,
+    /// Группа по порядку, с нуля.
+    Group(usize),
+    NewGroup,
 }
 
 impl Command {
@@ -906,6 +909,7 @@ impl App {
         let private = self.tabs.is_private(id);
         let shared = Rc::new(Shared::default());
         shared.private.set(private);
+        shared.away.set(self.tabs.is_away(id));
         shared.hidden.set(self.hidden);
         self.views.insert(
             id,
@@ -991,6 +995,10 @@ impl App {
             Ok((ctrl, core)) => {
                 let page = core.clone();
                 let target = url.clone();
+                // Вкладка скрытой группы молчит с самого начала.
+                if view.shared.away.get() {
+                    unsafe { set_muted(&core, true, self.hidden) };
+                }
                 // Скрипты блокировщика должны встать раньше, чем страница начнёт грузиться.
                 let go: Box<dyn FnOnce()> = Box::new(move || unsafe {
                     match popup {
@@ -1193,6 +1201,8 @@ impl App {
             }
             return;
         }
+        // Из скрытой группы на экран ничего не выходит.
+        let background = background || self.tabs.is_away(opener);
         if !background {
             self.leave_active();
         }
@@ -1235,11 +1245,118 @@ impl App {
         self.notice.clear();
         self.session_changed = true;
         self.ui_changed = true;
+        self.apply_groups();
         self.show_active();
-        if self.tabs.get(self.tabs.active()).is_some_and(|t| t.url.is_empty()) {
+        // Открытый список вкладок держит клавиатуру у себя.
+        if self.tabs.get(self.tabs.active()).is_some_and(|t| t.url.is_empty()) && !self.list_open() {
             self.focus_address();
         } else {
             self.focus_page();
+        }
+    }
+
+    /// Открыто то, где вкладки выбирают: клавиатура нужна ему.
+    fn list_open(&self) -> bool {
+        matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search)) && self.side.is_some()
+    }
+
+    /// Группа сменилась или вкладку унесли: скрытые замолкают и выгружаются, вернувшиеся снова со звуком.
+    fn apply_groups(&mut self) {
+        let ids: Vec<TabId> = self.views.keys().copied().collect();
+        for id in ids {
+            let away = self.tabs.is_away(id);
+            let Some(v) = self.views.get(&id) else { continue };
+            if v.shared.away.replace(away) == away {
+                continue;
+            }
+            if let Some((ctrl, core)) = &v.ctrl {
+                unsafe {
+                    set_muted(core, away, self.hidden);
+                    if away {
+                        let _ = ctrl.SetIsVisible(false);
+                    }
+                }
+            }
+            if away {
+                self.leave(id);
+            }
+        }
+    }
+
+    /// Вкладка скрытой группы выгружается сразу, если в ней нечего беречь.
+    fn leave(&mut self, id: TabId) {
+        let Some(v) = self.views.get(&id) else { return };
+        if self.must_stay(id) {
+            return;
+        }
+        let private = v.shared.private.get();
+        match (v.ctrl.is_some(), v.state) {
+            // Страница ещё создаётся: не нужна.
+            (false, _) if !private => self.destroy(id),
+            (true, State::Sleeping) if !v.dirty_form && !private => self.destroy(id),
+            // Сначала спросим, нет ли набранного: ответ придёт в `sleep`.
+            (true, State::Live) => return self.check_form(id),
+            _ => return,
+        }
+        self.ui_changed = true;
+    }
+
+    /// Идёт загрузка или сайт просили не усыплять: такая работает и в скрытой группе, только без звука.
+    fn must_stay(&self, id: TabId) -> bool {
+        self.views.get(&id).is_some_and(|v| v.downloads > 0) || self.kept_awake(id)
+    }
+
+    pub(crate) fn switch_group(&mut self, group: GroupId) {
+        self.leave_active();
+        if self.tabs.switch_group(group) {
+            self.switched();
+        }
+    }
+
+    pub(crate) fn new_group(&mut self) {
+        match self.tabs.add_group() {
+            Some(group) => self.switch_group(group),
+            None => self.flash(&format!("Групп может быть не больше {GROUP_LIMIT}")),
+        }
+    }
+
+    /// Переносит вкладку в другую группу (`None` — в новую). Сами остаёмся, где были.
+    pub(crate) fn move_to_group(&mut self, id: TabId, group: Option<GroupId>) {
+        let Some(group) = group.or_else(|| self.tabs.add_group()) else {
+            return self.flash(&format!("Групп может быть не больше {GROUP_LIMIT}"));
+        };
+        let was_active = self.tabs.active() == id;
+        if !self.tabs.move_to_group(id, group) {
+            return;
+        }
+        if was_active {
+            self.switched();
+        } else {
+            self.apply_groups();
+        }
+        if let Some(name) = self.tabs.groups().iter().find(|g| g.id == group).map(|g| g.name.clone()) {
+            self.flash(&format!("Вкладка перенесена в «{name}»"));
+        }
+        (self.session_changed, self.ui_changed) = (true, true);
+    }
+
+    pub(crate) fn rename_group(&mut self, group: GroupId, name: &str) {
+        if self.tabs.rename_group(group, name) {
+            self.session_changed = true;
+        }
+        self.ui_changed = true;
+    }
+
+    /// `into` — куда перенести вкладки; `None` — закрыть их вместе с группой.
+    pub(crate) fn remove_group(&mut self, group: GroupId, into: Option<GroupId>) {
+        let doomed: Vec<TabId> = self.tabs.list().iter().filter(|t| into.is_none() && t.group == group).map(|t| t.id).collect();
+        self.leave_active();
+        if self.tabs.remove_group(group, into) {
+            for id in doomed {
+                self.destroy(id);
+                self.seen.remove(&id);
+            }
+            self.switched();
         }
     }
 
@@ -1338,8 +1455,14 @@ impl App {
                 }
             }
             Command::Step(n) => self.activate(self.tabs.neighbour(n)),
+            Command::Group(n) => {
+                if let Some(id) = self.tabs.groups().get(n).map(|g| g.id) {
+                    self.switch_group(id);
+                }
+            }
+            Command::NewGroup => self.new_group(),
             Command::Nth(n) => {
-                let list = self.tabs.list();
+                let list: Vec<_> = self.tabs.visible().collect();
                 // Ctrl+9 всегда последняя.
                 if let Some(t) = if n == 8 { list.last() } else { list.get(n) } {
                     let id = t.id;
@@ -1425,10 +1548,10 @@ impl App {
         }
         self.ui_changed = false;
         let active = self.tabs.active();
+        // Только текущая группа: о вкладках остальных интерфейсу знать незачем.
         let tabs: Vec<Value> = self
             .tabs
-            .list()
-            .iter()
+            .visible()
             .map(|t| {
                 let v = self.views.get(&t.id);
                 let state = match v.map(|v| v.state) {
@@ -1469,6 +1592,8 @@ impl App {
             "bar": self.settings.bar.name(),
             "awake": self.kept_awake(active),
             "pinned": self.pinned(url),
+            "groups": self.tabs.groups().iter().map(|g| json!([g.id, g.name])).collect::<Vec<_>>(),
+            "group": self.tabs.current(),
         });
         self.look.state(&mut state);
         // Плитки нужны только пустой вкладке.
@@ -1481,7 +1606,7 @@ impl App {
         let title = tab.map(|t| t.title.as_str()).filter(|t| !t.is_empty());
         unsafe {
             if let Some(core) = self.ui.as_ref().and_then(|u| u.CoreWebView2().ok()) {
-                let used = self.tabs.list().iter().map(|t| t.icon.as_str()).chain(tiles.iter().map(|t| t.icon.as_str()));
+                let used = self.tabs.visible().map(|t| t.icon.as_str()).chain(tiles.iter().map(|t| t.icon.as_str()));
                 state["icons"] = icons::fresh(used, &mut self.strip_icons);
                 let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
             }
@@ -1562,9 +1687,15 @@ impl App {
     fn manage_memory(&mut self) {
         let active = self.tabs.active();
         self.seen.insert(active, Instant::now());
+        // Скрытые группы живут по своим правилам: выгружаются, как только отпустит причина их держать.
+        let away: Vec<TabId> = self.views.keys().copied().filter(|&id| self.tabs.is_away(id)).collect();
+        for &id in &away {
+            self.leave(id);
+        }
         let tabs: Vec<Candidate> = self
             .views
             .iter()
+            .filter(|(id, _)| !away.contains(id))
             .map(|(&id, v)| {
                 let mut audio = BOOL::default();
                 if let Some(c) = v.ctrl.as_ref().and_then(|c| c.1.cast::<ICoreWebView2_8>().ok()) {
@@ -1619,8 +1750,19 @@ impl App {
         if self.tabs.active() == id {
             return;
         }
+        let away = self.tabs.is_away(id);
+        let keep = away && self.must_stay(id);
         let Some(v) = self.views.get_mut(&id).filter(|v| v.gen == gen && v.state == State::Live) else { return };
         v.dirty_form = dirty;
+        if keep {
+            return;
+        }
+        // В скрытой группе без набранного страница не нужна вовсе.
+        if away && !dirty && !v.shared.private.get() {
+            self.destroy(id);
+            self.ui_changed = true;
+            return;
+        }
         let Some((ctrl, core)) = &v.ctrl else { return };
         unsafe {
             let _ = ctrl.SetIsVisible(false);
@@ -1712,6 +1854,19 @@ fn open_external(tabs: &mut Tabs, url: &str) {
         Some(t) if t.url.is_empty() && !t.private => t.url = url.to_string(),
         _ => {
             tabs.open(url, None, true);
+        }
+    }
+}
+
+/// `report`: в проверках (окно скрыто) страница получает то, что ответил сам WebView2.
+unsafe fn set_muted(core: &ICoreWebView2, muted: bool, report: bool) {
+    let Ok(c) = core.cast::<ICoreWebView2_8>() else { return };
+    let _ = c.SetIsMuted(muted);
+    if report {
+        let mut now = BOOL::default();
+        if c.IsMuted(&mut now).is_ok() {
+            let js = HSTRING::from(format!("window.__muted = {}", now.as_bool()));
+            let _ = core.ExecuteScript(&js, &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
         }
     }
 }

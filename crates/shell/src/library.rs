@@ -28,9 +28,10 @@ const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 const HARMLESS: [&str; 20] = ["pdf", "txt", "png", "jpg", "jpeg", "gif", "webp", "bmp", "mp3", "mp4", "mkv", "avi", "zip", "7z", "docx", "xlsx", "pptx", "odt", "csv", "epub"];
 
 /// Команды, которые находятся поиском.
-const COMMANDS: [(&str, Command); 11] = [
+const COMMANDS: [(&str, Command); 12] = [
     ("Новая вкладка", Command::New),
     ("Новая приватная вкладка", Command::NewPrivate),
+    ("Новая группа вкладок", Command::NewGroup),
     ("Вернуть закрытую вкладку", Command::Reopen),
     ("Добавить в избранное", Command::Bookmark),
     ("Добавить в быстрый доступ", Command::Pin),
@@ -264,7 +265,7 @@ impl App {
 
     /// Всё, в чём ищет Ctrl+K. Собирается при первом запросе и живёт, пока открыт поиск.
     fn search_index(&self) -> Vec<Item> {
-        let mut all: Vec<Item> = self.tabs.list().iter().filter(|t| !t.url.is_empty()).map(|t| Item::new(Kind::Tab, &t.title, &t.url, t.id as i64, 0)).collect();
+        let mut all: Vec<Item> = self.tabs.visible().filter(|t| !t.url.is_empty()).map(|t| Item::new(Kind::Tab, &t.title, &t.url, t.id as i64, 0)).collect();
         let history = if self.settings.enabled(Module::History) { self.storage.history(SEARCHED).unwrap_or_default() } else { Vec::new() };
         let visits: std::collections::HashMap<&str, u32> = history.iter().map(|v| (v.url.as_str(), v.visits)).collect();
         all.extend(self.storage.bookmarks().unwrap_or_default().iter().map(|b| Item::new(Kind::Bookmark, &b.title, &b.url, 0, visits.get(b.url.as_str()).copied().unwrap_or(0)).tagged(&b.tags)));

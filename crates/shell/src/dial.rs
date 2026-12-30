@@ -65,7 +65,7 @@ impl App {
                 }
             }
         };
-        offer("Открытые вкладки", &mut self.tabs.list().iter().filter(|t| !t.private).map(|t| (t.url.clone(), t.title.clone())));
+        offer("Открытые вкладки", &mut self.tabs.visible().filter(|t| !t.private).map(|t| (t.url.clone(), t.title.clone())));
         offer("Избранное", &mut self.storage.bookmarks().unwrap_or_default().into_iter().map(|b| (b.url, b.title)));
         if self.settings.enabled(Module::History) {
             let mut history = self.storage.history(500).unwrap_or_default();

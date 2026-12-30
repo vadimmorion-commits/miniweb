@@ -39,6 +39,12 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT '';
 ", "
     CREATE TABLE dial (url TEXT PRIMARY KEY, title TEXT NOT NULL, icon TEXT NOT NULL DEFAULT '', pos INTEGER NOT NULL);
+", "
+    -- Группы отдельными таблицами: прежняя сборка пишет `tabs` по числу столбцов и менять её нельзя.
+    -- Вкладка сверяется по месту и адресу.
+    CREATE TABLE tab_groups (pos INTEGER PRIMARY KEY, id INTEGER NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE tab_group (pos INTEGER PRIMARY KEY, url TEXT NOT NULL, grp INTEGER NOT NULL, last INTEGER NOT NULL);
+    CREATE TABLE closed_group (pos INTEGER PRIMARY KEY, url TEXT NOT NULL, grp INTEGER NOT NULL);
 "];
 
 /// Запись без пароля.
@@ -82,37 +88,71 @@ impl Storage {
 
     pub fn save_session(&mut self, tabs: &Tabs) -> Result<()> {
         let tx = self.db.transaction()?;
-        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs;")?;
-        // Приватные на диск не идут. Если активна приватная, после запуска откроется соседняя обычная.
+        tx.execute_batch("DELETE FROM tabs; DELETE FROM closed_tabs; DELETE FROM tab_groups; DELETE FROM tab_group; DELETE FROM closed_group;")?;
+        // Приватные на диск не идут. Если активна приватная, после запуска откроется соседняя обычная из той же группы.
         let at = tabs.active_index();
-        let active = tabs.list()[..=at].iter().rev().find(|t| !t.private).or_else(|| tabs.list()[at..].iter().find(|t| !t.private)).map(|t| t.id);
+        let near = |t: &&Tab| !t.private && t.group == tabs.current();
+        let active = tabs.list()[..=at].iter().rev().find(near).or_else(|| tabs.list()[at..].iter().find(near)).map(|t| t.id);
+        for (pos, g) in tabs.groups().iter().enumerate() {
+            tx.execute("INSERT INTO tab_groups VALUES (?1, ?2, ?3)", params![pos, g.id, g.name])?;
+        }
+        tx.execute("INSERT OR REPLACE INTO browser_settings VALUES ('group_current', ?1)", [tabs.current().to_string()])?;
         for (pos, t) in tabs.list().iter().filter(|t| !t.private).enumerate() {
             tx.execute(
                 "INSERT INTO tabs VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![pos, t.url, t.title, t.icon, Some(t.id) == active],
             )?;
+            let last = Some(t.id) == active || t.group != tabs.current() && tabs.groups().iter().any(|g| g.active == t.id);
+            tx.execute("INSERT INTO tab_group VALUES (?1, ?2, ?3, ?4)", params![pos, t.url, t.group, last])?;
         }
         for (pos, t) in tabs.closed().enumerate() {
             tx.execute("INSERT INTO closed_tabs VALUES (?1, ?2, ?3, ?4)", params![pos, t.url, t.title, t.icon])?;
+            tx.execute("INSERT INTO closed_group VALUES (?1, ?2, ?3)", params![pos, t.url, t.group])?;
         }
         tx.commit()
     }
 
     pub fn load_session(&self) -> Result<Tabs> {
-        let tab = |r: &rusqlite::Row| Ok(Tab { id: 0, url: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, private: false });
+        let tab = |r: &rusqlite::Row| Ok(Tab { url: r.get(0)?, title: r.get(1)?, icon: r.get(2)?, ..Tab::default() });
+        // Группа вкладки и отметка «была активной», по месту; не тот адрес — запись от другого списка.
+        let grouped = |sql: &str| -> Result<HashMap<usize, (String, u32, bool)>> {
+            let mut q = self.db.prepare(sql)?;
+            let rows = q.query_map([], |r| Ok((r.get::<_, i64>(0)? as usize, (r.get(1)?, r.get(2)?, r.get(3)?))))?;
+            rows.collect()
+        };
+        let open = grouped("SELECT pos, url, grp, last FROM tab_group")?;
+        let gone = grouped("SELECT pos, url, grp, 0 FROM closed_group")?;
+        let place = |map: &HashMap<usize, (String, u32, bool)>, pos: usize, url: &str| map.get(&pos).filter(|g| g.0 == url).map_or((0, false), |g| (g.1, g.2));
         let mut active = 0;
         let mut list = Vec::new();
+        let mut last = Vec::new();
         let mut q = self.db.prepare("SELECT url, title, icon, active FROM tabs ORDER BY pos")?;
         let mut rows = q.query([])?;
         while let Some(r) = rows.next()? {
             if r.get(3)? {
                 active = list.len();
             }
-            list.push(tab(r)?);
+            let mut t = tab(r)?;
+            let (group, was) = place(&open, list.len(), &t.url);
+            t.group = group;
+            if was {
+                last.push(list.len());
+            }
+            list.push(t);
         }
         let mut q = self.db.prepare("SELECT url, title, icon FROM closed_tabs ORDER BY pos")?;
-        let closed = q.query_map([], tab)?.collect::<Result<Vec<_>>>()?;
-        Ok(Tabs::new(list, active, closed))
+        let mut closed = q.query_map([], tab)?.collect::<Result<Vec<_>>>()?;
+        for (pos, t) in closed.iter_mut().enumerate() {
+            t.group = place(&gone, pos, &t.url).0;
+        }
+        let mut q = self.db.prepare("SELECT id, name FROM tab_groups ORDER BY pos")?;
+        let groups = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<Vec<_>>>()?;
+        let current = self.setting("group_current")?.and_then(|v| v.parse().ok()).unwrap_or(0);
+        let mut tabs = Tabs::restore(list, active, closed, groups, current);
+        for index in last {
+            tabs.remember(index);
+        }
+        Ok(tabs)
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -252,6 +292,40 @@ mod tests {
         let back = s.load_session().unwrap();
         assert_eq!(back.list().iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://a.test", "https://b.test"]);
         assert_eq!(back.get(back.active()).unwrap().url, "https://a.test");
+    }
+
+    #[test]
+    fn groups_survive_a_restart() {
+        let mut s = Storage::in_memory().unwrap();
+        let mut tabs = s.load_session().unwrap();
+        tabs.get_mut(tabs.active()).unwrap().url = "https://work.test".into();
+        tabs.open("https://work2.test", None, false);
+        let other = tabs.add_group().unwrap();
+        tabs.rename_group(other, "Кино");
+        tabs.switch_group(other);
+        tabs.get_mut(tabs.active()).unwrap().url = "https://film.test".into();
+        tabs.open("https://gone.test", None, true);
+        tabs.close(tabs.active());
+        tabs.switch_group(1);
+        tabs.activate(tabs.neighbour(1));
+        tabs.open_private("https://secret.test", None, true);
+        s.save_session(&tabs).unwrap();
+        let mut back = s.load_session().unwrap();
+        assert_eq!(back.groups().iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["Группа 1", "Кино"]);
+        assert_eq!(back.visible().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["https://work.test", "https://work2.test"]);
+        assert_eq!(back.get(back.active()).unwrap().url, "https://work2.test");
+        assert!(!back.can_reopen());
+        back.switch_group(other);
+        assert_eq!(back.get(back.active()).unwrap().url, "https://film.test");
+        back.reopen().unwrap();
+        assert_eq!(back.get(back.active()).unwrap().url, "https://gone.test");
+        // Группа, где были только приватные, после запуска получает пустую вкладку.
+        let third = back.add_group().unwrap();
+        back.switch_group(third);
+        back.get_mut(back.active()).unwrap().private = true;
+        s.save_session(&back).unwrap();
+        let again = s.load_session().unwrap();
+        assert_eq!((again.current(), again.visible().map(|t| t.url.as_str()).collect::<Vec<_>>()), (third, vec![""]));
     }
 
     #[test]

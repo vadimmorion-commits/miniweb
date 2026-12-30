@@ -21,6 +21,8 @@ pub struct Shared {
     pub blocked: Cell<u32>,
     /// Приватная вкладка: в список загрузок и в базу от неё ничего не идёт.
     pub private: Cell<bool>,
+    /// Вкладка из скрытой группы: ей нельзя ни звучать, ни показывать уведомления.
+    pub away: Cell<bool>,
     /// Окно скрыто (проверки): меню не показываем, а называем его пункты странице.
     pub hidden: Cell<bool>,
     /// Когда на странице последний раз нажали среднюю кнопку.
@@ -160,6 +162,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         VK_H => History,
         VK_J => Downloads,
         VK_OEM_COMMA => Settings,
+        _ if shift && (0x31..=0x39).contains(&vk.0) => Group((vk.0 - 0x31) as usize),
         VK_R if in_ui => Reload,
         VK_P if in_ui => Print,
         _ if (0x31..=0x39).contains(&vk.0) => Nth((vk.0 - 0x31) as usize),
@@ -473,6 +476,19 @@ pub unsafe fn wire(
         })),
         &mut token,
     )?;
+    // Всплывающее уведомление звучит и показывает текст: из скрытой группы его не пускаем.
+    if let Ok(c) = core.cast::<ICoreWebView2_24>() {
+        let shared = shared.clone();
+        c.add_NotificationReceived(
+            &NotificationReceivedEventHandler::create(Box::new(move |_, args| {
+                if let Some(args) = args.filter(|_| shared.away.get()) {
+                    args.SetHandled(true)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+    }
     core.add_PermissionRequested(
         &PermissionRequestedEventHandler::create(Box::new(move |core, args| {
             let (Some(core), Some(args)) = (core, args) else { return Ok(()) };

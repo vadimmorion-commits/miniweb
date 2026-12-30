@@ -1,21 +1,88 @@
 //! Меню вкладки по правой кнопке.
-use crate::app::{App, Command};
+use crate::app::{App, Command, From};
 use miniweb_core::address::host_of;
-use miniweb_core::tabs::TabId;
-use windows::core::w;
+use miniweb_core::tabs::{GroupId, TabId, GROUP_LIMIT};
+use serde_json::json;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
 const ACTIONS: [&str; 8] = ["duplicate", "awake", "close", "others", "right", "reopen", "private", "pin"];
 
+/// Номера пунктов «в группу»: столько плюс номер группы.
+const TO_GROUP: usize = 100;
+
+unsafe fn append(menu: HMENU, id: usize, text: &str) {
+    let text = HSTRING::from(text);
+    let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(text.as_ptr()));
+}
+
 impl App {
+    /// Показывает меню у мыши и возвращает номер выбранного пункта (0 — ничего).
+    unsafe fn popup(&self, menu: HMENU) -> usize {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        // Без этого меню не закрывается щелчком по странице: она — окно другого процесса.
+        let _ = SetForegroundWindow(self.main);
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.main, None).0;
+        let _ = DestroyMenu(menu);
+        chosen as usize
+    }
+
+    fn other_groups(&self, than: GroupId) -> Vec<(GroupId, String)> {
+        self.tabs.groups().iter().filter(|g| g.id != than).map(|g| (g.id, g.name.replace('&', "&&"))).collect()
+    }
+
+    /// Меню метки группы. Ни названий, ни числа её вкладок здесь нет: меню видят те же, кто экран.
+    pub(crate) fn group_menu(&mut self, group: GroupId, from: From) {
+        if self.hidden || !self.tabs.groups().iter().any(|g| g.id == group) {
+            return;
+        }
+        let others = self.other_groups(group);
+        let chosen = unsafe {
+            let Ok(menu) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(menu, MF_STRING, 1, w!("Переименовать"));
+            if !others.is_empty() {
+                if let Ok(remove) = CreatePopupMenu() {
+                    for (id, name) in &others {
+                        append(remove, TO_GROUP + *id as usize, &format!("Вкладки перенести в «{name}»"));
+                    }
+                    let _ = AppendMenuW(remove, MF_SEPARATOR, 0, None);
+                    let _ = AppendMenuW(remove, MF_STRING, 2, w!("Вкладки закрыть (вернуть будет нельзя)"));
+                    let _ = AppendMenuW(menu, MF_POPUP, remove.0 as usize, w!("Удалить группу"));
+                }
+            }
+            self.popup(menu)
+        };
+        match chosen {
+            1 => {
+                let message = json!({ "renameGroup": group });
+                if from == From::Side {
+                    self.post_side_message(message);
+                } else if let Some(ui) = self.ui.clone() {
+                    self.take_focus(&ui);
+                    if let Ok(core) = unsafe { ui.CoreWebView2() } {
+                        let core: ICoreWebView2 = core;
+                        let _ = unsafe { core.PostWebMessageAsJson(&HSTRING::from(message.to_string())) };
+                    }
+                }
+            }
+            2 => self.remove_group(group, None),
+            n if n > TO_GROUP => self.remove_group(group, Some((n - TO_GROUP) as GroupId)),
+            _ => {}
+        }
+    }
+
     pub(crate) fn tab_menu(&mut self, id: TabId) {
         // Скрытому окну проверок меню показывать негде.
-        let Some(index) = self.tabs.index(id).filter(|_| !self.hidden) else { return };
-        let count = self.tabs.list().len();
+        let Some(index) = self.tabs.visible().position(|t| t.id == id).filter(|_| !self.hidden) else { return };
+        let count = self.tabs.visible().count();
+        let others = self.other_groups(self.tabs.current());
+        let room = self.tabs.groups().len() < GROUP_LIMIT;
         let flag = |on: bool, f| if on { f } else { MF_STRING };
         let empty = self.tabs.get(id).is_some_and(|t| t.url.is_empty());
         // «Не усыплять» пишет имя сайта на диск: из приватной вкладки нельзя.
@@ -27,27 +94,42 @@ impl App {
             let _ = AppendMenuW(menu, flag(empty || private, MF_GRAYED) | flag(self.kept_awake(id), MF_CHECKED), 2, w!("Не усыплять этот сайт"));
             let _ = AppendMenuW(menu, flag(empty, MF_GRAYED) | flag(pinned, MF_CHECKED), 8, w!("В быстром доступе"));
             let _ = AppendMenuW(menu, MF_STRING, 7, w!("Новая приватная вкладка\tCtrl+Shift+N"));
+            if let Ok(groups) = CreatePopupMenu() {
+                for (id, name) in &others {
+                    append(groups, TO_GROUP + *id as usize, name);
+                }
+                if room {
+                    let _ = AppendMenuW(groups, MF_STRING, TO_GROUP, w!("Новая группа"));
+                }
+                let _ = AppendMenuW(menu, MF_POPUP, groups.0 as usize, w!("Перенести в группу"));
+            }
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(menu, MF_STRING, 3, w!("Закрыть\tCtrl+W"));
             let _ = AppendMenuW(menu, flag(count < 2, MF_GRAYED), 4, w!("Закрыть остальные"));
             let _ = AppendMenuW(menu, flag(index + 1 >= count, MF_GRAYED), 5, w!("Закрыть следующие"));
-            let _ = AppendMenuW(menu, flag(self.tabs.closed().next().is_none(), MF_GRAYED), 6, w!("Вернуть закрытую\tCtrl+Shift+T"));
-            let mut p = POINT::default();
-            let _ = GetCursorPos(&mut p);
-            // Без этого меню не закрывается щелчком по странице: она — окно другого процесса.
-            let _ = SetForegroundWindow(self.main);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.main, None).0;
-            let _ = DestroyMenu(menu);
-            chosen as usize
+            let _ = AppendMenuW(menu, flag(!self.tabs.can_reopen(), MF_GRAYED), 6, w!("Вернуть закрытую\tCtrl+Shift+T"));
+            self.popup(menu)
         };
+        if chosen >= TO_GROUP {
+            let group = (chosen > TO_GROUP).then(|| (chosen - TO_GROUP) as GroupId);
+            return self.move_to_group(id, group);
+        }
         if let Some(action) = chosen.checked_sub(1).and_then(|i| ACTIONS.get(i)) {
             self.tab_action(id, action);
         }
     }
 
     pub(crate) fn tab_action(&mut self, id: TabId, action: &str) {
-        let Some(index) = self.tabs.index(id) else { return };
-        let ids: Vec<TabId> = self.tabs.list().iter().map(|t| t.id).collect();
+        if let Some(group) = action.strip_prefix("group:") {
+            // Только из своей группы: чужих вкладок интерфейс и не знает.
+            if !self.tabs.is_away(id) {
+                self.move_to_group(id, group.parse().ok());
+            }
+            return;
+        }
+        // Соседи и «остальные» — только в своей группе.
+        let ids: Vec<TabId> = self.tabs.visible().map(|t| t.id).collect();
+        let Some(index) = ids.iter().position(|&other| other == id) else { return };
         match action {
             "duplicate" => {
                 if let Some(url) = self.tabs.get(id).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
@@ -78,7 +160,7 @@ impl App {
             }
             "right" => {
                 // Активная из закрываемых: сначала переходим на ту, где открыто меню.
-                if self.tabs.active_index() > index {
+                if ids.iter().position(|&t| t == self.tabs.active()).is_some_and(|a| a > index) {
                     self.activate(id);
                 }
                 self.tabs.keep_closed(ids.len());

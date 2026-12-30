@@ -240,7 +240,7 @@ impl App {
         if self.panel == Some(PanelKind::Downloads) {
             self.send_downloads();
         }
-        state["icons"] = crate::icons::fresh(self.tabs.list().iter().map(|t| t.icon.as_str()), &mut self.side_icons);
+        state["icons"] = crate::icons::fresh(self.tabs.visible().map(|t| t.icon.as_str()), &mut self.side_icons);
         unsafe {
             let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
         }
@@ -429,6 +429,20 @@ impl App {
                 }
             }
             "tabMenu" => self.tab_menu(id),
+            "group" => match word("action") {
+                "switch" => self.switch_group(id),
+                "add" => self.new_group(),
+                "rename" => self.rename_group(id, word("name")),
+                "remove" => self.remove_group(id, v["into"].as_u64().map(|g| g as u32)),
+                "menu" => self.group_menu(id, from),
+                // Перед набором имени клавиатуру забирает интерфейс.
+                "edit" if from == From::Strip => {
+                    if let Some(ui) = self.ui.clone() {
+                        self.take_focus(&ui);
+                    }
+                }
+                _ => {}
+            },
             "tabAction" => self.tab_action(id, word("action")),
             "downloadDir" if from == From::Side => self.set_download_dir(word("path")),
             "pickDownloads" if from == From::Side => self.pick_folder(Folder::Downloads, self.download_dir().unwrap_or_default()),
