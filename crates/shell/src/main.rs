@@ -310,6 +310,8 @@ unsafe fn uninstall(class: &HSTRING, hidden: bool) {
     if ask(w!("Удалить miniweb с этого компьютера?\n\nИзбранное, пароли и настройки останутся."), MB_YESNO | MB_ICONQUESTION) {
         places.uninstall();
         ask(w!("miniweb удалён."), MB_ICONINFORMATION);
+        // Только теперь: пока открыто сообщение, программа работает и её файл не удалить.
+        places.remove_program();
     }
 }
 

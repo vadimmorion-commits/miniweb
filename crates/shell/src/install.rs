@@ -4,11 +4,24 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Interface, HSTRING, PCWSTR};
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER};
-use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ};
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ};
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::Shell::{IShellLinkW, SHChangeNotify, ShellExecuteW, ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const UNINSTALL: &str = r"Microsoft\Windows\CurrentVersion\Uninstall\miniweb";
+
+/// Папка программ самой Windows: по короткому имени могла бы запуститься подложенная.
+pub fn system_dir() -> PathBuf {
+    let mut path = [0u16; 260];
+    let len = unsafe { GetSystemDirectoryW(Some(&mut path)) } as usize;
+    match path.get(..len) {
+        Some(path) if len > 0 => PathBuf::from(String::from_utf16_lossy(path)),
+        _ => PathBuf::from(r"C:\Windows\System32"),
+    }
+}
 
 /// Куда ставить. `--install-root=` и `--registry-root=` вместе уводят всё в сторону: для проверок.
 pub struct Places {
@@ -124,7 +137,7 @@ impl Places {
         }
         self.set("RegisteredApplications", "miniweb", &format!(r"{}\{can}", self.registry))?;
 
-        let entry = r"Microsoft\Windows\CurrentVersion\Uninstall\miniweb";
+        let entry = UNINSTALL;
         let remove = self.overrides.iter().fold(format!("\"{exe}\" --uninstall"), |all, a| format!("{all} \"{a}\""));
         for (name, value) in [
             ("DisplayName", "miniweb"),
@@ -153,19 +166,24 @@ impl Places {
         }
     }
 
-    /// Убирает программу. Данные пользователя (избранное, пароли, настройки) остаются.
+    /// Убирает ярлык и записи в реестре. Данные пользователя (избранное, пароли, настройки) остаются.
     pub fn uninstall(&self) {
-        for key in [r"Classes\miniwebHTML", r"Classes\miniwebURL", r"Clients\StartMenuInternet\miniweb", r"Microsoft\Windows\CurrentVersion\Uninstall\miniweb"] {
+        for key in [r"Classes\miniwebHTML", r"Classes\miniwebURL", r"Clients\StartMenuInternet\miniweb", UNINSTALL] {
             let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(format!(r"{}\{key}", self.registry))) };
         }
         let apps = HSTRING::from(format!(r"{}\RegisteredApplications", self.registry));
         let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &apps, w!("miniweb")) };
         let _ = std::fs::remove_file(self.link());
         self.tidy();
-        // Сами себя удалить не можем: это сделает командная строка, когда мы выйдем.
-        let script = format!("/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"", self.exe().display(), self.folder.display());
-        let _ = std::process::Command::new("cmd").raw_arg(script).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW).spawn();
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+
+    /// Сами себя удалить не можем: это сделает командная строка. Вызывать последним, перед самым выходом.
+    pub fn remove_program(&self) {
+        let script = format!("/d /c ping -n 3 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"", self.exe().display(), self.folder.display());
+        // `ping` ищется сначала в текущей папке: она должна быть системной, а не общей для всех временной.
+        let system = system_dir();
+        let _ = std::process::Command::new(system.join("cmd.exe")).raw_arg(script).current_dir(system).creation_flags(CREATE_NO_WINDOW).spawn();
     }
 
     /// Выбрать браузер по умолчанию Windows разрешает только самому человеку: открываем нужную страницу.
