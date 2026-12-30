@@ -13,15 +13,24 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
+      # Ключ с правом записи не остаётся в папке сборки: до него дотянулся бы любой чужой пакет.
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+        with:
+          persist-credentials: false
+      # Rust ставим сами, без чужих шагов: выпуск разойдётся всем обновлением.
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
       - uses: actions/setup-node@v4
         with:
           node-version: 24
       - name: Check tag matches Cargo.toml and CHANGELOG
         shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $tag = $env:TAG -replace '^v', ''
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
           $lines = Get-Content CHANGELOG.md -Encoding UTF8
@@ -43,5 +52,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
-          gh release create "${{ github.ref_name }}" target/release/miniweb.exe --title "miniweb ${{ github.ref_name }}" --notes-file release-notes.md
+          gh release create $env:TAG target/release/miniweb.exe --verify-tag --title "miniweb $env:TAG" --notes-file release-notes.md
