@@ -1,26 +1,26 @@
 /* Токены темы: всё оформление берёт цвета только отсюда. */
 :root {
   color-scheme: light dark;
-  --frame: #dfe1e5;
-  --surface: #f6f7f9;
+  --frame: #dfe2e7;
+  --surface: #f5f6f8;
   --field: #ffffff;
-  --border: #c9ccd1;
-  --text: #1c1c1e;
+  --border: #c3c8d0;
+  --text: #1c1e22;
   --hover: #0000001a;
   --warning: #8a4b00;
-  --danger: #a00000;
+  --danger: #a01818;
   --radius: 8px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --frame: #1e1f22;
-    --surface: #2b2d31;
-    --field: #1e1f22;
-    --border: #4a4d53;
-    --text: #e6e6e8;
+    --frame: #1d1f23;
+    --surface: #282b30;
+    --field: #1b1d21;
+    --border: #464b54;
+    --text: #e8eaee;
     --hover: #ffffff1f;
     --warning: #ffb454;
-    --danger: #ff7b72;
+    --danger: #ff8078;
   }
 }
 body {

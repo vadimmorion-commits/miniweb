@@ -37,9 +37,10 @@ impl Look {
     }
 
     pub fn state(&self, state: &mut Value) {
-        let mut palettes: Vec<(&str, &str)> = look::PRESETS.iter().map(|p| (p.0, p.1)).collect();
+        // Третье — под каким заголовком показывать в списке; готовые идут по четыре на стиль.
+        let mut palettes: Vec<(&str, &str, &str)> = look::PRESETS.iter().enumerate().map(|(i, p)| (p.0, p.1, ["Строгие", "Мягкие", "Собранные"][(i / 4).min(2)])).collect();
         if let Some(c) = &self.custom {
-            palettes.push((CUSTOM, &c.name));
+            palettes.push((CUSTOM, &c.name, "Своя"));
         }
         state["themeCss"] = json!(look::css(&self.palette));
         state["palettes"] = json!(palettes);

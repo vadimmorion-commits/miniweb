@@ -14,7 +14,7 @@
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     off: string[]
     bar: string
-    palettes: [string, string][]
+    palettes: [string, string, string][]
     palette: string
     themeStatus: string
     awake: boolean
@@ -360,8 +360,12 @@
     </fieldset>
     <fieldset>
       <legend>Вид</legend>
-      <select id="palette" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
-        {#each s.palettes as [key, name] (key)}<option value={key}>{name}</option>{/each}
+      <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
+        {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}
+          <optgroup label={group}>
+            {#each s.palettes.filter((p) => p[2] === group) as [key, name] (key)}<option value={key}>{name}</option>{/each}
+          </optgroup>
+        {/each}
       </select>
       <label class="file">Загрузить тему из файла<input type="file" id="theme-file" accept=".json" onchange={loadTheme} /></label>
       {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
