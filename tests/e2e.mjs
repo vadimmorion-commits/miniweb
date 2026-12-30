@@ -55,6 +55,12 @@ const server = createServer((q, r) => {
   // Не отвечает никогда: окно с таким адресом остаётся пустым.
   if (q.url === '/hang') return
   const body = pages[q.url]
+  // Эти браузер вправе держать в кэше час.
+  if (q.url.startsWith('/cached') || q.url === '/sw.js') {
+    const kind = q.url.endsWith('.js') ? 'text/javascript' : q.url === '/cached' ? 'text/html' : 'text/plain'
+    r.writeHead(200, { 'content-type': kind, 'cache-control': q.url === '/sw.js' ? 'no-cache' : 'max-age=3600' })
+    return r.end(q.url === '/cached' ? page('Cached', '<script src="/cached.js"></script>') : '/**/')
+  }
   if (q.url === '/boxed') r.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms')
   if (q.url === '/file.bin') {
     r.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="miniweb-e2e-file.bin"' })
@@ -1558,6 +1564,30 @@ try {
   check('кнопку обзора можно переставить в «Изменить вид»', await until(async () => !!(await side())))
   await send('viewEdit', { on: true })
   check('и спрятать', await until(() => inUi(`!!document.querySelector('[data-badge="overview"]')`)))
+  await quit()
+
+  // Обновить начисто: кэш долой, вход на сайт остаётся.
+  const cacheDir = `--data-dir=${join(data, 'cache-test')}`
+  await start(cacheDir)
+  await ready(join(data, 'cache-test'))
+  await send('navigate', { text: `${base}/cached` })
+  await until(async () => (await activeTitle()) === 'Cached')
+  const inPage = async (js) => evaluate(await site('/cached'), js)
+  await inPage(`(async () => { document.cookie = 'login=yes; max-age=600'; localStorage.setItem('keep', '1'); await (await caches.open('shell')).put('/x', new Response('x')); await navigator.serviceWorker.register('/sw.js'); await fetch('/cached.txt') })()`)
+  const cacheLeft = () => inPage(`(async () => [document.cookie, localStorage.getItem('keep'), (await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length].join())()`)
+  check('у сайта есть кэш, cookie и service worker', await until(async () => (await cacheLeft()) === 'login=yes,1,1,1'), await cacheLeft())
+  await inPage(`window.old = true`)
+  await send('reload')
+  await until(async () => (await inPage(`!window.old && document.readyState === 'complete'`)) === true)
+  await inPage(`fetch('/cached.txt').then((r) => r.text())`)
+  const [scripts, texts2] = [hits['/cached.js'], hits['/cached.txt']]
+  check('обычное обновление берёт файлы из кэша', scripts === 1 && texts2 === 1, `${scripts} ${texts2}`)
+  await inPage(`window.old = true`)
+  await inUi(`document.querySelector('.bar .hard').click()`)
+  check('кнопка «начисто» берёт файлы заново', await until(async () => hits['/cached.js'] === 2 && (await inPage(`!window.old && document.readyState === 'complete'`)) === true), `${hits['/cached.js']}`)
+  await inPage(`fetch('/cached.txt').then((r) => r.text())`)
+  check('и то, что страница просит позже, тоже', hits['/cached.txt'] === 2, `${hits['/cached.txt']}`)
+  check('кэш сайта и service worker удалены, вход остался', await until(async () => (await cacheLeft()) === 'login=yes,1,0,0'), await cacheLeft())
   await quit()
 
   // Параллельный просмотр.

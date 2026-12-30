@@ -31,6 +31,8 @@ pub enum Command {
     NewGroup,
     /// Меню параллельного просмотра.
     Split,
+    /// Заново мимо кэша, удалив кэш сайта.
+    HardReload,
 }
 
 impl Command {
@@ -64,6 +66,9 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
             Some(n) if !ctrl && !shift => Some(Nth(n)),
             _ => (!ctrl && letter('D')).then_some(FocusAddress),
         };
+    }
+    if ctrl && vk == F5 || ctrl && shift && letter('R') {
+        return Some(HardReload);
     }
     if !ctrl {
         return match vk {
@@ -100,6 +105,16 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hard_reload_has_two_keys() {
+        for page in [false, true] {
+            assert_eq!(shortcut(F5, true, false, false, page), Some(Command::HardReload));
+            assert_eq!(shortcut(u16::from(b'R'), true, true, false, page), Some(Command::HardReload));
+        }
+        assert_eq!(shortcut(u16::from(b'R'), true, false, false, true), Some(Command::Reload));
+        assert_eq!(shortcut(F5, false, false, false, false), None, "обычный F5 на странице делает сам WebView2");
+    }
 
     #[test]
     fn digits_pick_groups_and_tabs() {

@@ -452,6 +452,7 @@ impl App {
             "newPrivate" => self.command(Command::NewPrivate),
             "navigate" => self.navigate(word("text")),
             "reload" => self.command(Command::Reload),
+            "hardReload" => self.command(Command::HardReload),
             "print" => self.command(Command::Print),
             "bookmark" => self.command(Command::Bookmark),
             cmd if cmd.starts_with("lib") => {

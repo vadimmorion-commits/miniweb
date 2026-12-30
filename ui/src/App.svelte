@@ -209,7 +209,7 @@
   }
 
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', hard: 'Обновить начисто', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
@@ -310,6 +310,8 @@
     {:else}
       <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
     {/if}
+  {:else if id === 'hard'}
+    <button class="hard" title="Обновить начисто: удалить кэш и загрузить всё заново, вход на сайт останется (Ctrl+F5)" disabled={!tab?.url && !s.editView} onclick={() => send('hardReload')}>🧹</button>
   {:else if id === 'address'}
     <form onsubmit={go} class:private={tab?.private}>
       {#if tab?.private}<span class="incognito" title="История, вкладка и пароли после закрытия не сохраняются">🕶 Приватная</span>{/if}

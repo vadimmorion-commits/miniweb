@@ -1495,7 +1495,32 @@ impl App {
             Command::Passwords => self.toggle_panel(PanelKind::Passwords),
             Command::Pin => self.pin_tab(self.tabs.active()),
             Command::Split => self.split_menu(),
+            Command::HardReload => self.hard_reload(),
         }
+    }
+
+    /// Как «очистка кэша и жёсткая перезагрузка» в Chrome: кэш сайта (cache storage, service worker) и общий
+    /// HTTP-кэш удаляются, страница берётся заново мимо кэша. Cookies и данные сайта остаются — вход не теряется.
+    fn hard_reload(&mut self) {
+        let view = self.views.get(&self.tabs.active()).and_then(|v| Some((v.ctrl.as_ref()?.1.clone(), v.shared.clone())));
+        // Страницы нет (выгружена или упала): она и так загрузится заново.
+        let Some((core, shared)) = view else { return self.switched() };
+        let url = shared.url.borrow().clone();
+        let filtering = self.filtering.clone();
+        let page = core.clone();
+        let reload: Box<dyn FnOnce()> = Box::new(move || {
+            let target = page.clone();
+            let go = Box::new(move || devtools_call(&target, "Page.reload", json!({ "ignoreCache": true }), Box::new(|| {})));
+            unsafe { page::inject(&page, &shared, &filtering, &url, Some(go)) };
+        });
+        let origin = miniweb_core::passwords::origin(self.shown_url(self.tabs.active()));
+        let page = core.clone();
+        let http: Box<dyn FnOnce()> = Box::new(move || devtools_call(&page, "Network.clearBrowserCache", json!({}), reload));
+        match origin {
+            Some(origin) => devtools_call(&core, "Storage.clearDataForOrigin", json!({ "origin": origin, "storageTypes": "cache_storage,service_workers" }), http),
+            None => http(),
+        }
+        self.flash("Кэш удалён, страница загружается заново");
     }
 
     pub(crate) fn reset_zoom(&self) -> windows::core::Result<()> {
@@ -1832,6 +1857,23 @@ fn system_is_dark() -> bool {
         let _ = RegGetValueW(HKEY_CURRENT_USER, key, w!("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some(&mut light as *mut _ as _), Some(&mut size));
     }
     light == 0
+}
+
+/// Команда протокола DevTools самой странице (порт при этом не открывается). `then` — после ответа, любого.
+fn devtools_call(core: &ICoreWebView2, method: &str, params: Value, then: Box<dyn FnOnce()>) {
+    let then = Rc::new(std::cell::Cell::new(Some(then)));
+    let after = then.clone();
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
+        if let Some(then) = after.take() {
+            then();
+        }
+        Ok(())
+    }));
+    if unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &handler) }.is_err() {
+        if let Some(then) = then.take() {
+            then();
+        }
+    }
 }
 
 /// Прячет элементы отдельной таблицей стилей: её не запрещает CSP сайта.
