@@ -341,8 +341,8 @@
         {/if}
       </fieldset>
     {/snippet}
-    <!-- Есть что ставить — это наверху, иначе ждёт внизу списка. -->
-    {#if s.update && (s.update.found || s.update.ready)}{@render updates(s.update)}{/if}
+    <!-- Всегда наверху: блок не должен перепрыгивать, когда после проверки нашлась новая версия. -->
+    {#if s.update}{@render updates(s.update)}{/if}
     <button class="wide" id="open-help" title="F1" onclick={() => send('panel', { kind: 'help' })}>Справка</button>
     <label><input type="checkbox" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} />Запоминать место в видео</label>
     <p>Если вкладка выгружалась из памяти или браузер перезапускали, видео откроется на том же месте, на паузе.</p>
@@ -492,7 +492,6 @@
     </fieldset>
     <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
     {/if}
-    {#if s.update && !s.update.found && !s.update.ready}{@render updates(s.update)}{/if}
     {#if s.journal}
       <button class="wide" id="journal" title="Что ломалось: без адресов и паролей" onclick={() => send('journal')}>Открыть журнал ошибок…</button>
     {/if}

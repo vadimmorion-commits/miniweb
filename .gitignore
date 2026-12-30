@@ -6,3 +6,5 @@ proto/out/
 proto/data/
 /data/
 /design-pack/
+# Скачанные и пробные сборки в репозиторий не кладём.
+*.exe
