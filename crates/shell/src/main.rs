@@ -19,6 +19,7 @@ mod vault;
 mod view;
 
 use app::{App, Msg};
+use miniweb_core::launch::{parse, Launch};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -93,6 +94,12 @@ pub fn set_panel_open(open: bool) {
 
 pub fn panel_open() -> bool {
     PANEL_OPEN.get()
+}
+
+/// Чем нас запустили.
+pub fn launch() -> Launch {
+    // `args_os`: на имени файла с оборванной парой `args` останавливает программу.
+    parse(std::env::args_os().skip(1).map(|w| w.to_string_lossy().into_owned()))
 }
 
 /// Выйти, сохранив всё, и запустить `exe` с теми же ключами запуска.
@@ -260,7 +267,13 @@ struct Args {
 fn args() -> Args {
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let mut a = Args { url: None, data_dir: local.join("miniweb"), hidden: false, timers: None, at: None, safe: false, uninstall: false };
-    for arg in std::env::args().skip(1) {
+    let Launch { target, switches } = launch();
+    // Браузеру по умолчанию Windows передаёт путь к файлу, а не адрес.
+    a.url = target.map(|t| {
+        let path = std::path::Path::new(&t);
+        if path.is_absolute() && path.is_file() { miniweb_core::address::file_url(&t) } else { t }
+    });
+    for arg in switches {
         if let Some(dir) = arg.strip_prefix("--data-dir=") {
             a.data_dir = PathBuf::from(dir);
         } else if arg == "--hidden" {
@@ -274,10 +287,6 @@ fn args() -> Args {
             a.safe = true;
         } else if arg == "--uninstall" {
             a.uninstall = true;
-        } else if !arg.starts_with('-') {
-            // Браузеру по умолчанию Windows передаёт путь к файлу, а не адрес.
-            let path = std::path::Path::new(&arg);
-            a.url = Some(if path.is_absolute() && path.is_file() { miniweb_core::address::file_url(&arg) } else { arg });
         }
     }
     a
@@ -342,7 +351,7 @@ fn main() {
         update::tidy();
         journal::start(&args.data_dir);
         if let Some(places) = install::Places::new().filter(|p| p.running_installed()) {
-            places.refresh_version();
+            places.refresh();
         }
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
@@ -391,7 +400,7 @@ fn main() {
             let _ = CloseHandle(mutex);
         }
         if let Some(exe) = RESTART.take() {
-            let _ = std::process::Command::new(exe).args(std::env::args_os().skip(1).filter(|a| a.to_string_lossy().starts_with("--"))).spawn();
+            let _ = std::process::Command::new(exe).args(launch().switches).spawn();
         }
     }
 }

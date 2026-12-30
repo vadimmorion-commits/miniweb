@@ -1013,13 +1013,46 @@ try {
   await clickSide('#install')
   check('установка прошла', await until(async () => (await inSide(`document.getElementById('install-status')?.textContent ?? ''`)).includes('Установлено')), await inSide(`document.getElementById('install-status')?.textContent ?? ''`))
   check('программа и ярлык на месте', existsSync(installed) && existsSync(shortcut))
-  check('в реестре браузер и запись для удаления', registry('Clients\\StartMenuInternet\\miniweb\\Capabilities\\URLAssociations').includes('miniwebURL') && registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb').includes('--uninstall') && registry('Classes\\miniwebURL\\shell\\open\\command').includes('%1'))
+  check('в реестре браузер и запись для удаления', registry('Clients\\StartMenuInternet\\miniweb\\Capabilities\\URLAssociations').includes('miniwebURL') && registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb').includes('--uninstall') && registry('Classes\\miniwebURL\\shell\\open\\command').includes('--link "%1"'))
   check('после установки можно выбрать по умолчанию', await until(() => inSide(`!!document.getElementById('default-app')`)))
   await quit()
+  // После обновления с прежней версии команда в реестре сама становится нынешней.
+  const command = `HKCU\\${registryRoot}\\Classes\\miniwebURL\\shell\\open\\command`
+  execFileSync('reg', ['add', command, '/ve', '/d', `"${installed}" "%1"`, '/f'], { stdio: 'ignore' })
+  program = installed
+  await start(`--data-dir=${profile}`, ...overrides)
+  check('команда прежней версии в реестре обновляется', await until(async () => registry('Classes\\miniwebURL\\shell\\open\\command').includes('--link')))
+  await quit()
+  program = exe
   execFileSync(installed, ['--uninstall', '--hidden', `--data-dir=${profile}`, ...overrides])
   check('удаление убирает программу', await until(async () => !existsSync(installed) && !existsSync(shortcut), 20000))
   check('и записи в реестре', !registry('Clients\\StartMenuInternet\\miniweb') && !registry('Microsoft\\Windows\\CurrentVersion\\Uninstall\\miniweb') && !registry('Classes\\miniwebURL') && !registry('RegisteredApplications').includes('miniweb  '))
   check('а данные пользователя остаются', existsSync(join(profile, 'webview')))
+
+  // Ссылка с кавычкой внутри, как её разобрала бы Windows из `--link "%1"`: своих ключей она не приносит.
+  // Папка данных у `--link` всегда обычная, поэтому подменяем саму LOCALAPPDATA, а браузер с ней уже открыт.
+  const local = join(data, 'local')
+  const evil = join(data, 'evil')
+  await start(`--data-dir=${join(local, 'miniweb')}`)
+  const linked = (path) => spawn(exe, [`--link "${base}${path}" --hidden "--data-dir=${evil}"`], { env: { ...process.env, LOCALAPPDATA: local }, windowsVerbatimArguments: true, stdio: 'ignore' })
+  linked('/b')
+  check('ссылка от Windows открывается', await until(async () => (await activeTitle()) === 'B'), await titles())
+  check('ключи из неё не действуют', !existsSync(evil))
+  // Вкладка, где ссылка оказалась файлом, пуста, но её страница жива: следующая ссылка открывается и в ней.
+  const linkedDir = join(data, 'linked-loads')
+  mkdirSync(linkedDir)
+  await send('panel', { kind: 'settings' })
+  await until(() => inSide(`!!document.getElementById('download-dir')`))
+  await inSide(`chrome.webview.postMessage(${JSON.stringify({ cmd: 'downloadDir', path: linkedDir })})`)
+  await until(async () => (await inSide(`document.getElementById('download-dir').textContent`)).toLowerCase() === linkedDir.toLowerCase())
+  await send('panel')
+  await send('new')
+  await until(async () => (await state()).tabs.length === 2)
+  linked('/file.bin')
+  await until(async () => existsSync(join(linkedDir, 'miniweb-e2e-file.bin')) && (await state()).address === '')
+  linked('/a')
+  check('ссылка после ссылки на файл открывается', await until(async () => (await activeTitle()) === 'A' && (await state()).tabs.length === 2 && !!(await site('/a'))), JSON.stringify(await state()))
+  await quit()
 
   // Обновление: копия программы, свой сервер вместо GitHub.
   const portable = join(data, 'portable', 'miniweb.exe')

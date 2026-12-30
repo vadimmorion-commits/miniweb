@@ -37,7 +37,7 @@ pub struct Update {
 /// `--update-url=http://127.0.0.1:…` — для проверок. Другие адреса не принимаются: подменить источник
 /// обновления ярлыком нельзя.
 fn source() -> (String, String) {
-    let local = std::env::args().find_map(|a| a.strip_prefix("--update-url=").filter(|u| u.starts_with("http://127.0.0.1:")).map(str::to_string));
+    let local = crate::launch().switches.iter().find_map(|a| a.strip_prefix("--update-url=").filter(|u| u.starts_with("http://127.0.0.1:")).map(str::to_string));
     match local {
         Some(url) => {
             let from = url[..url.rfind('/').map_or(url.len(), |i| i + 1)].to_string();

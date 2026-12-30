@@ -1,5 +1,6 @@
 //! Установка для текущего пользователя, без прав администратора: копия exe, ярлык в «Пуске», запись для
 //! удаления и регистрация браузером. Всё только по нажатию человека; его данные не трогаются.
+use miniweb_core::launch::LINK;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Interface, HSTRING, PCWSTR};
@@ -35,7 +36,7 @@ pub struct Places {
 
 impl Places {
     pub fn new() -> Option<Places> {
-        let args: Vec<String> = std::env::args().filter(|a| a.starts_with("--install-root=") || a.starts_with("--registry-root=")).collect();
+        let args: Vec<String> = crate::launch().switches.into_iter().filter(|a| a.starts_with("--install-root=") || a.starts_with("--registry-root=")).collect();
         let value = |name: &str| args.iter().find_map(|a| a.strip_prefix(name)).map(str::to_string);
         let (folder, menu, registry) = match (value("--install-root="), value("--registry-root=")) {
             (None, None) => {
@@ -69,9 +70,19 @@ impl Places {
         let _ = std::fs::remove_file(self.exe().with_extension("old.exe"));
     }
 
-    /// После обновления в списке программ должна стоять новая версия.
-    pub fn refresh_version(&self) {
-        let _ = self.set(r"Microsoft\Windows\CurrentVersion\Uninstall\miniweb", "DisplayVersion", env!("CARGO_PKG_VERSION"));
+    /// После обновления в реестре должны стоять новая версия и нынешние команды. Лишний раз не пишем,
+    /// а снятую запись не возвращаем.
+    pub fn refresh(&self) {
+        let version = self.get(UNINSTALL, "DisplayVersion");
+        let command = self.get(r"Classes\miniwebURL\shell\open\command", "");
+        if version.is_some() && (version.as_deref() != Some(env!("CARGO_PKG_VERSION")) || command != Some(self.open_command())) {
+            let _ = self.register();
+        }
+    }
+
+    /// Чем Windows открывает ссылку или файл: см. `launch::LINK`.
+    fn open_command(&self) -> String {
+        format!("\"{}\" {LINK} \"%1\"", self.exe().display())
     }
 
     fn copy_self(&self) -> std::io::Result<()> {
@@ -104,6 +115,15 @@ impl Places {
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_SZ.0, Some(data.as_ptr() as _), (data.len() * 2) as u32) }.ok()
     }
 
+    fn get(&self, key: &str, name: &str) -> Option<String> {
+        let key = HSTRING::from(format!(r"{}\{key}", self.registry));
+        let mut data = [0u16; 1024];
+        let mut size = std::mem::size_of_val(&data) as u32;
+        unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), RRF_RT_REG_SZ, None, Some(data.as_mut_ptr() as _), Some(&mut size)) }.ok().ok()?;
+        // Размер — вместе с завершающим нулём.
+        Some(String::from_utf16_lossy(&data[..(size as usize / 2).saturating_sub(1)]))
+    }
+
     fn set_number(&self, key: &str, name: &str, value: u32) -> windows::core::Result<()> {
         let key = HSTRING::from(format!(r"{}\{key}", self.registry));
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(name), REG_DWORD.0, Some(&value as *const u32 as _), 4) }.ok()
@@ -112,7 +132,7 @@ impl Places {
     fn register(&self) -> windows::core::Result<()> {
         let exe = self.exe().display().to_string();
         let icon = format!("\"{exe}\",0");
-        let open = format!("\"{exe}\" \"%1\"");
+        let open = self.open_command();
         for (class, title) in [("miniwebHTML", "Страница miniweb"), ("miniwebURL", "Ссылка miniweb")] {
             self.set(&format!(r"Classes\{class}"), "", title)?;
             self.set(&format!(r"Classes\{class}\DefaultIcon"), "", &icon)?;
