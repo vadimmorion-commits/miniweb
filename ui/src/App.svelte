@@ -242,6 +242,11 @@
   </div>
 {/snippet}
 
+{#snippet newTabs()}
+  <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}>+</button>
+  <button class="new incognito-new" title="Новая приватная вкладка: без истории и паролей (Ctrl+Shift+N)" onclick={() => send('newPrivate')}>🕶</button>
+{/snippet}
+
 {#snippet tabStrip()}
 <div class="tabs" class:column={s.tabsAt !== 'top'} class:icons style:width={s.tabsAt === 'top' ? null : `${width}px`}>
   {#each s.tabs as t (t.id)}
@@ -254,7 +259,7 @@
       <button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>
     </div>
   {/each}
-  <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}>+</button>
+  {@render newTabs()}
   {#if s.frame === 'tabs' && s.tabsAt === 'top'}{@render windowButtons()}{/if}
 </div>
 {/snippet}
@@ -334,6 +339,7 @@
   {/each}
   {#if s.tabsAt === 'hidden'}
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
+    {@render newTabs()}
   {/if}
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
   {#if s.offer}
@@ -510,6 +516,7 @@
   .column .new {
     width: auto;
     height: 30px;
+    flex: none;
   }
   .grip {
     flex: none;
@@ -580,6 +587,14 @@
   .new {
     width: 30px;
     flex: none;
+  }
+  .tabs,
+  .bar {
+    --private: #7a4fc0;
+  }
+  /* Тем же цветом, что и приватные вкладки: понятно, что это за кнопка. */
+  .incognito-new {
+    border-bottom: 2px solid var(--private);
   }
   .bar {
     display: flex;

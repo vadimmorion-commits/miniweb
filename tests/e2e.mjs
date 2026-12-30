@@ -181,6 +181,10 @@ await new Promise((ready) => watcher.stdout.on('data', (out) => {
 
 try {
   check('запуск, одна пустая вкладка', (await start()) === 1)
+  await inUi(`document.querySelector('.tabs .incognito-new').click()`)
+  check('кнопка приватной вкладки рядом с «+»', await until(() => inUi(`!!document.querySelector('.tab.private.active') && document.querySelectorAll('.tab').length === 2`)))
+  await inUi(`document.querySelector('.tab.private .x').click()`)
+  await until(async () => (await state()).tabs.length === 1)
   await send('navigate', { text: `${base}/a` })
   check('переход по адресу, заголовок на вкладке', await until(async () => (await titles()) === 'A'))
   check('адрес в строке', (await state()).address === `${base}/a`)
@@ -297,6 +301,7 @@ try {
   check('вкладки слева без перезапуска', await until(async () => inUi(`!!document.querySelector('.middle > .tabs.column:first-child')`)))
   const columnWidth = () => inUi(`Math.round(document.querySelector('.tabs.column').getBoundingClientRect().width)`)
   const visible = (css) => inUi(`getComputedStyle(document.querySelector('${css}')).display !== 'none'`)
+  check('в боковой колонке кнопки новой и приватной', await inUi(`!!document.querySelector('.tabs.column .new') && !!document.querySelector('.tabs.column .incognito-new')`))
   check('боковые вкладки по умолчанию значками', (await columnWidth()) === 44 && !(await visible('.tab .name span:last-child')) && !(await visible('.tab .x')))
   check('название есть в подсказке', (await inUi(`document.querySelector('.tab.active .name').title`)) === (await activeTitle()))
   const narrow = (await size())[0]
@@ -345,6 +350,7 @@ try {
   await send('set', { key: 'tabs', value: 'left' })
   await send('set', { key: 'tabs', value: 'hidden' })
   check('ряда вкладок нет, есть кнопка со счётчиком', await until(() => inUi(`!document.querySelector('.tabs') && document.querySelector('.count')?.textContent.includes('2') && !!document.querySelector('.bar .window')`)))
+  check('при скрытых вкладках кнопки новой и приватной на панели', await inUi(`!!document.querySelector('.bar .new') && !!document.querySelector('.bar .incognito-new')`))
   const wide = await until(async () => (await size())[0])
   const count = await inUi(`document.querySelector('.count').textContent`)
   const opened = Date.now()
