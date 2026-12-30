@@ -123,6 +123,8 @@
       else if (m.reply === 'proposal') proposal = m.moves
       else if (m.reply === 'similar') similar = m.groups
       else if (m.reply === 'history') visits = m.items
+      // Пришла история с другого компьютера.
+      else if (m.reply === 'historyChanged') send('libList', { text: query })
       else if (m.reply === 'downloads') loads = m.items
     }
     host.addEventListener('message', listen)

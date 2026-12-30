@@ -1,10 +1,11 @@
 //! Синхронизация через обычную папку (например, Google Диска): каждый компьютер пишет свой
-//! зашифрованный файл и читает чужие. Ключ случайный, на диске лежит под DPAPI.
+//! зашифрованный файл и читает чужие; история идёт вторым файлом (`core::history`). Ключ случайный, на диске лежит под DPAPI.
 use crate::app::App;
 use crate::panel::PanelKind;
 use crate::secrets::After;
 use crate::vault;
 use miniweb_core::blocker::Level;
+use miniweb_core::history::History;
 use miniweb_core::settings::{Module, Settings};
 use miniweb_core::sync::{self as core, Ledger, Start};
 use serde_json::{json, Value};
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Начало файла: вид и версия.
 const MAGIC: &[u8] = b"MWS1";
+/// То же для файла истории. Незнакомое начало (версия новее) пропускается.
+const HISTORY_MAGIC: &[u8] = b"MWH1";
 /// Как часто сверяться, в тактах (секундах), и когда в первый раз.
 const EVERY: u64 = 300;
 const FIRST: u64 = 15;
@@ -38,9 +41,12 @@ enum Done {
     Checked(String, Vec<u8>, bool, Result<(), String>),
 }
 
+#[derive(Default)]
 struct Files {
     others: Vec<Vec<u8>>,
     own: Option<Vec<u8>>,
+    history: Vec<Vec<u8>>,
+    own_history: Option<Vec<u8>>,
 }
 
 #[derive(Default)]
@@ -50,6 +56,11 @@ pub struct Sync {
     finding: Option<Receiver<Vec<String>>>,
     /// Отпечаток того, что записано в свой файл. Сам журнал с паролями в памяти не держим.
     written: Option<u64>,
+    /// То же для файла истории, и отпечаток прочитанных файлов истории.
+    history_written: Option<u64>,
+    history_seen: Option<u64>,
+    /// Пока писали, появилось что переписать.
+    again: bool,
     /// Отпечатки своих данных и чужих файлов при прошлой сверке: без перемен не расшифровываем.
     seen: Option<(u64, u64)>,
     /// Отпечаток своих данных, когда их в последний раз отметили в журнале.
@@ -91,6 +102,10 @@ fn file_name(id: &str) -> String {
     format!("miniweb-{id}.sync")
 }
 
+fn history_name(id: &str) -> String {
+    format!("miniweb-{id}.history")
+}
+
 /// Своя подпапка внутри выбранной.
 fn inside(dir: &str) -> PathBuf {
     Path::new(dir).join("miniweb")
@@ -100,14 +115,20 @@ fn read_files(dir: &str, own: &str) -> Result<Files, String> {
     if !Path::new(dir).is_dir() {
         return Err("Папка недоступна. Запущен ли Google Диск?".into());
     }
-    let mut files = Files { others: Vec::new(), own: None };
+    let mut files = Files::default();
+    let own_history = Path::new(own).with_extension("history");
     let Ok(entries) = std::fs::read_dir(inside(dir)) else { return Ok(files) };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("miniweb-") && name.ends_with(".sync") && entry.metadata().is_ok_and(|m| m.len() <= FILE_LIMIT) {
+        let history = name.ends_with(".history");
+        if name.starts_with("miniweb-") && (history || name.ends_with(".sync")) && entry.metadata().is_ok_and(|m| m.len() <= FILE_LIMIT) {
             let data = std::fs::read(entry.path()).map_err(|e| format!("Не читается {name}: {e}"))?;
             if name == own {
                 files.own = Some(data);
+            } else if own_history.as_os_str() == name.as_str() {
+                files.own_history = Some(data);
+            } else if history {
+                files.history.push(data);
             } else {
                 files.others.push(data);
             }
@@ -151,7 +172,16 @@ fn check_folder(dir: &str, key: &[u8], creating: bool) -> Result<(), String> {
 }
 
 fn encrypt(key: &[u8], text: &str) -> Option<Vec<u8>> {
-    Some([MAGIC, &vault::aes_seal(key, text.as_bytes())?].concat())
+    seal_file(MAGIC, key, text)
+}
+
+fn seal_file(magic: &[u8], key: &[u8], text: &str) -> Option<Vec<u8>> {
+    Some([magic, &vault::aes_seal(key, text.as_bytes())?].concat())
+}
+
+fn open_history(key: &[u8], file: &[u8]) -> Option<History> {
+    let text = vault::aes_open(key, file.strip_prefix(HISTORY_MAGIC)?)?;
+    serde_json::from_slice(&text).ok()
 }
 
 fn decrypt(key: &[u8], file: &[u8]) -> Option<Ledger> {
@@ -237,7 +267,7 @@ impl App {
             Done::Written(Ok(())) => {
                 self.sync.status = format!("Синхронизировано в {}.{}", clock(), self.sync.note);
                 // Пока писали, что-то велели переписать.
-                if self.sync.written.is_none() {
+                if std::mem::take(&mut self.sync.again) {
                     self.sync_start();
                 }
             }
@@ -247,10 +277,59 @@ impl App {
                 if self.sync.status != why {
                     crate::journal::note(&format!("Синхронизация: {why}"));
                 }
-                self.sync.written = None;
+                (self.sync.written, self.sync.history_written) = (None, None);
                 self.sync.status = why;
             }
         }
+    }
+
+    /// Что-то надо переписать в папке, не дожидаясь срока.
+    pub(crate) fn sync_soon(&mut self) {
+        self.sync.again = self.sync.waiting.is_some();
+        self.sync_start();
+    }
+
+    /// Вбирает чужую историю и возвращает свой файл, если его пора переписать. Выключенный модуль
+    /// «История» не читает и не пишет ничего.
+    fn sync_history(&mut self, key: &[u8], files: &Files) -> Option<Vec<u8>> {
+        if !self.settings.enabled(Module::History) {
+            return None;
+        }
+        let now = crate::library::now();
+        let incoming = fingerprint((&files.history, &files.own_history));
+        if self.sync.history_seen != Some(incoming) {
+            let mut others: Vec<History> = files.history.iter().filter_map(|f| open_history(key, f)).collect();
+            // Из своего файла берём только отметки об очистке: базу могли вернуть из старой копии.
+            others.extend(files.own_history.as_deref().and_then(|f| open_history(key, f)).map(|h| History { visits: Vec::new(), ..h }));
+            let since = self.storage.setting("sync_since").ok().flatten().and_then(|s| s.parse().ok()).unwrap_or(0);
+            match self.storage.history_import(&others, since, now) {
+                Ok(changed) => {
+                    self.sync.history_seen = Some(incoming);
+                    if changed {
+                        (self.past, self.index) = (None, None);
+                        if self.panel == Some(PanelKind::History) {
+                            self.post_side_message(json!({ "reply": "historyChanged" }));
+                        }
+                    }
+                }
+                Err(e) => crate::journal::note(&format!("Синхронизация истории: {e}")),
+            }
+        }
+        self.sync_history_file(key, files.own_history.is_some())
+    }
+
+    fn sync_history_file(&mut self, key: &[u8], have_own: bool) -> Option<Vec<u8>> {
+        if !self.settings.enabled(Module::History) {
+            return None;
+        }
+        let text = serde_json::to_string(&self.storage.history_export(crate::library::now()).ok()?).ok()?;
+        let print = fingerprint(&text);
+        if have_own && self.sync.history_written == Some(print) {
+            return None;
+        }
+        let data = seal_file(HISTORY_MAGIC, key, &text)?;
+        self.sync.history_written = Some(print);
+        Some(data)
     }
 
     fn sync_start(&mut self) {
@@ -358,33 +437,45 @@ impl App {
         }
         let _ = self.storage.scrub();
         (self.sync.written, self.sync.seen) = (None, None);
-        self.sync_start();
+        self.sync_soon();
         true
     }
 
     fn sync_merge(&mut self, files: Files) {
         let Some(key) = self.sync_key() else { return self.sync.status = "Ключ не читается: отключите и подключите заново".into() };
+        let history = self.sync_history(&key, &files);
+        let main = self.sync_records(&key, files);
+        let (Some(dir), Ok(Some(id))) = (self.sync_dir(), self.storage.setting("sync_id")) else { return };
+        let writes: Vec<(String, Vec<u8>)> = main.map(|d| (file_name(&id), d)).into_iter().chain(history.map(|d| (history_name(&id), d))).collect();
+        if !writes.is_empty() {
+            self.sync.status = format!("Записываю…{}", self.sync.note);
+            self.sync_start_job(move || Done::Written(writes.iter().try_for_each(|(name, data)| write_own(&dir, name, data))));
+        }
+    }
+
+    /// Всё, кроме истории. Возвращает свой файл, если его пора переписать.
+    fn sync_records(&mut self, key: &[u8], files: Files) -> Option<Vec<u8>> {
         let have_own = files.own.is_some();
         let incoming = fingerprint((&files.others, &files.own));
         if have_own && self.sync.written.is_some() && self.sync_fingerprint().map(|local| (local, incoming)) == self.sync.seen {
             self.sync.status = format!("Синхронизировано в {}.{}", clock(), self.sync.note);
-            return;
+            return None;
         }
-        let mut others: Vec<Ledger> = files.others.iter().filter_map(|f| decrypt(&key, f)).collect();
+        let mut others: Vec<Ledger> = files.others.iter().filter_map(|f| decrypt(key, f)).collect();
         let unread = files.others.len() - others.len();
         self.sync.note = if unread > 0 { format!(" Не прочитано файлов: {unread} (не докачан или другой ключ).") } else { String::new() };
         // Свой файл тоже читаем: базу могли вернуть из старой копии, и новое осталось только там.
-        others.extend(files.own.as_deref().and_then(|f| decrypt(&key, f)));
-        let Some(previous) = self.sync_ledger() else { return self.sync.status = "Не удалось прочитать свои данные".into() };
+        others.extend(files.own.as_deref().and_then(|f| decrypt(key, f)));
+        let Some(previous) = self.sync_ledger() else { return self.sync_failed("Не удалось прочитать свои данные") };
         // Без чужого файла подключившемуся сверять не с чем: ждём, ничего не отмечая.
         if others.is_empty() && self.sync_start_kind(&previous) == Start::Joined {
-            return self.sync.status = format!("Жду файл первого компьютера.{}", self.sync.note);
+            return self.sync_failed(&format!("Жду файл первого компьютера.{}", self.sync.note));
         }
-        let Some(mut got) = self.sync_collect(&others) else { return self.sync.status = "Не удалось прочитать свои данные".into() };
+        let Some(mut got) = self.sync_collect(&others) else { return self.sync_failed("Не удалось прочитать свои данные") };
         // Изменения и журнал пишутся разом: иначе после сбоя чужое сочлось бы своей свежей правкой.
         if !got.changes.is_empty() || got.first || got.ledger != got.previous {
             if self.storage.begin().is_err() {
-                return self.sync.status = "Не удалось сохранить настройку".into();
+                return self.sync_failed("Не удалось сохранить настройку");
             }
             let failed = self.sync_write_changes(&got.changes);
             // Что не записалось, в журнале остаётся прежним: попробуем в следующий раз, остальное не ждёт.
@@ -396,26 +487,30 @@ impl App {
             }
             let saved = self.save_ledger(&got.ledger);
             if self.storage.commit().is_err() || !saved {
-                return self.sync.status = "Не удалось сохранить настройку".into();
+                return self.sync_failed("Не удалось сохранить настройку");
             }
             if !failed.is_empty() {
                 self.sync.note += &format!(" Не записано у себя: {}.", failed.len());
             }
             self.sync_applied(&got.changes);
         }
-        let Ok(text) = serde_json::to_string(&got.ledger) else { return };
+        let text = serde_json::to_string(&got.ledger).ok()?;
         let print = fingerprint(&text);
         let local = self.sync_fingerprint();
         self.sync.seen = local.map(|local| (local, incoming));
         self.sync.noted = local.unwrap_or_default();
         if have_own && self.sync.written == Some(print) {
             self.sync.status = format!("Синхронизировано в {}.{}", clock(), self.sync.note);
-            return;
+            return None;
         }
-        let (Some(dir), Ok(Some(id)), Some(data)) = (self.sync_dir(), self.storage.setting("sync_id"), encrypt(&key, &text)) else { return };
+        let data = encrypt(key, &text)?;
         self.sync.written = Some(print);
-        self.sync.status = format!("Записываю…{}", self.sync.note);
-        self.sync_start_job(move || Done::Written(write_own(&dir, &file_name(&id), &data)));
+        Some(data)
+    }
+
+    fn sync_failed(&mut self, why: &str) -> Option<Vec<u8>> {
+        self.sync.status = why.into();
+        None
     }
 
     /// Пишет чужие изменения в базу. Возвращает ключи тех, что не записались.
@@ -505,6 +600,7 @@ impl App {
             "syncPick" => self.pick_folder(crate::picker::Folder::Sync, word("dir")),
             "syncNow" => {
                 (self.sync.written, self.sync.seen) = (None, None);
+                (self.sync.history_written, self.sync.history_seen) = (None, None);
                 self.sync_start();
             }
             "syncShowKey" => self.sync_guarded(After::SyncKey),
@@ -594,12 +690,16 @@ impl App {
         let mut values = vec![("sync_dir", dir.to_string()), ("sync_key", sealed)];
         if !same {
             let (Some(id), Some(check)) = (vault::random::<8>(), vault::aes_seal(key, CHECK)) else { return };
+            // Очистки истории, сделанные раньше этого часа, свою историю здесь не тронут.
+            let _ = self.storage.reset_history_sync();
+            values.push(("sync_since", crate::library::now().to_string()));
             values.extend([("sync_id", vault::hex(&id)), ("sync_ledger", String::new()), ("sync_creator", u8::from(creating).to_string()), ("sync_check", vault::hex(&check))]);
         }
         if values.iter().any(|(k, v)| self.storage.set_setting(k, v).is_err()) {
             return self.sync.status = "Не удалось сохранить настройку".into();
         }
         (self.sync.written, self.sync.seen) = (None, None);
+        (self.sync.history_written, self.sync.history_seen) = (None, None);
         if creating {
             self.sync_reveal();
         }
@@ -613,12 +713,18 @@ impl App {
             return;
         }
         self.sync_note();
-        let (Some(dir), Ok(Some(id)), Some(key), Some(Some(ledger))) = (self.sync_dir(), self.storage.setting("sync_id"), self.sync_key(), self.sync_ledger()) else { return };
-        let Ok(text) = serde_json::to_string(&ledger) else { return };
-        if self.sync.written == Some(fingerprint(&text)) {
+        let (Some(dir), Ok(Some(id)), Some(key)) = (self.sync_dir(), self.storage.setting("sync_id"), self.sync_key()) else { return };
+        let mut writes = Vec::new();
+        if let Some(Some(ledger)) = self.sync_ledger() {
+            let Ok(text) = serde_json::to_string(&ledger) else { return };
+            if self.sync.written != Some(fingerprint(&text)) {
+                writes.extend(encrypt(&key, &text).map(|d| (file_name(&id), d)));
+            }
+        }
+        writes.extend(self.sync_history_file(&key, true).map(|d| (history_name(&id), d)));
+        if writes.is_empty() {
             return;
         }
-        let Some(data) = encrypt(&key, &text) else { return };
         let running = self.sync.waiting.take();
         let (tx, rx) = channel();
         std::thread::spawn(move || {
@@ -626,7 +732,7 @@ impl App {
             if let Some((running, _)) = running {
                 let _ = running.recv();
             }
-            tx.send(write_own(&dir, &file_name(&id), &data))
+            tx.send(writes.iter().try_for_each(|(name, data)| write_own(&dir, name, data)))
         });
         // Диск завис — не держим окно: допишем при следующем запуске.
         let _ = rx.recv_timeout(AT_EXIT);

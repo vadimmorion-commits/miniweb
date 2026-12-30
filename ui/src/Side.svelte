@@ -397,6 +397,7 @@
     {/if}
     <fieldset>
       <legend>Синхронизация</legend>
+      <p>Переносятся избранное, быстрый доступ, настройки, пароли и история. Очистка истории убирает её и на других компьютерах.</p>
       {#if s.sync.dir}
         <p class="path">{s.sync.dir}</p>
         <button class="wide" id="sync-now" onclick={() => send('syncNow')}>Синхронизировать сейчас</button>

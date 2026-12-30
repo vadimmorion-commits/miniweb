@@ -3,6 +3,7 @@ pub mod address;
 pub mod blocker;
 pub mod bookmarks;
 pub mod dial;
+pub mod history;
 pub mod keys;
 pub mod launch;
 pub mod library;

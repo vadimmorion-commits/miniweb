@@ -20,8 +20,6 @@ use windows::core::Interface;
 
 /// Столько адресов истории участвует в поиске.
 const SEARCHED: usize = 20_000;
-/// История старше стирается при запуске.
-const KEEP_HISTORY: i64 = 365 * 24 * 3600;
 const HISTORY_SHOWN: usize = 500;
 const IMPORT_LIMIT: usize = 10 * 1024 * 1024;
 /// Такие файлы открываем по кнопке; остальное только показываем в папке.
@@ -47,7 +45,7 @@ const COMMANDS: [(&str, Command); 16] = [
     ("Печать", Command::Print),
 ];
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
@@ -122,7 +120,7 @@ impl App {
 
     pub(crate) fn load_library(&self) {
         let _ = self.storage.interrupt_downloads();
-        let _ = self.storage.forget_before(now() - KEEP_HISTORY);
+        let _ = self.storage.forget_before(now() - miniweb_core::history::KEEP);
     }
 
     pub(crate) fn remember_visit(&self, url: &str, title: &str) {
@@ -387,8 +385,9 @@ impl App {
                 self.ui_changed = true;
             }
             "libForget" => {
-                let _ = self.storage.forget(word("url"));
-                self.past = None;
+                let _ = self.storage.forget(word("url"), now());
+                (self.past, self.index) = (None, None);
+                self.sync_soon();
                 self.send_history(word("text"));
             }
             "libClear" => {
@@ -398,8 +397,9 @@ impl App {
                     "all" => 0,
                     _ => return,
                 };
-                let _ = self.storage.forget_since(since);
-                self.past = None;
+                let _ = self.storage.forget_since(since, now());
+                (self.past, self.index) = (None, None);
+                self.sync_soon();
                 self.send_history("");
             }
             "libCancel" => {

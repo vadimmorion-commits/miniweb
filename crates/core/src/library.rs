@@ -1,11 +1,10 @@
 //! Избранное, история и загрузки в той же базе. Время — секунды с 1970 года.
 use crate::bookmarks::{tidy_tags, Imported};
+use crate::history::{url_hash, Gone, SAME_VISIT};
 use crate::sorting::Move;
 use crate::storage::Storage;
 use rusqlite::{params, OptionalExtension, Result};
 
-/// Повторный заход на тот же адрес в этот срок не считается новым посещением.
-const SAME_VISIT: i64 = 30 * 60;
 
 #[derive(Debug, PartialEq)]
 pub struct Bookmark {
@@ -161,7 +160,8 @@ impl Storage {
     }
 
     pub fn visit(&self, url: &str, title: &str, now: i64) -> Result<()> {
-        let recent = self.db.execute("UPDATE visits SET time = ?2 WHERE id = (SELECT max(id) FROM visits WHERE url = ?1) AND time > ?3", params![url, now, now - SAME_VISIT])?;
+        // Освежённое здесь становится своим: иначе новое время не уехало бы на другие компьютеры.
+        let recent = self.db.execute("UPDATE visits SET time = ?2, remote = 0 WHERE id = (SELECT id FROM visits WHERE url = ?1 ORDER BY time DESC, id DESC LIMIT 1) AND time > ?3", params![url, now, now - SAME_VISIT])?;
         if recent == 0 {
             self.db.execute("INSERT INTO visits (url, title, time) VALUES (?1, ?2, ?3)", params![url, title, now])?;
         }
@@ -187,14 +187,20 @@ impl Storage {
         rows.collect()
     }
 
-    pub fn forget(&self, url: &str) -> Result<()> {
+    /// Убирает адрес из истории здесь и, через отметку, на других компьютерах.
+    pub fn forget(&self, url: &str, now: i64) -> Result<()> {
+        // Часы другого компьютера могли спешить: закрываем всё, что уже известно.
+        let newest: Option<i64> = self.db.query_row("SELECT max(time) FROM visits WHERE url = ?1", [url], |r| r.get(0))?;
+        self.note_gone(Gone { u: url_hash(url), from: 0, to: newest.unwrap_or(0).max(now), at: now })?;
         self.db.execute("DELETE FROM visits WHERE url = ?1", [url])?;
         self.db.execute("DELETE FROM pages WHERE url = ?1", [url])?;
         self.scrub()
     }
 
     /// Стирает посещения начиная с `since` (0 — все).
-    pub fn forget_since(&self, since: i64) -> Result<()> {
+    pub fn forget_since(&self, since: i64, now: i64) -> Result<()> {
+        let newest: Option<i64> = self.db.query_row("SELECT max(time) FROM visits WHERE time >= ?1", [since], |r| r.get(0))?;
+        self.note_gone(Gone { u: 0, from: since, to: newest.unwrap_or(0).max(now), at: now })?;
         self.db.execute("DELETE FROM visits WHERE time >= ?1", [since])?;
         self.count_pages()?;
         self.scrub()
@@ -256,7 +262,7 @@ mod tests {
         s.visit("https://a.test", "A2", 9000).unwrap();
         let all = s.history(10).unwrap();
         assert_eq!((all.len(), all[0].title.as_str(), all[0].visits), (2, "A2", 2));
-        s.forget_since(5000).unwrap();
+        s.forget_since(5000, 9500).unwrap();
         let all = s.history(10).unwrap();
         assert_eq!((all[0].url.as_str(), all[1].title.as_str(), all[1].visits), ("https://b.test", "A", 1));
     }

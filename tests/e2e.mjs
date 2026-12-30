@@ -128,7 +128,8 @@ async function evaluate(target, expression) {
 // Оба вида интерфейса — data:-страницы, различаются пометкой в разметке.
 async function view(name) {
   for (const t of (await targets()).filter((t) => t.url.startsWith('data:')))
-    if ((await evaluate(t, "document.documentElement.dataset.view || 'strip'")) === name) return t
+    // Боковая панель может закрываться прямо сейчас: такую цель пропускаем.
+    if ((await evaluate(t, "document.documentElement.dataset.view || 'strip'").catch(() => null)) === name) return t
 }
 const ui = () => view('strip')
 const side = () => view('side')
@@ -764,7 +765,7 @@ try {
   await openSettings()
   await clickSide('#sync-now')
   await sleep(1500)
-  check('удаление дошло до первого', await until(async () => !(await marked())))
+  check('удаление дошло до первого', await until(async () => !(await marked())), `${await openSettings()} ${await text('sync-status')} ${readdirSync(join(shared, 'miniweb')).join()}`)
   await send('panel')
   // Выключенный модуль паролей не отменяет вопрос о том, кто спрашивает ключ.
   await send('set', { key: 'mod_passwords', value: 'off' })
@@ -781,6 +782,85 @@ try {
   await until(() => inSide(`!!document.getElementById('sync-dir')`))
   await quit()
   rmSync(shared, { recursive: true, force: true })
+
+  // Синхронизация истории: очистка на одном доходит до другого, старое не возвращается.
+  const trail = mkdtempSync(join(tmpdir(), 'miniweb-e2e-past-'))
+  const computer = (name) => `--data-dir=${join(data, name)}`
+  const past2 = async () => {
+    await send('panel')
+    await sleep(300)
+    await send('panel', { kind: 'history' })
+    const list = await until(() => inSide(`new Promise(ok => { const h = (e) => { if (e.data.reply === 'history') { chrome.webview.removeEventListener('message', h); ok(' ' + e.data.items.map(i => i.url.replace('${base}', '')).sort().join(' ')) } }; chrome.webview.addEventListener('message', h); chrome.webview.postMessage({ cmd: 'libList', text: '' }) })`))
+    await send('panel')
+    return `${list}`.trim()
+  }
+  const syncNow = async () => {
+    await openSettings()
+    await clickSide('#sync-now')
+    await sleep(2000)
+    await send('panel')
+  }
+  const visitPage = async (path, title) => {
+    await send('navigate', { text: `${base}${path}` })
+    await until(async () => (await activeTitle()) === title)
+  }
+  // Последней остаётся пустая вкладка: после перезапуска она ничего не откроет и в историю не добавит.
+  const leave = async () => {
+    await send('new')
+    await sleep(1500)
+    await quit()
+  }
+  const historyFiles = () => (existsSync(join(trail, 'miniweb')) ? readdirSync(join(trail, 'miniweb')).filter((f) => f.endsWith('.history')) : [])
+
+  await start(computer('past1'))
+  await visitPage('/a', 'A')
+  await visitPage('/b', 'B')
+  await openSettings()
+  await sidePost({ cmd: 'syncCreate', dir: trail })
+  const trailKey = await until(async () => (await text('sync-code')))
+  check('история уходит в свой файл', await until(async () => historyFiles().length === 1, 20000))
+  const sealed = readFileSync(join(trail, 'miniweb', historyFiles()[0]))
+  check('в файле истории нет открытых адресов', sealed.subarray(0, 4).toString() === 'MWH1' && !sealed.includes(base))
+  await send('panel')
+  await leave()
+
+  await start(computer('past2'))
+  await visitPage('/form', 'Form')
+  await openSettings()
+  await sidePost({ cmd: 'syncJoin', dir: trail, key: trailKey })
+  await until(async () => historyFiles().length === 2, 20000)
+  await send('panel')
+  check('история приехала на второй, своя осталась', await until(async () => (await past2()) === '/a /b /form', 20000), await past2())
+  await leave()
+
+  await start(computer('past1'))
+  await syncNow()
+  check('история второго приехала на первый', await until(async () => (await past2()) === '/a /b /form', 20000), await past2())
+  await send('panel', { kind: 'history' })
+  await until(() => inSide(`!!document.querySelector('.visit')`))
+  await inSide(`[...document.querySelectorAll('.visit')].find(v => v.querySelector('.row').title.endsWith('/b')).querySelector('.del').click()`)
+  await clickSide('#yes')
+  check('запись убрана на первом', await until(async () => (await past2()) === '/a /form'), await past2())
+  await sleep(1500)
+  await leave()
+
+  await start(computer('past2'))
+  await syncNow()
+  check('убранная запись убрана и на втором', await until(async () => (await past2()) === '/a /form', 20000), await past2())
+  await send('panel', { kind: 'history' })
+  await clickSide('#clear-all')
+  await clickSide('#yes')
+  check('история очищена на втором', await until(async () => (await past2()) === ''), await past2())
+  await sleep(1500)
+  await leave()
+
+  await start(computer('past1'))
+  await syncNow()
+  check('очистка всего дошла до первого', await until(async () => (await past2()) === '', 20000), await past2())
+  await syncNow()
+  check('и повторная сверка ничего не вернула', (await past2()) === '', await past2())
+  await quit()
+  rmSync(trail, { recursive: true, force: true })
 
   // Избранное, поиск Ctrl+K, история, загрузки.
   await start()
@@ -1838,7 +1918,8 @@ try {
   check('кнопка закрытия выходит из браузера', await gone())
 } catch (error) {
   // Без этого упавшая на полпути проверка сообщала бы, что всё прошло.
-  check('проверки дошли до конца', false, error.stack)
+  check('проверки дошли до конца', false, error.stack ?? `${error.type} ${error.message}`)
+  console.log(error, new Error().stack)
 } finally {
   check('проверки не отняли клавиатуру у других программ', watcher.exitCode === null)
   watcher.kill()

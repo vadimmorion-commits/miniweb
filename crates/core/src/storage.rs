@@ -48,6 +48,11 @@ const MIGRATIONS: &[&str] = &["
 ", "
     -- Параллельный просмотр: части по порядку `slot`; вкладка, как и в `tab_group`, сверяется по месту и адресу.
     CREATE TABLE tab_split (split INTEGER NOT NULL, slot INTEGER NOT NULL, pos INTEGER NOT NULL, url TEXT NOT NULL, stacked INTEGER NOT NULL, cuts TEXT NOT NULL);
+", "
+    -- Синхронизация истории: `remote` — посещение с другого компьютера; отметки об очистке хранят
+    -- отпечаток адреса, а не сам адрес (0 — все адреса).
+    ALTER TABLE visits ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE history_gone (url INTEGER NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (url, since, until));
 "];
 
 /// Запись без пароля.
