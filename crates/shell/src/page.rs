@@ -150,6 +150,7 @@ fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<
         VK_T if shift => Reopen,
         VK_T => New,
         VK_A if shift => TabList,
+        VK_E if shift => Overview,
         VK_W | VK_F4 => CloseActive,
         VK_TAB => Step(if shift { -1 } else { 1 }),
         VK_NEXT => Step(1),

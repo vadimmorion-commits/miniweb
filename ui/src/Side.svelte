@@ -2,11 +2,12 @@
   import { host, send } from './host'
   import Library from './Library.svelte'
   import Groups from './Groups.svelte'
+  import Overview from './Overview.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
   type State = {
-    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads'
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'overview'
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     off: string[]
     bar: string
@@ -226,9 +227,11 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
-<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'}>
+<main class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'}>
   {#if s && (s.panel === 'search' || s.panel === 'bookmarks' || s.panel === 'history' || s.panel === 'downloads')}
     {#key s.panel}<Library panel={s.panel} />{/key}
+  {:else if s?.panel === 'overview'}
+    <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} />
   {:else if s?.panel === 'tabs'}
     <h2>Вкладки</h2>
     <div class="chips"><Groups groups={s.groups} current={s.group} /></div>
@@ -525,6 +528,10 @@
     scrollbar-width: thin;
     background: var(--surface);
     border-left: 1px solid var(--border);
+  }
+  main.overview {
+    border: 0;
+    padding: 0 16px 16px;
   }
   main.palette {
     padding-top: 12px;

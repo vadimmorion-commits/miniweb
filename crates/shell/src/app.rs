@@ -59,6 +59,8 @@ pub enum Command {
     Downloads,
     Settings,
     TabList,
+    /// Вкладки плитками.
+    Overview,
     Fill,
     Search,
     Bookmark,
@@ -495,7 +497,7 @@ impl App {
             Msg::Focused => self.focus_page(),
             // Щелчок по странице закрывает выехавший список вкладок.
             Msg::PageFocused => {
-                if let Some(kind @ (PanelKind::Tabs | PanelKind::Search)) = self.panel {
+                if let Some(kind @ (PanelKind::Tabs | PanelKind::Search | PanelKind::Overview)) = self.panel {
                     self.toggle_panel(kind);
                 }
             }
@@ -1257,7 +1259,7 @@ impl App {
 
     /// Открыто то, где вкладки выбирают: клавиатура нужна ему.
     fn list_open(&self) -> bool {
-        matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search)) && self.side.is_some()
+        matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search | PanelKind::Overview)) && self.side.is_some()
     }
 
     /// Группа сменилась или вкладку унесли: скрытые замолкают и выгружаются, вернувшиеся снова со звуком.
@@ -1490,6 +1492,7 @@ impl App {
             }
             Command::Settings => self.toggle_panel(PanelKind::Settings),
             Command::TabList => self.toggle_panel(PanelKind::Tabs),
+            Command::Overview => self.toggle_panel(PanelKind::Overview),
             Command::Fill => self.fill_here(),
             Command::Downloads => self.toggle_panel(PanelKind::Downloads),
             Command::Search => self.toggle_panel(PanelKind::Search),
@@ -1519,7 +1522,7 @@ impl App {
 
     pub(crate) fn focus_page(&mut self) {
         // Открытый список вкладок держит фокус: закрытие вкладки из него не должно его прятать.
-        if matches!(self.panel, Some(PanelKind::Tabs | PanelKind::Search)) && self.side.is_some() {
+        if self.list_open() {
             return;
         }
         // Без страницы фокус берёт панель, иначе горячие клавиши не работают.

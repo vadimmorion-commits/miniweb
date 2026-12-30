@@ -34,6 +34,8 @@ pub enum PanelKind {
     Bookmarks,
     History,
     Downloads,
+    /// Вкладки плитками поверх страницы.
+    Overview,
 }
 
 impl PanelKind {
@@ -56,6 +58,7 @@ impl PanelKind {
             PanelKind::Bookmarks => "bookmarks",
             PanelKind::History => "history",
             PanelKind::Downloads => "downloads",
+            PanelKind::Overview => "overview",
         }
     }
 }
@@ -159,12 +162,14 @@ impl App {
         // Список вкладок слева, поиск посередине, остальное справа.
         let (width, height) = match self.panel {
             Some(PanelKind::Tabs) => (TABS_WIDTH, below),
+            // Обзор плитками — на всю страницу.
+            Some(PanelKind::Overview) => (all.right, below),
             Some(PanelKind::Search) => (SEARCH_WIDTH, (SEARCH_HEIGHT * dpi / 96).min(below)),
             _ => (SIDE_WIDTH, below),
         };
         let width = (width * dpi / 96).min(all.right);
         let x = match self.panel {
-            Some(PanelKind::Tabs) => 0,
+            Some(PanelKind::Tabs | PanelKind::Overview) => 0,
             Some(PanelKind::Search) => (all.right - width) / 2,
             _ => all.right - width,
         };
@@ -470,6 +475,7 @@ impl App {
                 "bookmarks" => self.toggle_panel(PanelKind::Bookmarks),
                 "history" => self.toggle_panel(PanelKind::History),
                 "downloads" => self.toggle_panel(PanelKind::Downloads),
+                "overview" => self.toggle_panel(PanelKind::Overview),
                 _ => {
                     if let Some(kind) = self.panel {
                         self.toggle_panel(kind);

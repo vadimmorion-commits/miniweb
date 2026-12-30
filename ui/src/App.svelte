@@ -16,7 +16,7 @@
     notice: string
     tabsAt: 'top' | 'left' | 'right' | 'hidden'
     theme: 'system' | 'light' | 'dark'
-    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | null
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'overview' | null
     keys: number
     offer: { site: string; username: string; update: boolean } | null
     ask: { id: number; site: string; what: string } | null
@@ -111,7 +111,7 @@
   }
 
   // Эти панели лежат поверх страницы и места не занимают.
-  const over = ['tabs', 'search']
+  const over = ['tabs', 'search', 'overview']
 
   const toggle = () => send('set', { key: 'tabs_width', value: String(s.tabsWidth > ICONS ? ICONS : 220) })
 
@@ -204,7 +204,7 @@
   }
 
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
+  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
@@ -330,6 +330,8 @@
     {/if}
   {:else if id === 'search'}
     <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
+  {:else if id === 'overview'}
+    <button title="Обзор вкладок плитками (Ctrl+Shift+E)" class="overview" class:pressed={s.panel === 'overview'} onclick={() => send('panel', { kind: 'overview' })}>▦</button>
   {:else if id === 'bookmarks'}
     <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
   {:else if id === 'history'}
