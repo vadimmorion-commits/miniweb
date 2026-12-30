@@ -31,14 +31,23 @@ pub fn synced_setting(key: &str) -> bool {
 
 /// Понимает ли эта версия запись целиком. Непонятную храним и передаём как есть: не применяем,
 /// не переписываем своей и удалённой не считаем — иначе старая версия испортит данные новой.
-fn readable(key: &str, value: Option<&str>) -> bool {
+pub fn readable(key: &str, value: Option<&str>) -> bool {
     match (key.split_once('\t'), value) {
         (Some(("s", name)), _) => synced_setting(name),
-        (Some(("b", _)), Some(v)) => serde_json::from_str::<(String, String)>(v).is_ok(),
+        (Some(("b", _)), Some(v)) => bookmark_fields(v).is_some(),
         (Some(("f", _)), Some(v)) => v.is_empty(),
         (Some(("l", _)), Some(v)) => Level::parse(v).is_some(),
         (Some(("b" | "f" | "l" | "p", _)), _) => true,
         _ => false,
+    }
+}
+
+/// Название, папка и, если они есть, метки. `None` — значение от версии новее нашей.
+/// Одно на приём и на запись: разойдись они, ссылки с метками не переносились бы.
+fn bookmark_fields(value: &str) -> Option<(String, String, String)> {
+    match <[String; 3]>::try_from(serde_json::from_str::<Vec<String>>(value).ok()?) {
+        Ok([title, folder, tags]) => Some((title, folder, tags)),
+        Err(fields) => <[String; 2]>::try_from(fields).ok().map(|[title, folder]| (title, folder, String::new())),
     }
 }
 
@@ -242,13 +251,8 @@ impl Storage {
         match (key.split_once('\t'), value) {
             (Some(("b", url)), Some(value)) => {
                 // Непонятное значение ссылку не меняет.
-                let fields = serde_json::from_str::<Vec<String>>(value).unwrap_or_default();
-                let (title, folder, tags) = match fields.as_slice() {
-                    [title, folder] => (title, folder, ""),
-                    [title, folder, tags] => (title, folder, tags.as_str()),
-                    _ => return Ok(()),
-                };
-                self.put_bookmark(url, title, folder, tags, now)
+                let Some((title, folder, tags)) = bookmark_fields(value) else { return Ok(()) };
+                self.put_bookmark(url, &title, &folder, &tags, now)
             }
             (Some(("b", url)), None) => self.bookmarked(url)?.map_or(Ok(()), |id| self.delete_bookmark(id)),
             (Some(("f", folder)), Some(_)) => self.add_folder(folder),
@@ -335,7 +339,7 @@ mod tests {
         let newer = Ledger::from([
             ("t\tметка".to_string(), entry("x", 50)),
             ("s\tfuture".to_string(), entry("on", 50)),
-            ("b\thttps://a".to_string(), entry("[\"т\",\"п\",\"метки\"]", 50)),
+            ("b\thttps://a".to_string(), entry("[\"т\",\"п\",\"метки\",\"что-то новое\"]", 50)),
             ("l\ta".to_string(), entry("paranoid", 50)),
         ]);
         let mine = [("b\thttps://a", "[\"старое\",\"\"]"), ("l\ta", "off")];
@@ -352,6 +356,23 @@ mod tests {
         let got = sync(&mut held, &[], &[], 300, Start::Later);
         assert_eq!(got.get("f\tпапка"), Some(&Some(String::new())));
         assert!(!held["f\tпапка"].held && held["f\tпапка"].v.is_some());
+    }
+
+    #[test]
+    fn tagged_bookmarks_are_not_held_back() {
+        let (key, value) = ("b\thttps://a", "[\"т\",\"п\",\"метка\"]");
+        let theirs = Ledger::from([(key.to_string(), entry(value, 1))]);
+        // И при восстановлении из копии, и при сверке со вторым компьютером.
+        for start in [Start::Joined, Start::Later] {
+            let mut mine = Ledger::new();
+            assert_eq!(sync(&mut mine, &[], &[&theirs], 100, start).get(key), Some(&Some(value.into())), "{start:?}");
+            // Удаление такой ссылки тоже уходит.
+            sync(&mut mine, &[], &[], 200, Start::Later);
+            assert_eq!(mine[key].v, None);
+        }
+        // Отложенное прежней сборкой применяется.
+        let mut held = Ledger::from([(key.to_string(), Entry { held: true, ..entry(value, 5) })]);
+        assert_eq!(sync(&mut held, &[], &[], 300, Start::Later).get(key), Some(&Some(value.into())));
     }
 
     #[test]

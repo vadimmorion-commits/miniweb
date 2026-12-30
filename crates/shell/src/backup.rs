@@ -137,6 +137,8 @@ impl App {
         let hidden = |key: &str| key.starts_with("p\t") && (!passwords || self.under_master(key, &locked));
         // Незащищённый пароль из копии на защищённый здесь сайт без мастер-пароля не пишем.
         let guarded = if passwords { data.keys().filter(|k| hidden(k) && !locked.contains(*k)).count() } else { 0 };
+        // Записи новее нашей версии применить нельзя: скажем о них, а не промолчим.
+        let unknown = data.iter().filter(|(k, v)| !hidden(k) && !core::readable(k, Some(v))).count();
         let theirs: Ledger = data.into_iter().map(|(key, value)| (key, Entry { v: Some(value), t: 1, held: false })).collect();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
         let changes = core::reconcile(&mut Ledger::new(), &local, std::slice::from_ref(&theirs), hidden, |key| broken.contains(key), now, Start::Joined);
@@ -163,6 +165,9 @@ impl App {
         let mut status = format!("Восстановлено. Добавлено или изменено записей: {done}. Своё не удалялось.");
         if lost > 0 {
             status += &format!(" Не записано: {lost}.");
+        }
+        if unknown > 0 {
+            status += &format!(" Не понято записей: {unknown} — копия из более новой версии.");
         }
         if guarded > 0 {
             status += &format!(" Для защищённых здесь сайтов не записано паролей: {guarded}.");

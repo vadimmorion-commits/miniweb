@@ -1089,6 +1089,7 @@ try {
   await send('bookmark')
   await send('set', { key: 'theme', value: 'dark' })
   await passwordsPanel()
+  await post({ cmd: 'libImport', text: '<DL><p><DT><A HREF="https://tagged.test/" TAGS="особая">Помеченная</A></DL>' })
   await post({ cmd: 'pwAdd', url: 'https://copy.test', username: 'me', password: 'copy-secret-pw' })
   await post({ cmd: 'pwAdd', url: base, username: 'guarded-user', password: 'guarded-secret-pw' })
   await sleep(500)
@@ -1128,6 +1129,7 @@ try {
   await send('panel')
   await send('panel', { kind: 'bookmarks' })
   check('избранное из копии на месте', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('A'))`)), await logins())
+  check('и ссылка с меткой тоже', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('Помеченная') && m.textContent.includes('особая'))`)), await logins())
   await send('panel')
   await passwordsPanel()
   const all = async () => {
