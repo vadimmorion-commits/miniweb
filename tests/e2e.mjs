@@ -39,7 +39,7 @@ const pages = {
   '/normal-mark': page('NormalTitleMark'),
   '/private-asleep': page('Asleep'),
   '/perm': page('Perm'),
-  '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p>'),
+  '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p><a id=d href="file:///C:/Windows/win.ini" style=top:210px>файл</a>'),
 }
 // Поддельный выпуск для проверки обновления. Настоящую программу по голому HTTP антивирус обрывает,
 // поэтому «новая версия» здесь — пустышка с заголовком программы; перед перезапуском кладём настоящую.
@@ -926,7 +926,9 @@ try {
     await press(await links(), 'right', 50, y)
     return (await until(async () => (await evaluate(await links(), 'window.__menu'))?.join())) || ''
   }
-  let items = await menu(65)
+  let items = await menu(225)
+  check('ссылку сайта на файл компьютера своим пунктом не открываем', items.includes('copyLinkLocation') && items.includes('openLinkInNewWindow'), items)
+  items = await menu(65)
   check('в меню ссылки — «в новой вкладке» вместо «в новом окне»', !items.includes('openLinkInNewWindow') && items.includes('copyLinkLocation'), items)
   check('пункт открывает вкладку в фоне', await until(async () => (await titles()).split(',').length === 3 && (await titles()).includes('B') && (await activeTitle()) === 'Links'), await titles())
   items = await menu(105)

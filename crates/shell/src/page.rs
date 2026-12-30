@@ -255,7 +255,10 @@ unsafe fn attach_menu(core: &ICoreWebView2, env: &ICoreWebView2Environment, id: 
         target.HasLinkUri(&mut has_link)?;
         let url = if has_link.as_bool() { text(|p| target.LinkUri(p)) } else { String::new() };
         let mut ours = None;
-        if ["http://", "https://", "file:"].iter().any(|s| url.starts_with(s)) {
+        // Ссылку на файл принимаем только со страницы, которая сама файл: сайту браузеры такие переходы
+        // запрещают, а `file://чужой-сервер` выдал бы ему отпечаток пароля Windows.
+        let local = shared.url.borrow().starts_with("file:");
+        if ["http://", "https://"].iter().any(|s| url.starts_with(s)) || local && url.starts_with("file:") {
             for i in 0..count {
                 let item = items.GetValueAtIndex(i)?;
                 if text(|p| item.Name(p)) == "openLinkInNewWindow" {
@@ -460,6 +463,10 @@ pub unsafe fn wire(
             if by_user.as_bool() {
                 let background = down(VK_CONTROL) || down(VK_MBUTTON) || s.middle.take().is_some_and(|t| t.elapsed() < MIDDLE_FOR);
                 let url = text(|p| args.Uri(p));
+                // То же, что в меню: сайт файлы не открывает.
+                if url.starts_with("file:") && !s.url.borrow().starts_with("file:") {
+                    return Ok(());
+                }
                 post(Msg::NewWindow { opener: id, url, background, deferral: args.GetDeferral()?, args });
             }
             Ok(())
