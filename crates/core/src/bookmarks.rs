@@ -51,7 +51,8 @@ fn unescape(s: &str) -> String {
 }
 
 fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    let at = tag.to_ascii_lowercase().find(&format!("{name}=\""))? + name.len() + 2;
+    // Пробел впереди: `tags=` бывает и внутри самой ссылки.
+    let at = tag.to_ascii_lowercase().find(&format!(" {name}=\""))? + name.len() + 3;
     tag[at..].split('"').next()
 }
 
@@ -124,6 +125,12 @@ mod tests {
         let back = parse(&export(list));
         let got: Vec<(&str, &str, &str, &str)> = back.iter().map(|i| (i.url.as_str(), i.title.as_str(), i.folder.as_str(), i.tags.as_str())).collect();
         assert_eq!(got, [list[1], list[2], list[0]]);
+    }
+
+    #[test]
+    fn tags_inside_the_address_are_not_tags() {
+        let got = parse(r#"<DL><p><DT><A HREF="https://a.test/?tags=" ADD_DATE="1">А</A></DL>"#);
+        assert_eq!((got[0].url.as_str(), got[0].tags.as_str()), ("https://a.test/?tags=", ""));
     }
 
     #[test]
