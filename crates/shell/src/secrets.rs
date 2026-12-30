@@ -130,7 +130,7 @@ impl App {
 
     /// Состояние панели паролей: только сайты и имена.
     pub(crate) fn password_state(&self) -> Value {
-        let page = self.tabs.get(self.tabs.active()).and_then(|t| origin(&t.url));
+        let page = origin(self.shown_url(self.tabs.active()));
         let logins: Vec<Value> = self
             .secrets
             .logins
@@ -635,7 +635,7 @@ impl App {
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),
             "pwSite" | "pwNoSave" => {
-                let Some(site) = self.tabs.get(self.tabs.active()).and_then(|t| origin(&t.url)) else { return };
+                let Some(site) = origin(self.shown_url(self.tabs.active())) else { return };
                 if cmd == "pwSite" {
                     let value = Some(word("autofill")).filter(|a| ["on", "off"].contains(a)).unwrap_or("");
                     self.store(&format!("autofill:{site}"), value);
@@ -655,7 +655,9 @@ impl App {
                 self.ui_changed = true;
             }
             "pwProtect" => {
-                if let Some(site) = self.tabs.get(self.tabs.active()).and_then(|t| origin(&t.url)) {
+                // Без своих записей на сайте защищать нечего, а имя сайта из приватной вкладки осталось бы на диске.
+                let trace = self.tabs.is_private(self.tabs.active());
+                if let Some(site) = origin(self.shown_url(self.tabs.active())).filter(|s| !trace || self.keys_for(s) > 0) {
                     self.protect_site(&site, v["on"].as_bool().unwrap_or(false));
                 }
             }

@@ -134,7 +134,7 @@ impl App {
     /// Адрес и название открытой страницы, если её можно положить в избранное.
     fn current_page(&self) -> Option<(String, String)> {
         let tab = self.tabs.get(self.tabs.active())?;
-        Some((public(&tab.url)?, tab.title.clone()))
+        Some((public(self.shown_url(tab.id))?, tab.title.clone()))
     }
 
     /// Кладёт открытую страницу в папку; уже лежащую в избранном переносит.

@@ -52,6 +52,8 @@ const server = createServer((q, r) => {
     return r.end(release ? JSON.stringify(release) : '{"message":"Not Found"}')
   }
   if (q.url === '/release/miniweb.exe') return r.end(fresh)
+  // Не отвечает никогда: окно с таким адресом остаётся пустым.
+  if (q.url === '/hang') return
   const body = pages[q.url]
   if (q.url === '/boxed') r.setHeader('content-security-policy', 'sandbox allow-scripts allow-forms')
   if (q.url === '/file.bin') {
@@ -199,6 +201,22 @@ try {
   check('связь с открывшей страницей сохраняется', await until(async () => (await evaluate(await site('/opener'), 'got')) === 'hi'))
   await evaluate(await site('/popup'), 'window.close()')
   check('window.close закрывает вкладку', await until(async () => (await titles()) === 'A,Opener'), await titles())
+
+  // Открывшая страница может рисовать в пустом окне: чужого адреса над её рисунком быть не должно.
+  const far = base.replace('127.0.0.1', 'localhost')
+  const fake = async (name) => {
+    await evaluate(await site('/opener'), `new Promise((ok) => setTimeout(() => { w.document.write('<title>${name}</title>подделка'); ok(1) }, 700))`)
+    return until(async () => (await activeTitle()) === name)
+  }
+  await evaluate(await site('/opener'), `w = open('${far}/hang'); 1`)
+  await until(async () => (await state()).tabs.length === 3)
+  check('подделка в окне, которое ещё грузится, чужим адресом не прикрыта', (await fake('Fake1')) && (await state()).address === 'about:blank', JSON.stringify(await state()))
+  await evaluate(await site('/opener'), `w.close(); w = open('${far}/b'); 1`)
+  check('настоящая страница в таком окне показана со своим адресом', await until(async () => (await state()).address === `${far}/b`), JSON.stringify(await state()))
+  await evaluate(await site('/opener'), `w.location = 'about:blank'; 1`)
+  check('и в окне, которое вернули на пустую страницу', (await fake('Fake2')) && (await state()).address === 'about:blank', JSON.stringify(await state()))
+  await evaluate(await site('/opener'), `w.close(); 1`)
+  await until(async () => (await titles()) === 'A,Opener')
 
   await send('navigate', { text: `${base}/ads` })
   check('рекламный скрипт заблокирован', await until(async () => /[1-9]/.test((await state()).shield)) && !hits['/prebid.js'], `${(await state()).shield} ${hits['/prebid.js']}`)

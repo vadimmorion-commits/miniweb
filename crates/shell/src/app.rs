@@ -169,6 +169,8 @@ struct View {
     /// Пусто, пока WebView2 создаёт страницу.
     ctrl: Option<(ICoreWebView2Controller, ICoreWebView2)>,
     popup: Option<Popup>,
+    /// На экране пустой документ, а не адрес вкладки: в нём может рисовать открывшая страница.
+    blank: bool,
     shared: Rc<Shared>,
     state: State,
     loading: bool,
@@ -903,6 +905,7 @@ impl App {
             View {
                 gen,
                 ctrl: None,
+                blank: popup.is_some(),
                 popup,
                 shared,
                 state: State::Live,
@@ -1043,6 +1046,7 @@ impl App {
         }
         let private = self.tabs.is_private(id);
         let Some(view) = self.views.get_mut(&id) else { return };
+        let blank = view.blank;
         self.ui_changed = true;
         match event {
             PageEvent::Content | PageEvent::Parsed => {}
@@ -1057,6 +1061,7 @@ impl App {
             }
             PageEvent::Url(url, new_document) => {
                 view.pending_visit = None;
+                view.blank = url == "about:blank";
                 let mut later = None;
                 if let Some(t) = self.tabs.get_mut(id).filter(|_| url != "about:blank") {
                     if host_of(&t.url) != host_of(&url) {
@@ -1098,7 +1103,7 @@ impl App {
                     t.title = title.clone();
                     self.titles_changed = true;
                     let url = t.url.clone();
-                    if !private {
+                    if !private && !blank {
                         self.remember_title(&url, &title);
                     }
                 }
@@ -1275,6 +1280,21 @@ impl App {
         self.focus_page();
     }
 
+    /// Идёт ли хоть одна загрузка, в том числе приватная и при выключенном списке загрузок.
+    pub(crate) fn downloading(&self) -> bool {
+        !self.running.is_empty() || self.views.values().any(|v| v.downloads > 0)
+    }
+
+    /// Адрес того, что действительно на экране. Пока у открытого сайтом окна страницы нет (или его вернули
+    /// на about:blank), содержимое рисует открывший: чужой адрес над ним выдал бы подделку за настоящий сайт.
+    pub(crate) fn shown_url(&self, id: TabId) -> &str {
+        match self.tabs.get(id) {
+            Some(t) if !t.url.is_empty() && self.views.get(&id).is_some_and(|v| v.blank) => "about:blank",
+            Some(t) => &t.url,
+            None => "",
+        }
+    }
+
     pub(crate) fn active_core(&self) -> Option<ICoreWebView2> {
         self.core_of(self.tabs.active())
     }
@@ -1403,18 +1423,19 @@ impl App {
                     Some(State::Sleeping) => "sleeping",
                     _ => "unloaded",
                 };
-                json!({ "id": t.id, "title": t.title, "url": t.url, "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private })
+                json!({ "id": t.id, "title": t.title, "url": self.shown_url(t.id), "icon": icons::key(&t.icon), "state": state, "loading": v.is_some_and(|v| v.loading), "private": t.private })
             })
             .collect();
         let view = self.views.get(&active);
         let tab = self.tabs.get(active);
         self.shown_blocked = view.map_or(0, |v| v.shared.blocked.get());
-        let protected = tab.and_then(|t| host_of(&t.url)).map(|h| self.filtering.borrow().policy.level(&h) != Level::Off);
+        let url = self.shown_url(active);
+        let protected = host_of(url).map(|h| self.filtering.borrow().policy.level(&h) != Level::Off);
         let mut state = json!({
             "tabs": tabs,
             "active": active,
             "private": self.tabs.is_private(active),
-            "bookmarked": tab.is_some_and(|t| self.is_bookmarked(&t.url)),
+            "bookmarked": self.is_bookmarked(url),
             "back": view.is_some_and(|v| v.back),
             "forward": view.is_some_and(|v| v.forward),
             "zoom": view.map_or(100, |v| v.zoom),
@@ -1426,7 +1447,7 @@ impl App {
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
-            "keys": tab.map_or(0, |t| self.keys_for(&t.url)),
+            "keys": self.keys_for(url),
             "offer": self.offer_state(),
             "ask": self.permission_state(),
             "update": self.update_state(),

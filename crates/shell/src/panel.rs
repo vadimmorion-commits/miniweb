@@ -193,7 +193,7 @@ impl App {
         let Some(core) = self.side.as_ref().filter(|s| s.ready).and_then(|s| s.ctrl.as_ref()).and_then(|c| unsafe { c.CoreWebView2() }.ok()) else {
             return;
         };
-        let host = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url));
+        let host = host_of(self.shown_url(self.tabs.active()));
         // До `borrow`: вызов WebView2 может впустить перехват запроса, а ему нужен тот же список.
         let download_dir = self.download_dir();
         let filtering = self.filtering.borrow();
