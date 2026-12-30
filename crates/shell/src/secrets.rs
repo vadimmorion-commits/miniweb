@@ -55,7 +55,8 @@ pub enum After {
 struct Checked {
     /// Новый отпечаток, если его надо записать.
     verifier: Option<String>,
-    salt: String,
+    /// Новая соль, если прежней не было.
+    salt: Option<String>,
     key: Key,
 }
 
@@ -137,7 +138,7 @@ impl App {
             .iter()
             .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "locked": l.locked, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
             .collect();
-        let need = self.secrets.pending.as_ref().map(|_| if self.master().is_some() { "enter" } else { "new" });
+        let need = self.secrets.pending.as_ref().map(|_| if self.has_master() { "enter" } else { "new" });
         let site = page.as_deref().map(|p| self.stored(&format!("autofill:{p}"))).unwrap_or_default();
         let no_save = page.as_deref().is_some_and(|p| self.stored(&format!("nosave:{p}")) == "1");
         let locked = page.as_deref().is_some_and(|p| self.site_locked(p));
@@ -423,8 +424,9 @@ impl App {
         }
     }
 
-    fn master(&self) -> Option<String> {
-        self.storage.setting(MASTER).ok().flatten()
+    /// Не прочиталось — считаем, что задан: иначе предложили бы придумать новый поверх прежнего.
+    fn has_master(&self) -> bool {
+        !matches!(self.storage.setting(MASTER), Ok(None))
     }
 
     /// Показ и копирование.
@@ -435,7 +437,7 @@ impl App {
             return self.open(after);
         }
         // Заданный мастер-пароль заменяет Windows Hello; защищённой записи нужен именно он.
-        if locked || self.master().is_some() {
+        if locked || self.has_master() {
             return self.require(after);
         }
         self.secrets.serial += 1;
@@ -472,15 +474,21 @@ impl App {
         if self.secrets.pending.is_none() || self.secrets.checking.is_some() {
             return;
         }
-        let stored = self.master();
+        // Ошибка чтения — не «ещё не задан»: новая соль или отпечаток поверх прежних навсегда заперли бы пароли.
+        let (Ok(stored), Ok(salt)) = (self.storage.setting(MASTER), self.storage.setting(KEY_SALT)) else {
+            self.secrets.status = "Не удалось прочитать мастер-пароль, попробуйте ещё раз".into();
+            return;
+        };
         if stored.is_none() && password.chars().count() < MASTER_MIN {
             self.secrets.status = format!("Нужно не меньше {MASTER_MIN} знаков");
             return;
         }
-        let mut salt = self.stored(KEY_SALT);
-        if salt.is_empty() {
-            salt = vault::salt().unwrap_or_default();
-        }
+        let salt = salt.filter(|s| !s.is_empty());
+        let new_salt = if salt.is_none() { vault::salt() } else { None };
+        let Some(salt) = salt.or_else(|| new_salt.clone()) else {
+            self.secrets.status = "Не удалось сохранить мастер-пароль".into();
+            return;
+        };
         let (tx, rx) = channel();
         self.secrets.checking = Some(rx);
         self.secrets.status = "Проверяю…".into();
@@ -495,7 +503,7 @@ impl App {
                     None => Some(vault::seal_master(&password).ok_or("Не удалось сохранить мастер-пароль")?),
                 };
                 let key = vault::master_key(&password, &salt).ok_or("Не удалось сохранить мастер-пароль")?;
-                Ok(Checked { verifier, salt, key })
+                Ok(Checked { verifier, salt: new_salt, key })
             };
             let _ = tx.send(check());
             unsafe {
@@ -513,8 +521,9 @@ impl App {
             Ok(checked) => checked,
             Err(why) => return self.secrets.status = why.into(),
         };
-        let stored = checked.verifier.is_none_or(|v| self.storage.set_setting(MASTER, &v).is_ok());
-        if !stored || self.storage.set_setting(KEY_SALT, &checked.salt).is_err() {
+        // Соль раньше отпечатка: оборвись запись посередине, пароль просто зададут заново.
+        let write = |name: &str, value: Option<String>| value.is_none_or(|v| self.storage.set_setting(name, &v).is_ok());
+        if !write(KEY_SALT, checked.salt) || !write(MASTER, checked.verifier) {
             return self.secrets.status = "Не удалось сохранить мастер-пароль".into();
         }
         self.secrets.key = Some((checked.key, Instant::now()));
@@ -629,7 +638,7 @@ impl App {
             return;
         }
         match cmd {
-            "pwImport" if self.master().is_some() => self.import(word("text")),
+            "pwImport" if self.has_master() => self.import(word("text")),
             "pwImport" => self.ask(After::Import(word("text").to_string()), false),
             "pwExport" => self.ask(After::Export, self.secrets.logins.iter().any(|l| l.locked)),
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
