@@ -249,7 +249,7 @@ impl Storage {
             }
         }
         // И значения по умолчанию: иначе выбор второго компьютера перешёл бы на первый, где их не трогали.
-        for (key, value) in Settings::defaults() {
+        for (key, value) in Settings::defaults().into_iter().filter(|(k, _)| synced_setting(k)) {
             out.entry(format!("s\t{key}")).or_insert(value);
         }
         Ok(out)

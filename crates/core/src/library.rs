@@ -192,6 +192,7 @@ impl Storage {
         // Часы другого компьютера могли спешить: закрываем всё, что уже известно.
         let newest: Option<i64> = self.db.query_row("SELECT max(time) FROM visits WHERE url = ?1", [url], |r| r.get(0))?;
         self.note_gone(Gone { u: url_hash(url), from: 0, to: newest.unwrap_or(0).max(now), at: now })?;
+        self.forget_video(url)?;
         self.db.execute("DELETE FROM visits WHERE url = ?1", [url])?;
         self.db.execute("DELETE FROM pages WHERE url = ?1", [url])?;
         self.scrub()
@@ -202,6 +203,7 @@ impl Storage {
         let newest: Option<i64> = self.db.query_row("SELECT max(time) FROM visits WHERE time >= ?1", [since], |r| r.get(0))?;
         self.note_gone(Gone { u: 0, from: since, to: newest.unwrap_or(0).max(now), at: now })?;
         self.db.execute("DELETE FROM visits WHERE time >= ?1", [since])?;
+        self.db.execute("DELETE FROM video WHERE at >= ?1", [since])?;
         self.count_pages()?;
         self.scrub()
     }

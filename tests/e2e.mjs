@@ -39,8 +39,22 @@ const pages = {
   '/normal-mark': page('NormalTitleMark'),
   '/private-asleep': page('Asleep'),
   '/perm': page('Perm'),
+  '/film': page('Film', '<video id=v src="/film.wav" controls autoplay preload=auto></video>'),
   '/links': page('Links', '<style>*{margin:0;padding:0}a,img,input,p{position:absolute;left:10px;width:200px;height:30px;display:block}</style><a id=l href="/a" style=top:10px>ссылка</a><a id=m href="/b#e2e-tab" style=top:50px>из меню</a><img id=i style=top:90px src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="><input id=f style=top:130px><p style=top:170px>пусто</p><a id=d href="file:///C:/Windows/win.ini" style=top:210px>файл</a>'),
 }
+// Видео для «запоминать место»: 90 секунд тишины в WAV, проигрывает обычный <video>.
+const film = (() => {
+  const data = Buffer.alloc(90 * 8000, 128)
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0)
+  head.writeUInt32LE(36 + data.length, 4)
+  head.write('WAVEfmt ', 8)
+  for (const [at, value] of [[16, 16], [24, 8000], [28, 8000]]) head.writeUInt32LE(value, at)
+  for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) head.writeUInt16LE(value, at)
+  head.write('data', 36)
+  head.writeUInt32LE(data.length, 40)
+  return Buffer.concat([head, data])
+})()
 // Поддельный выпуск для проверки обновления. Настоящую программу по голому HTTP антивирус обрывает,
 // поэтому «новая версия» здесь — пустышка с заголовком программы; перед перезапуском кладём настоящую.
 const fresh = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(300 * 1024), Buffer.from('NEW-VERSION')])
@@ -52,6 +66,14 @@ const server = createServer((q, r) => {
     return r.end(release ? JSON.stringify(release) : '{"message":"Not Found"}')
   }
   if (q.url === '/release/miniweb.exe') return r.end(fresh)
+  // С перемоткой: без ответа на часть файла проигрыватель не переходит по времени.
+  if (q.url === '/film.wav') {
+    const range = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? '')
+    const from = range ? Number(range[1]) : 0
+    const to = range?.[2] ? Number(range[2]) : film.length - 1
+    r.writeHead(range ? 206 : 200, { 'content-type': 'audio/wav', 'accept-ranges': 'bytes', 'content-length': to - from + 1, ...(range && { 'content-range': `bytes ${from}-${to}/${film.length}` }) })
+    return r.end(film.subarray(from, to + 1))
+  }
   // Не отвечает никогда: окно с таким адресом остаётся пустым.
   if (q.url === '/hang') return
   const body = pages[q.url]
@@ -115,11 +137,12 @@ async function press(target, button, x, y) {
 
 const targets = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter((t) => t.type === 'page')
 
-async function evaluate(target, expression) {
+// `userGesture`: считать нажатием человека. Проверке «само не заиграло» это не годится.
+async function evaluate(target, expression, userGesture = true) {
   const ws = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)))
   const reply = new Promise((ok) => (ws.onmessage = (e) => ok(JSON.parse(e.data))))
-  ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, userGesture: true } }))
+  ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true, userGesture } }))
   const r = await Promise.race([reply, sleep(5000).then(() => ({}))])
   ws.close()
   return r.result?.result?.value
@@ -861,6 +884,51 @@ try {
   check('и повторная сверка ничего не вернула', (await past2()) === '', await past2())
   await quit()
   rmSync(trail, { recursive: true, force: true })
+
+  // «Запоминать место в видео».
+  const filmDir = `--data-dir=${join(data, 'film')}`
+  const player = async (js, gesture = false) => evaluate(await site('/film'), js, gesture)
+  const where = () => player(`(v => v && v.readyState >= 1 ? [Math.round(v.currentTime), v.paused].join() : '')(document.getElementById('v'))`)
+  const loaded = () => until(async () => (await player(`document.getElementById('v')?.readyState >= 1`)) === true)
+  const watch = async (at) => {
+    await loaded()
+    await player(`(async () => { const v = document.getElementById('v'); v.currentTime = ${at}; await v.play(); await new Promise(ok => setTimeout(ok, 700)); v.pause() })()`, true)
+    await sleep(500)
+  }
+  const elsewhere = async () => {
+    await inUi(`document.querySelector('.tabs .groups .add').click()`)
+    await until(async () => !(await site('/film')))
+  }
+  const comeBack = async () => {
+    await inUi(`document.querySelectorAll('.groups .pick')[0].click()`)
+    await until(async () => !!(await site('/film')))
+    await loaded()
+    await sleep(2500)
+  }
+  await start(filmDir)
+  await ready(join(data, 'film'))
+  await send('navigate', { text: `${base}/film` })
+  await watch(40)
+  await elsewhere()
+  check('вкладка с видео выгружена', !(await site('/film')))
+  await comeBack()
+  check('без настройки место не запоминается', Number((await where()).split(',')[0]) < 20, await where())
+  await send('set', { key: 'video_resume', value: 'on' })
+  await watch(40)
+  await elsewhere()
+  await comeBack()
+  check('после выгрузки видео на прежнем месте и на паузе', await until(async () => /^(3[6-9]|4[01]),true$/.test(await where())), await where())
+  check('и звук странице потом вернули', await until(async () => (await player('window.__muted')) !== true, 25000))
+  await sleep(2000)
+  check('само не заиграло', (await where()).endsWith(',true'), await where())
+  // Ещё восемь секунд после возврата браузер держит паузу сам; нажатие человека снимает это сразу.
+  await sleep(8000)
+  await watch(55)
+  await quit()
+  await start(filmDir)
+  await loaded()
+  check('и после перезапуска браузера', await until(async () => /^(5[1-6]),true$/.test(await where())), await where())
+  await quit()
 
   // Избранное, поиск Ctrl+K, история, загрузки.
   await start()

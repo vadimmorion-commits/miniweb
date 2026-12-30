@@ -103,8 +103,8 @@ pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Shar
 }
 
 /// Готовит новую страницу и переходит по адресу, когда скрипты уже на месте.
-/// `forms`: следить за формой входа (модуль паролей включён).
-pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, forms: bool, then: Then) {
+/// `forms`: следить за формой входа (модуль паролей включён). `video`: запоминать место в видео.
+pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &SharedFiltering, url: &str, forms: bool, video: bool, then: Then) {
     let (page, shared, filtering, url) = (core.clone(), shared.clone(), filtering.clone(), url.to_string());
     let next = move || unsafe {
         for host in PREPARED {
@@ -113,13 +113,19 @@ pub unsafe fn prepare(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Sha
         inject(&page, &shared, &filtering, &url, Some(then));
     };
     // Слежение за формой входа и средней кнопкой должно стоять до первого перехода.
-    let script = if forms { concat!(include_str!("capture.js"), "\n;", include_str!("middle.js")) } else { include_str!("middle.js") };
+    let mut script = if forms { concat!(include_str!("capture.js"), "\n;", include_str!("middle.js")) } else { include_str!("middle.js") }.to_string();
+    if video {
+        script += "\n;";
+        script += VIDEO_SCRIPT;
+    }
     let handler = AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
         next();
         Ok(())
     }));
     let _ = core.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(script), &handler);
 }
+
+pub const VIDEO_SCRIPT: &str = include_str!("video.js");
 
 pub type SharedFiltering = Rc<RefCell<Filtering>>;
 
@@ -317,6 +323,10 @@ pub unsafe fn wire(
             let json = text(|p| args.WebMessageAsJson(p));
             if json == "\"miniweb-middle\"" {
                 s.middle.set(Some(Instant::now()));
+            } else if json.starts_with("{\"video\"") {
+                if json.len() <= 4096 && !s.private.get() {
+                    post(Msg::PageVideo(id, text(|p| args.Source(p)), json));
+                }
             } else if json.len() <= 4096 {
                 post(Msg::PageForm(id, gen, text(|p| args.Source(p)), json));
             }

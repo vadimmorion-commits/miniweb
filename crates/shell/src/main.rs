@@ -19,6 +19,7 @@ mod sync;
 mod tabmenu;
 mod update;
 mod vault;
+mod video;
 mod view;
 
 use app::{App, Msg};

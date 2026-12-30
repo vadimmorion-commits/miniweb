@@ -25,6 +25,7 @@
     autofill: boolean
     modules: [string, string, boolean][]
     offerSave: boolean
+    videoResume: boolean
     permissions?: [number, string, string, boolean][]
     backup?: string
     journal?: boolean
@@ -338,6 +339,8 @@
     {/snippet}
     <!-- Есть что ставить — это наверху, иначе ждёт внизу списка. -->
     {#if s.update && (s.update.found || s.update.ready)}{@render updates(s.update)}{/if}
+    <label><input type="checkbox" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} />Запоминать место в видео</label>
+    <p>Если вкладка выгружалась из памяти или браузер перезапускали, видео откроется на том же месте, на паузе.</p>
     <fieldset>
       <legend>Тема</legend>
       {#each themes as [value, text] (value)}

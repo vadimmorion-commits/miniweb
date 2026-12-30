@@ -53,6 +53,8 @@ const MIGRATIONS: &[&str] = &["
     -- отпечаток адреса, а не сам адрес (0 — все адреса).
     ALTER TABLE visits ADD COLUMN remote INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE history_gone (url INTEGER NOT NULL, since INTEGER NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (url, since, until));
+", "
+    CREATE TABLE video (url TEXT PRIMARY KEY, pos INTEGER NOT NULL, at INTEGER NOT NULL);
 "];
 
 /// Запись без пароля.

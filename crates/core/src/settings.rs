@@ -39,6 +39,9 @@ choice!(DialLayout { Grid = "grid" });
 // Порядок как в `address::SEARCH_ENGINES`.
 choice!(Search { Google = "google", DuckDuckGo = "duckduckgo", Bing = "bing" });
 
+// Запоминать место в видео. Выключено: пока не просили, на страницы ничего не ставим и адреса не копим.
+choice!(VideoResume { Off = "off", On = "on" });
+
 /// Отключаемые части браузера. Выключенная не ставит скриптов на страницы, не держит данных
 /// в памяти и ничего не пишет; уже сохранённое остаётся в базе.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,6 +101,7 @@ pub struct Settings {
     pub offer_save: Switch,
     pub dial_layout: DialLayout,
     pub devtools: DevtoolsAt,
+    pub video_resume: VideoResume,
     /// Включённые модули, по порядку `MODULES`.
     pub modules: [Switch; MODULES.len()],
 }
@@ -106,7 +110,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -133,6 +137,7 @@ impl Settings {
             "offer_save" => put(&mut self.offer_save, Switch::parse(value)),
             "dial_layout" => put(&mut self.dial_layout, DialLayout::parse(value)),
             "devtools" => put(&mut self.devtools, DevtoolsAt::parse(value)),
+            "video_resume" => put(&mut self.video_resume, VideoResume::parse(value)),
             _ => match (LISTS.iter().position(|l| l.id == key), MODULES.iter().position(|m| m.0.key() == key)) {
                 (Some(i), _) => put(&mut self.lists[i], Switch::parse(value)),
                 (_, Some(i)) => put(&mut self.modules[i], Switch::parse(value)),
@@ -144,7 +149,7 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("devtools", d.devtools.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()

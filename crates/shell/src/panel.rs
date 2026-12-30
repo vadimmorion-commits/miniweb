@@ -216,6 +216,7 @@ impl App {
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
         state["offerSave"] = json!(self.settings.offer_save == Switch::On);
+        state["videoResume"] = json!(self.settings.video_resume.name() == "on");
         state["journal"] = json!(crate::journal::path(&self.data_dir).is_file());
         state["backup"] = json!(self.backup_status);
         if let Some(places) = crate::install::Places::new().filter(|_| self.panel == Some(PanelKind::Settings)) {
@@ -331,6 +332,7 @@ impl App {
                 match key {
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
+                    "video_resume" => self.video_switched(),
                     "frame" | "tabs" | "bar" => {
                         self.apply_frame();
                         self.layout();
@@ -405,6 +407,7 @@ impl App {
             let kinds = COREWEBVIEW2_BROWSING_DATA_KINDS(COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0 | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0);
             unsafe { p.ClearBrowsingData(kinds, &done) }.is_ok()
         });
+        let _ = self.storage.clear_videos();
         if !started {
             self.flash("Не удалось очистить данные сайтов");
         }

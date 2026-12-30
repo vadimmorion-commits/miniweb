@@ -16,7 +16,7 @@ use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::look;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES};
+use miniweb_core::settings::{BarAt, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{GroupId, TabId, Tabs, GROUP_LIMIT};
 use serde_json::{json, Value};
@@ -112,6 +112,8 @@ pub enum Msg {
     Filled(String),
     /// Страница сообщает о форме входа: вкладка, поколение, адрес отправителя, сообщение.
     PageForm(TabId, u32, String, String),
+    /// Сообщение о видео: адрес страницы и что она сказала.
+    PageVideo(TabId, String, String),
     DownloadStarted(ICoreWebView2DownloadOperation),
     /// Загрузка с этим номером изменила состояние.
     DownloadState(i64),
@@ -134,14 +136,14 @@ pub enum Msg {
 
 type Popup = (ICoreWebView2NewWindowRequestedEventArgs, ICoreWebView2Deferral);
 
-struct View {
+pub(crate) struct View {
     gen: u32,
     /// Пусто, пока WebView2 создаёт страницу.
-    ctrl: Option<(ICoreWebView2Controller, ICoreWebView2)>,
+    pub(crate) ctrl: Option<(ICoreWebView2Controller, ICoreWebView2)>,
     popup: Option<Popup>,
     /// На экране пустой документ, а не адрес вкладки: в нём может рисовать открывшая страница.
     blank: bool,
-    shared: Rc<Shared>,
+    pub(crate) shared: Rc<Shared>,
     state: State,
     loading: bool,
     back: bool,
@@ -155,6 +157,9 @@ struct View {
     generic: Option<Cosmetic>,
     /// Адрес, сменившийся внутри страницы и ещё не записанный в историю.
     pending_visit: Option<(Instant, String)>,
+    /// Куда вернуться в видео (ключ и секунды) и с какого часа страница молчит ради этого.
+    pub(crate) resume: Option<(String, u32)>,
+    pub(crate) quiet: Option<Instant>,
 }
 
 pub struct App {
@@ -163,9 +168,11 @@ pub struct App {
     pub(crate) hidden: bool,
     pub(crate) storage: Storage,
     pub(crate) tabs: Tabs,
-    views: HashMap<TabId, View>,
+    pub(crate) views: HashMap<TabId, View>,
     /// Когда вкладку последний раз видели.
     seen: HashMap<TabId, Instant>,
+    /// Вкладки, чьей страницы сейчас нет: выгружены или ещё не открывались после запуска.
+    pub(crate) gone: HashSet<TabId>,
     pub(crate) env: Option<ICoreWebView2Environment>,
     /// Окно панели: лежит под страницами и занимает всё окно.
     ui_host: HWND,
@@ -280,7 +287,9 @@ impl App {
         let loaded_lists = filtering::wanted(&settings, &filtering.policy);
         let (dir, lists) = (data_dir.clone(), loaded_lists.clone());
         let building = std::thread::spawn(move || (filtering::load(&dir, &lists), String::new()));
+        let gone = tabs.list().iter().map(|t| t.id).collect();
         Ok(Self {
+            gone,
             main,
             data_dir,
             hidden,
@@ -505,6 +514,7 @@ impl App {
                     self.page_form(id, &source, &json);
                 }
             }
+            Msg::PageVideo(id, source, json) => self.page_video(id, &source, &json),
             Msg::ClosePanel => {
                 if let Some(kind) = self.panel {
                     self.toggle_panel(kind);
@@ -906,6 +916,7 @@ impl App {
                 None => {
                     if self.tabs.get(id).is_some_and(|t| !t.url.is_empty()) {
                         self.create(id, None);
+                        self.plan_resume(id);
                     }
                 }
             }
@@ -941,6 +952,8 @@ impl App {
                 fullscreen: false,
                 generic: None,
                 pending_visit: None,
+                resume: None,
+                quiet: None,
             },
         );
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |code, ctrl| {
@@ -1009,7 +1022,8 @@ impl App {
                 let page = core.clone();
                 let target = url.clone();
                 // Вкладка скрытой группы молчит с самого начала.
-                if view.shared.away.get() {
+                // И та, что возвращается на место в видео: сама она звучать не должна.
+                if view.shared.away.get() || view.quiet.is_some() {
                     unsafe { set_muted(&core, true, self.hidden) };
                 }
                 // Скрипты блокировщика должны встать раньше, чем страница начнёт грузиться.
@@ -1027,7 +1041,8 @@ impl App {
                 });
                 // В приватной вход на сайт не отслеживается и сохранить пароль не предлагают.
                 let forms = self.settings.enabled(Module::Passwords) && !private;
-                unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, forms, go) };
+                let video = self.settings.video_resume == VideoResume::On && !private;
+                unsafe { page::prepare(&core, &view.shared, &self.filtering, &url, forms, video, go) };
                 let engine = core.clone();
                 view.ctrl = Some((ctrl, core));
                 self.watch_devtools(&engine);
@@ -1054,6 +1069,7 @@ impl App {
         self.drop_asks(id);
         self.drop_devtools(id);
         if let Some(v) = self.views.remove(&id) {
+            self.gone.insert(id);
             unsafe {
                 if let Some((c, _)) = v.ctrl {
                     let _ = c.Close();
@@ -1732,6 +1748,7 @@ impl App {
         if !self.hidden && self.settings.auto_update == Switch::On && self.ticks % 3600 == 60 && filtering::stale(&self.data_dir, &self.loaded_lists) {
             self.rebuild(true);
         }
+        self.video_tick();
         self.devtools_tick();
         self.sync_tick(self.ticks);
         self.update_tick(self.ticks);

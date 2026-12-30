@@ -137,10 +137,16 @@ impl Storage {
                         touched.insert(url?);
                     }
                     removed += tx.execute("DELETE FROM visits WHERE time BETWEEN ?1 AND ?2 AND (remote = 1 OR ?3)", params![g.from, g.to, own])?;
+                    if own {
+                        tx.execute("DELETE FROM video WHERE at BETWEEN ?1 AND ?2", params![g.from, g.to])?;
+                    }
                 } else {
                     for url in addresses.get(&g.u).into_iter().flatten() {
                         removed += tx.execute("DELETE FROM visits WHERE url = ?1 AND time BETWEEN ?2 AND ?3 AND (remote = 1 OR ?4)", params![url, g.from, g.to, own])?;
                         touched.insert(url.clone());
+                        if own {
+                            self.forget_video(url)?;
+                        }
                     }
                 }
                 self.keep_gone(g)?;
