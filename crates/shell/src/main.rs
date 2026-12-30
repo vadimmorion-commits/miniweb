@@ -301,7 +301,8 @@ unsafe fn hand_over(class: &HSTRING, url: Option<&str>) {
             let mut pid = 0;
             GetWindowThreadProcessId(other, Some(&mut pid));
             let _ = AllowSetForegroundWindow(pid);
-            SendMessageW(other, WM_COPYDATA, None, Some(LPARAM(&data as *const _ as isize)));
+            // Зависший браузер не должен копить запуски, которые вечно ждут его ответа.
+            SendMessageTimeoutW(other, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 10_000, None);
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(100));

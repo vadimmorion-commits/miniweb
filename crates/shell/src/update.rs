@@ -4,6 +4,7 @@ use crate::panel::PanelKind;
 use miniweb_core::settings::Switch;
 use miniweb_core::update::{self as core, Release};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use windows::core::{w, HSTRING};
@@ -115,10 +116,14 @@ fn apply(release: &Release, exe: &Path) -> Result<(), String> {
     core::verify(release, &data, &sha256(&data).unwrap_or_default()).map_err(str::to_string)?;
     let fail = |e: std::io::Error| format!("не удалось заменить файл программы: {e}");
     let new = exe.with_extension("new.exe");
-    std::fs::write(&new, &data).map_err(fail)?;
     let aside = old(exe);
-    let _ = std::fs::remove_file(&aside);
-    std::fs::rename(exe, &aside)
+    // Сначала целиком на диск: после обрыва питания на месте программы не должно оказаться пустого файла.
+    std::fs::File::create(&new)
+        .and_then(|mut file| file.write_all(&data).and_then(|()| file.sync_all()))
+        .and_then(|()| {
+            let _ = std::fs::remove_file(&aside);
+            std::fs::rename(exe, &aside)
+        })
         .and_then(|()| {
             std::fs::rename(&new, exe).inspect_err(|_| {
                 let _ = std::fs::rename(&aside, exe);
@@ -191,7 +196,7 @@ impl App {
             }
             "appRestart" => {
                 let Some(exe) = self.update.ready.clone() else { return };
-                if self.running.is_empty() {
+                if !self.downloading() {
                     crate::restart(exe);
                 } else {
                     self.update.status = "Дождитесь конца загрузок, потом перезапустите".into();
