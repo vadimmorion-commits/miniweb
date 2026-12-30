@@ -502,8 +502,9 @@ impl App {
             "clearData" if from == From::Side => self.clear_site_data(),
             "journal" if from == From::Side && !self.hidden => {
                 let file = HSTRING::from(crate::journal::path(&self.data_dir).as_os_str());
+                let notepad = HSTRING::from(crate::install::system_dir().join("notepad.exe").as_os_str());
                 unsafe {
-                    ShellExecuteW(None, w!("open"), w!("notepad.exe"), &HSTRING::from(format!("\"{file}\"")), None, SW_SHOWNORMAL);
+                    ShellExecuteW(None, w!("open"), &notepad, &HSTRING::from(format!("\"{file}\"")), None, SW_SHOWNORMAL);
                 }
             }
             "bkSave" | "bkLoad" if from == From::Side => self.backup_command(word("cmd"), v),
