@@ -440,12 +440,7 @@ impl App {
                 "rename" => self.rename_group(id, word("name")),
                 "remove" => self.remove_group(id, v["into"].as_u64().map(|g| g as u32)),
                 "menu" => self.group_menu(id, from),
-                // Перед набором имени клавиатуру забирает интерфейс.
-                "edit" if from == From::Strip => {
-                    if let Some(ui) = self.ui.clone() {
-                        self.take_focus(&ui);
-                    }
-                }
+                "ask" => self.ask_group_name(id, from),
                 _ => {}
             },
             "tabAction" => self.tab_action(id, word("action")),

@@ -3,6 +3,7 @@
   import { host, send } from './host'
   import Dial from './Dial.svelte'
   import Groups from './Groups.svelte'
+  import GroupName from './GroupName.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean }
   type State = {
@@ -345,6 +346,9 @@
 
 {#snippet toolbar()}
 <div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView}>
+  <!-- Кнопки групп — в самом начале: тогда их место не зависит от того, что правее. -->
+  {#if s.tabsAt === 'hidden'}<Groups groups={s.groups} current={s.group} />{/if}
+  <GroupName groups={s.groups} />
   {#each tools as [id, shown] (id)}
     <div class="item" class:wide={id === 'address'} class:hidden={!shown}>
       {@render tool(id)}
@@ -358,7 +362,6 @@
     </div>
   {/each}
   {#if s.tabsAt === 'hidden'}
-    <Groups groups={s.groups} current={s.group} />
     <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
     {@render newTabs()}
   {/if}

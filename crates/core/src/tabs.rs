@@ -7,7 +7,7 @@ pub type TabId = u32;
 pub type GroupId = u32;
 
 const CLOSED_LIMIT: usize = 25;
-/// Столько групп вмещают Ctrl+Shift+1..9.
+/// Столько групп вмещают Ctrl+1..9.
 pub const GROUP_LIMIT: usize = 9;
 const NAME_LIMIT: usize = 30;
 
@@ -213,7 +213,7 @@ impl Tabs {
             return None;
         }
         let id = self.groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
-        let name = (1..).map(|n| format!("Группа {n}")).find(|name| !self.groups.iter().any(|g| &g.name == name))?;
+        let name = (self.groups.len() + 1..).map(|n| format!("Группа {n}")).find(|name| !self.groups.iter().any(|g| &g.name == name))?;
         self.groups.push(Group { id, name, active: 0 });
         Some(id)
     }
@@ -282,6 +282,12 @@ impl Tabs {
             }
         }
         self.groups.retain(|g| g.id != group);
+        // Обычное имя следует за номером на кнопке: после удаления первой «Группа 2» стала бы кнопкой «1».
+        for (at, g) in self.groups.iter_mut().enumerate() {
+            if g.name.strip_prefix("Группа ").is_some_and(|n| n.parse::<usize>().is_ok()) {
+                g.name = format!("Группа {}", at + 1);
+            }
+        }
         true
     }
 

@@ -3,7 +3,6 @@ use crate::app::{App, Command, From};
 use miniweb_core::address::host_of;
 use miniweb_core::tabs::{GroupId, TabId, GROUP_LIMIT};
 use serde_json::json;
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -59,21 +58,23 @@ impl App {
             self.popup(menu)
         };
         match chosen {
-            1 => {
-                let message = json!({ "renameGroup": group });
-                if from == From::Side {
-                    self.post_side_message(message);
-                } else if let Some(ui) = self.ui.clone() {
-                    self.take_focus(&ui);
-                    if let Ok(core) = unsafe { ui.CoreWebView2() } {
-                        let core: ICoreWebView2 = core;
-                        let _ = unsafe { core.PostWebMessageAsJson(&HSTRING::from(message.to_string())) };
-                    }
-                }
-            }
+            1 => self.ask_group_name(group, from),
             2 => self.remove_group(group, None),
             n if n > TO_GROUP => self.remove_group(group, Some((n - TO_GROUP) as GroupId)),
             _ => {}
+        }
+    }
+
+    /// Показать поле имени там, откуда просили; перед набором клавиатуру забирает интерфейс.
+    pub(crate) fn ask_group_name(&mut self, group: GroupId, from: From) {
+        let message = json!({ "renameGroup": group });
+        if from == From::Side {
+            self.post_side_message(message);
+        } else if let Some(ui) = self.ui.clone() {
+            self.take_focus(&ui);
+            if let Ok(core) = unsafe { ui.CoreWebView2() } {
+                let _ = unsafe { core.PostWebMessageAsJson(&HSTRING::from(message.to_string())) };
+            }
         }
     }
 

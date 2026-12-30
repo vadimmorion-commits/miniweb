@@ -1,5 +1,6 @@
 //! Настройка одной страницы: события WebView2, перехват запросов, горячие клавиши.
-use crate::app::{Command, Msg, PageEvent};
+use crate::app::{Msg, PageEvent};
+use miniweb_core::keys::shortcut;
 use crate::post;
 use crate::filtering::Filtering;
 use miniweb_core::address::host_of;
@@ -129,46 +130,6 @@ pub unsafe fn text(f: impl FnOnce(*mut PWSTR) -> Result<()>) -> String {
 
 fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0 as i32) < 0 }
-}
-
-/// `in_ui`: фокус на нашей панели, где встроенные клавиши страницы выключены.
-fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Option<Command> {
-    use Command::*;
-    let vk = VIRTUAL_KEY(vk);
-    if alt {
-        return (!ctrl && vk == VK_D).then_some(FocusAddress);
-    }
-    if !ctrl {
-        return match vk {
-            VK_F6 => Some(FocusAddress),
-            VK_F5 if in_ui => Some(Reload),
-            _ => None,
-        };
-    }
-    Some(match vk {
-        VK_N if shift => NewPrivate,
-        VK_T if shift => Reopen,
-        VK_T => New,
-        VK_A if shift => TabList,
-        VK_E if shift => Overview,
-        VK_W | VK_F4 => CloseActive,
-        VK_TAB => Step(if shift { -1 } else { 1 }),
-        VK_NEXT => Step(1),
-        VK_PRIOR => Step(-1),
-        VK_L if shift => Fill,
-        VK_L => FocusAddress,
-        VK_K => Search,
-        VK_D => Bookmark,
-        VK_O if shift => Bookmarks,
-        VK_H => History,
-        VK_J => Downloads,
-        VK_OEM_COMMA => Settings,
-        _ if shift && (0x31..=0x39).contains(&vk.0) => Group((vk.0 - 0x31) as usize),
-        VK_R if in_ui => Reload,
-        VK_P if in_ui => Print,
-        _ if (0x31..=0x39).contains(&vk.0) => Nth((vk.0 - 0x31) as usize),
-        _ => return None,
-    })
 }
 
 pub unsafe fn hotkeys(ctrl: &ICoreWebView2Controller, in_ui: bool) -> Result<()> {
@@ -562,6 +523,10 @@ pub unsafe fn wire(
                 }
                 let op = args.DownloadOperation()?;
                 send(PageEvent::Download(true));
+                // Окошко загрузок WebView2 у скрытого окна проверок становится активным и отнимает клавиатуру.
+                if shared.hidden.get() {
+                    args.SetHandled(true)?;
+                }
                 // Из приватной вкладки в наш список не пишем: файл в папке, ход виден в окошке WebView2.
                 if !shared.private.get() {
                     post(Msg::DownloadStarted(op.clone()));

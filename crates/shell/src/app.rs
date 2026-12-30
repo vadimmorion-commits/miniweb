@@ -10,6 +10,7 @@ use crate::secrets::Secrets;
 use crate::view::Look;
 use base64::Engine as _;
 use miniweb_core::address::{self, host_of};
+pub use miniweb_core::keys::Command;
 use miniweb_core::blocker::Level;
 use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::look;
@@ -44,47 +45,6 @@ const DEFAULT_TOP: f64 = 72.0;
 const SETTLE: Duration = Duration::from_secs(3);
 
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI";
-
-#[derive(Debug, Clone, Copy)]
-pub enum Command {
-    New,
-    NewPrivate,
-    CloseActive,
-    Reopen,
-    Step(isize),
-    Nth(usize),
-    FocusAddress,
-    Reload,
-    Print,
-    Downloads,
-    Settings,
-    TabList,
-    /// Вкладки плитками.
-    Overview,
-    Fill,
-    Search,
-    Bookmark,
-    Bookmarks,
-    History,
-    Passwords,
-    /// В быстрый доступ или обратно.
-    Pin,
-    /// Группа по порядку, с нуля.
-    Group(usize),
-    NewGroup,
-}
-
-impl Command {
-    /// Команда выключенного модуля не выполняется и не находится поиском.
-    pub fn module(self) -> Option<Module> {
-        match self {
-            Command::Fill | Command::Passwords => Some(Module::Passwords),
-            Command::History => Some(Module::History),
-            Command::Downloads => Some(Module::Downloads),
-            _ => None,
-        }
-    }
-}
 
 /// Кто прислал сообщение интерфейса.
 #[derive(Clone, Copy, PartialEq)]
@@ -1465,7 +1425,7 @@ impl App {
             Command::NewGroup => self.new_group(),
             Command::Nth(n) => {
                 let list: Vec<_> = self.tabs.visible().collect();
-                // Ctrl+9 всегда последняя.
+                // Alt+9 всегда последняя.
                 if let Some(t) = if n == 8 { list.last() } else { list.get(n) } {
                     let id = t.id;
                     self.activate(id);

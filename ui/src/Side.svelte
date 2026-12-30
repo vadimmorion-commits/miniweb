@@ -2,6 +2,7 @@
   import { host, send } from './host'
   import Library from './Library.svelte'
   import Groups from './Groups.svelte'
+  import GroupName from './GroupName.svelte'
   import Overview from './Overview.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
@@ -234,7 +235,7 @@
     <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} />
   {:else if s?.panel === 'tabs'}
     <h2>Вкладки</h2>
-    <div class="chips"><Groups groups={s.groups} current={s.group} /></div>
+    <div class="chips"><Groups groups={s.groups} current={s.group} /><GroupName groups={s.groups} /></div>
     <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
     <ul>
       {#each found as t, i (t.id)}

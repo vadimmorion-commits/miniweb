@@ -1,6 +1,7 @@
 <script lang="ts">
   import { send } from './host'
   import Groups from './Groups.svelte'
+  import GroupName from './GroupName.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; private: boolean }
   let { tabs, active, groups, group, icons }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string> } = $props()
@@ -53,6 +54,7 @@
 <header>
   <input id="overview-search" placeholder="Поиск по названию и адресу" spellcheck="false" bind:value={query} oninput={() => (picked = query ? 0 : -1)} onkeydown={key} use:focus />
   <Groups {groups} current={group} />
+  <GroupName {groups} />
   <button id="overview-new" title="Новая вкладка (Ctrl+T)" onclick={() => open('new')}>+ Вкладка</button>
   <button id="overview-private" title="Приватная вкладка (Ctrl+Shift+N)" onclick={() => open('newPrivate')}>🕶 Приватная</button>
   <button id="overview-close" title="Закрыть обзор (Esc)" onclick={() => send('panel')}>✕ Закрыть</button>

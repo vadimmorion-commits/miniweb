@@ -173,7 +173,7 @@ const watcher = spawn('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 
 await new Promise((ready) => watcher.stdout.on('data', (out) => {
   if (String(out).includes('ready')) ready()
   if (String(out).includes('stolen')) {
-    console.log('НЕТ  окно проверок стало активным; проверки остановлены')
+    console.log('НЕТ  окно проверок стало активным; проверки остановлены:', String(out).trim())
     execFileSync('taskkill', ['/F', '/T', '/PID', String(proc.pid)], { stdio: 'ignore' })
     process.exit(1)
   }
@@ -1393,9 +1393,13 @@ try {
   const groupDir = `--data-dir=${join(data, 'groups')}`
   await start(groupDir)
   await ready(join(data, 'groups'))
-  const chips = () => inUi(`[...document.querySelectorAll('.groups .pick')].map(b => b.textContent).join()`)
-  const current = () => inUi(`document.querySelector('.groups .chip.current')?.textContent.replace('▾', '').trim()`)
-  const chip = (name) => inUi(`[...document.querySelectorAll('.groups .pick')].find(b => b.textContent === ${JSON.stringify(name)}).click()`)
+  // На кнопках только номера; имя — в подсказке перед скобкой.
+  const nameOf = "b.title.split(' (Ctrl')[0]"
+  const chips = () => inUi(`[...document.querySelectorAll('.groups .pick')].map(b => ${nameOf}).join()`)
+  const current = () => inUi(`[...document.querySelectorAll('.groups .pick.current')].map(b => ${nameOf})[0]`)
+  const chip = (name) => inUi(`[...document.querySelectorAll('.groups .pick')].find(b => ${nameOf} === ${JSON.stringify(name)}).click()`)
+  const places = () => inUi(`JSON.stringify([...document.querySelectorAll('.groups .chip')].map(e => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height] }))`)
+  const widths = () => inUi(`[...new Set([...document.querySelectorAll('.tabs .tab')].map(e => e.getBoundingClientRect().width))].join()`)
   const group = (action, id, more = {}) => send('group', { action, id, ...more })
   const fillIn = (path, id, property, text) =>
     until(async () => (await evaluate(await site(path), `(() => { const e = document.getElementById('${id}'); if (document.readyState !== 'complete' || !e) return ''; return e.${property} = '${text}' })()`)) === text)
@@ -1410,6 +1414,14 @@ try {
   await until(async () => (await titles()) === 'A,Form,B')
   await inUi(`document.querySelector('.tabs .groups .add').click()`)
   check('новая группа открывается пустой', await until(async () => (await current()) === 'Группа 2' && (await titles()) === 'Новая вкладка'), `${await chips()} ${await titles()}`)
+  check('на кнопках групп только номера', (await inUi(`[...document.querySelectorAll('.groups .pick')].map(b => b.textContent).join()`)) === '1,2')
+  const [placed, broad] = [await places(), await widths()]
+  await chip('Группа 1')
+  await until(async () => (await current()) === 'Группа 1')
+  check('переключение групп не двигает их кнопки', (await places()) === placed, `${placed} / ${await places()}`)
+  check('и не меняет ширину вкладок', (await widths()) === broad && !broad.includes(','), `${broad} / ${await widths()}`)
+  await chip('Группа 2')
+  await until(async () => (await current()) === 'Группа 2')
   check('чужие страницы выгружены, с набранным — осталась', await until(async () => !(await site('/a')) && !(await site('/b')) && !!(await site('/form'))), (await targets()).map((t) => t.url.slice(0, 60)).join(' '))
   check('оставшаяся без звука', await until(async () => (await evaluate(await site('/form'), 'window.__muted')) === true))
   check('чужих названий и адресов на панели нет', await inUi(`![document.body.innerText, document.querySelector('form input').value, ...[...document.querySelectorAll('[title]')].map(e => e.title)].some(t => /Form|[0-9][/](a|b)$|^(A|B)$/.test(t.trim()))`))
@@ -1420,13 +1432,13 @@ try {
   check('в поиске по вкладкам только своя группа', !(await inSide(`[...document.querySelectorAll('li')].some(li => li.textContent.includes('Вкладка') && li.textContent.includes('/b'))`)))
   await send('panel')
   await send('panel', { kind: 'tabs' })
-  check('в списке вкладок только своя группа и метки групп', await until(() => inSide(`[...document.querySelectorAll('li.tab')].map(li => li.textContent.replace('×', '').trim()).join() === 'Iconic' && [...document.querySelectorAll('.groups .pick')].map(b => b.textContent).join() === 'Группа 1,Группа 2'`)))
+  check('в списке вкладок только своя группа и метки групп', await until(() => inSide(`[...document.querySelectorAll('li.tab')].map(li => li.textContent.replace('×', '').trim()).join() === 'Iconic' && [...document.querySelectorAll('.groups .pick')].map(b => b.textContent).join() === '1,2'`)))
   await send('panel')
   await group('rename', 2, { name: '  Кино  ' })
   check('группа переименовывается', await until(async () => (await chips()) === 'Группа 1,Кино'), await chips())
   await inUi(`document.querySelectorAll('.groups .pick')[1].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
-  check('двойной щелчок по метке открывает поле имени', await until(() => inUi(`document.querySelector('.groups input')?.value === 'Кино'`)))
-  await inUi(`(() => { const e = document.querySelector('.groups input'); e.value = 'Отдых'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })()`)
+  check('двойной щелчок по кнопке открывает поле имени', await until(() => inUi(`document.querySelector('.group-name input')?.value === 'Кино'`)))
+  await inUi(`(() => { const e = document.querySelector('.group-name input'); e.value = 'Отдых'; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })()`)
   check('и имя с клавиатуры принимается', await until(async () => (await chips()) === 'Группа 1,Отдых'), await chips())
   await chip('Группа 1')
   check('щелчок по метке возвращает вкладки и активную', await until(async () => (await titles()) === 'A,Form,B' && (await activeTitle()) === 'B'), `${await titles()} ${await activeTitle()}`)
@@ -1467,7 +1479,7 @@ try {
   }
   await send('set', { key: 'tabs', value: 'left' })
   await send('set', { key: 'tabs_width', value: '44' })
-  check('в колонке значков у меток номера', await until(async () => (await chips()) === '1,2'), await chips())
+  check('в колонке значков кнопки групп столбиком', await until(() => inUi(`(() => { const [a, b] = [...document.querySelectorAll('.groups .pick')].map(e => e.getBoundingClientRect()); return a.x === b.x && b.y > a.y && a.width === 24 })()`)))
   await send('set', { key: 'tabs', value: 'top' })
 
   await quit()
@@ -1486,7 +1498,13 @@ try {
   await until(async () => !!(await site('/normal-mark')))
   await group('remove', 2)
   check('удаление с закрытием: страницы и вкладки пропали', await until(async () => (await chips()) === 'Группа 1' && !(await site('/normal-mark'))), await chips())
-  await group('remove', 1)
+  for (let i = 0; i < 9; i++) await group('add', 0)
+  check('групп не больше девяти', await until(async () => (await chips()).split(',').length === 9 && !(await inUi(`!!document.querySelector('.groups .add')`))), await chips())
+  await group('remove', 1, { into: 2 })
+  check('после удаления обычные имена идут по номерам кнопок', await until(async () => (await chips()) === Array.from({ length: 8 }, (_, i) => `Группа ${i + 1}`).join()), await chips())
+  for (let i = 0; i < 7; i++) await group('remove', await inUi(`+document.querySelectorAll('.groups .pick')[1].dataset.group`), { into: await inUi(`+document.querySelector('.groups .pick').dataset.group`) })
+  await until(async () => (await chips()).split(',').length === 1)
+  await group('remove', await inUi(`+document.querySelector('.groups .pick').dataset.group`))
   await sleep(300)
   check('последнюю группу удалить нельзя', (await chips()) === 'Группа 1')
   await quit()

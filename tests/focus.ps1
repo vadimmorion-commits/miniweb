@@ -17,6 +17,6 @@ while ($true) {
         $process = Get-CimInstance Win32_Process -Filter "ProcessId=$p"
         $seen[$p] = [bool]($process.CommandLine -like "*$DataDir*")
     }
-    if ($seen[$p]) { "stolen $p"; break }
+    if ($seen[$p]) { "stolen $p $((Get-CimInstance Win32_Process -Filter "ProcessId=$p").Name)"; break }
     Start-Sleep -Milliseconds 30
 }
