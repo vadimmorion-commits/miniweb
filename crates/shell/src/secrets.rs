@@ -608,7 +608,10 @@ impl App {
     fn export_passwords(&mut self) {
         let logins = self.secrets.logins.clone();
         let list: Vec<_> = logins.iter().filter_map(|l| Some((l.origin.clone(), l.username.clone(), self.password(l.id)?))).collect();
-        let done = self.export("miniweb-passwords", "csv", &export_csv(&list));
+        let done = match self.export("miniweb-passwords", "csv", &export_csv(&list)) {
+            Ok(done) => done,
+            Err(why) => return self.secrets.status = why,
+        };
         let lost = logins.len() - list.len();
         let lost = if lost > 0 { format!(" Не расшифрованы: {lost}.") } else { String::new() };
         self.secrets.status = format!("{done}. Записей: {}.{lost} Пароли в файле открытым текстом — после переноса удалите его.", list.len());

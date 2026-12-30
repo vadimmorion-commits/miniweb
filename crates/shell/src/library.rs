@@ -73,22 +73,26 @@ fn download_state(op: &ICoreWebView2DownloadOperation) -> (String, i64, &'static
 
 impl App {
     /// Пишет выгрузку в папку загрузок, не затирая прежние. Возвращает, что сказать человеку.
-    pub(crate) fn export(&self, name: &str, kind: &str, content: &str) -> String {
+    pub(crate) fn export(&self, name: &str, kind: &str, content: &str) -> std::result::Result<String, String> {
         let folder = self.download_dir().map(PathBuf::from);
         // Скрытое окно проверок чужие папки не трогает.
         let folder = if self.hidden { Some(self.data_dir.clone()) } else { folder };
-        let written = folder.and_then(|folder| {
+        let created = folder.and_then(|folder| {
             (1..100).find_map(|n| {
                 let number = if n == 1 { String::new() } else { format!(" ({n})") };
                 let path = folder.join(format!("{name}{number}.{kind}"));
-                let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?;
-                file.write_all(content.as_bytes()).ok()?;
-                Some(path)
+                Some((std::fs::OpenOptions::new().write(true).create_new(true).open(&path).ok()?, path))
             })
         });
-        match written {
-            Some(path) => format!("Сохранено: {}", path.display()),
-            None => "Не удалось записать файл".to_string(),
+        let Some((mut file, path)) = created else { return Err("Не удалось записать файл".into()) };
+        match file.write_all(content.as_bytes()).and_then(|()| file.sync_all()) {
+            Ok(()) => Ok(format!("Сохранено: {}", path.display())),
+            // Обрывок выглядел бы как готовая копия.
+            Err(why) => {
+                drop(file);
+                let _ = std::fs::remove_file(&path);
+                Err(format!("Не удалось записать файл: {why}"))
+            }
         }
     }
 
@@ -362,7 +366,7 @@ impl App {
             "libExport" => {
                 let list = self.storage.bookmarks().unwrap_or_default();
                 let html = bookmarks::export(list.iter().map(|b| (b.url.as_str(), b.title.as_str(), b.folder.as_str(), b.tags.as_str())));
-                let status = self.export("miniweb-bookmarks", "html", &html);
+                let status = self.export("miniweb-bookmarks", "html", &html).unwrap_or_else(|why| why);
                 self.send_bookmarks(Some(status));
             }
             "libImport" => {

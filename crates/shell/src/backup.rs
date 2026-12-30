@@ -71,7 +71,8 @@ impl App {
             "bkSave" if password.chars().count() < MIN_PASSWORD => self.backup_status = format!("Пароль копии — не меньше {MIN_PASSWORD} знаков"),
             "bkSave" => {
                 // Пароли уходят из программы: как и при выгрузке, сначала спрашиваем хозяина.
-                let logins = &self.secrets.logins;
+                // Есть ли они, говорит база: список в памяти пуст и тогда, когда при запуске не прочитался.
+                let Ok(logins) = self.storage.logins() else { return self.backup_status = "Не удалось прочитать свои данные".into() };
                 if logins.is_empty() || !self.settings.enabled(Module::Passwords) {
                     self.backup_save(password);
                 } else {
@@ -105,7 +106,13 @@ impl App {
         let passwords = contents.data.keys().filter(|k| k.starts_with("p\t")).count() + contents.locked.len();
         let bookmarks = contents.data.keys().filter(|k| k.starts_with("b\t")).count();
         let Some(file) = close(password, &contents) else { return self.backup_status = "Не удалось зашифровать копию".into() };
-        let done = self.export("miniweb-copy", "mwb", &file);
+        let done = match self.export("miniweb-copy", "mwb", &file) {
+            Ok(done) => done,
+            Err(why) => {
+                self.backup_status = format!("Копия не сохранена. {why}");
+                return self.backup_back();
+            }
+        };
         let mut status = format!("{done}. Избранное: {bookmarks}, паролей: {passwords}.");
         if lost > 0 {
             status += &format!(" Не расшифрованы: {lost}.");
