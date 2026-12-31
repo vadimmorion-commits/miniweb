@@ -39,6 +39,7 @@
     touch: boolean
     panelWide: boolean
     tabsCompact: boolean
+    parked?: boolean
     sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
@@ -257,14 +258,21 @@
   }
 
   // Панель спрятана, но ещё не закрыта: проверки считают её закрытой.
-  $effect(() => void document.documentElement.toggleAttribute('data-parked', !!s && !s.panel))
+  $effect(() => void document.documentElement.toggleAttribute('data-parked', !!s?.parked))
   // Спрятали: в следующий раз всё с чистого листа, пароли в полях не держим.
   $effect(() => {
-    if (!s || s.panel) return
+    if (!s?.parked) return
     query = master = repeat = copy = again = differ = wanted = ''
     picked = doomed = 0
     shown = typed = null
     entry = { url: '', username: '', password: '' }
+  })
+  // Список не создаётся заново, поэтому курсор в поиск возвращаем сами.
+  let wasParked = false
+  $effect(() => {
+    const parked = !!s?.parked
+    if (wasParked && !parked) document.getElementById('search')?.focus()
+    wasParked = parked
   })
 </script>
 

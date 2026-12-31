@@ -438,6 +438,7 @@ try {
   // Видео на весь экран: панели уходят, страница занимает монитор.
   await send('set', { key: 'tabs', value: 'top' })
   await send('activate', { id: 2 })
+  await sleep(700) // ряд вкладок вернулся не сразу
   const [bw, bh] = await until(async () => (await uiHeight()) <= 80 && (await size()))
   const monitor = async () => String(await evaluate(await site('/b'), '[screen.width, screen.height]'))
   // Без фокуса WebView2 не даёт странице весь экран (а фокус скрытое окно не берёт), поэтому просьбу изображаем.

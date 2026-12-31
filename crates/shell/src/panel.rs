@@ -6,7 +6,7 @@ use crate::post;
 use miniweb_core::address::host_of;
 use miniweb_core::blocker::{Level, Rules, LISTS, RULES_LIMIT};
 use miniweb_core::policy::site_key;
-use miniweb_core::settings::{Module, Switch, MODULES, Wide};
+use miniweb_core::settings::{Module, Switch, TabsAt, MODULES, Wide};
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -102,6 +102,9 @@ impl App {
             return;
         }
         self.panel = Some(kind);
+        unsafe {
+            let _ = KillTimer(Some(self.main), crate::SIDE_TIMER);
+        }
         if self.side.is_none() {
             self.create_side();
             return;
@@ -118,8 +121,11 @@ impl App {
         self.index = None;
         self.past = None;
         self.layout();
-        unsafe {
-            SetTimer(Some(self.main), crate::SIDE_TIMER, SIDE_KEPT_MS, None);
+        // Пока вкладки скрытые, список — главный способ их видеть: держим всегда.
+        if self.settings.tabs != TabsAt::Hidden {
+            unsafe {
+                SetTimer(Some(self.main), crate::SIDE_TIMER, SIDE_KEPT_MS, None);
+            }
         }
     }
 
@@ -199,20 +205,13 @@ impl App {
 
     pub(crate) fn layout_side(&self, shown: bool) {
         let Some(side) = &self.side else { return };
-        if self.panel.is_none() {
-            unsafe {
-                let _ = ShowWindow(side.host, SW_HIDE);
-                if let Some(c) = &side.ctrl {
-                    let _ = c.SetIsVisible(false);
-                }
-            }
-            return;
-        }
+        // Спрятанный список остаётся нарисованным, но за краем окна: вернуть его — один сдвиг без перерисовки.
+        let kind = self.panel.unwrap_or(PanelKind::Tabs);
         let (all, page) = self.areas();
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
         let below = (page.bottom - page.top).max(0);
         // Список вкладок слева, поиск посередине, остальное справа.
-        let (width, height) = match self.panel {
+        let (width, height) = match Some(kind) {
             Some(PanelKind::Tabs) if self.settings.tabs_compact == Wide::On => (TABS_COMPACT, below),
             Some(PanelKind::Tabs) => (TABS_WIDTH, below),
             // Обзор плитками и справка — на всю страницу.
@@ -221,14 +220,15 @@ impl App {
             _ => (self.side_width(), below),
         };
         // В узком окне любая панель — на всю ширину.
-        let width = if self.narrow && self.panel != Some(PanelKind::Search) { all.right } else { width };
+        let width = if self.narrow && Some(kind) != Some(PanelKind::Search) { all.right } else { width };
         let width = (width * dpi / 96).min(all.right);
-        let x = match self.panel {
+        let x = match Some(kind) {
             Some(PanelKind::Tabs | PanelKind::Overview | PanelKind::Help) => 0,
             Some(PanelKind::Search) => (all.right - width) / 2,
             _ if self.narrow => 0,
             _ => all.right - width,
         };
+        let x = if self.panel.is_none() { -width } else { x };
         unsafe {
             if shown {
                 let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -268,6 +268,11 @@ impl App {
             .enumerate()
             .map(|(i, l)| json!({ "id": l.id, "title": l.title, "on": self.settings.lists[i] == Switch::On, "date": filtering::updated_at(&self.data_dir, i) }))
             .collect();
+        // Спрятанному списку шлём всё как открытому: он остаётся нарисованным и свежим.
+        if self.panel.is_none() {
+            state["panel"] = json!("tabs");
+            state["parked"] = json!(true);
+        }
         state["level"] = json!(self.settings.level.name());
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
@@ -398,6 +403,12 @@ impl App {
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
                     "video_resume" => self.video_switched(),
+                    // Ряд вкладок вернулся: спрятанный список больше не нужен.
+                    "tabs" if self.panel.is_none() && self.side.is_some() => {
+                        self.destroy_side();
+                        self.apply_frame();
+                        self.layout();
+                    }
                     "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" | "tabs_compact" => {
                         self.apply_frame();
                         self.layout();

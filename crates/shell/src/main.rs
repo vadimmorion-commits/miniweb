@@ -226,7 +226,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         },
         WM_MOUSEMOVE if ((l.0 & 0xffff) as i16 as i32) < HOVER.get() && !HOVERING.get() => {
             HOVERING.set(true);
-            SetTimer(Some(hwnd), EDGE_TIMER, 250, None);
+            SetTimer(Some(hwnd), EDGE_TIMER, 150, None);
         }
         WM_SETTINGCHANGE => {
             post(Msg::SystemTheme);
