@@ -6,7 +6,7 @@ use crate::post;
 use miniweb_core::address::host_of;
 use miniweb_core::blocker::{Level, Rules, LISTS, RULES_LIMIT};
 use miniweb_core::policy::site_key;
-use miniweb_core::settings::{Module, Switch, MODULES};
+use miniweb_core::settings::{Module, Switch, MODULES, Wide};
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -19,6 +19,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
 const SIDE_WIDTH: i32 = 264;
+/// Расширенная — в полтора раза, но не больше шести десятых окна.
+const SIDE_WIDE: i32 = SIDE_WIDTH * 3 / 2;
 const TABS_WIDTH: i32 = 300;
 const SEARCH_WIDTH: i32 = 620;
 const SEARCH_HEIGHT: i32 = 440;
@@ -157,6 +159,16 @@ impl App {
         }
     }
 
+    /// Ширина панели справа, в точках без учёта масштаба.
+    pub(crate) fn side_width(&self) -> i32 {
+        if self.settings.panel_wide == Wide::Off {
+            return SIDE_WIDTH;
+        }
+        let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
+        let window = self.room().0.right * 96 / dpi;
+        SIDE_WIDE.min((window * 6 / 10).max(SIDE_WIDTH))
+    }
+
     pub(crate) fn layout_side(&self, shown: bool) {
         let Some(side) = &self.side else { return };
         let (all, page) = self.areas();
@@ -168,7 +180,7 @@ impl App {
             // Обзор плитками и справка — на всю страницу.
             Some(PanelKind::Overview | PanelKind::Help) => (all.right, below),
             Some(PanelKind::Search) => (SEARCH_WIDTH, (SEARCH_HEIGHT * dpi / 96).min(below)),
-            _ => (SIDE_WIDTH, below),
+            _ => (self.side_width(), below),
         };
         // В узком окне любая панель — на всю ширину.
         let width = if self.narrow && self.panel != Some(PanelKind::Search) { all.right } else { width };
@@ -348,7 +360,7 @@ impl App {
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
                     "video_resume" => self.video_switched(),
-                    "frame" | "tabs" | "bar" | "narrow" | "touch" => {
+                    "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" => {
                         self.apply_frame();
                         self.layout();
                     }

@@ -8,6 +8,7 @@
   import Choice from './Choice.svelte'
   import Sound from './Sound.svelte'
   import Icon from './Icon.svelte'
+  import { look } from './look.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
@@ -36,6 +37,7 @@
     iconSet: string
     narrowMode: string
     touch: boolean
+    panelWide: boolean
     sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
@@ -238,6 +240,8 @@
   send('ready')
 
   const set = (key: string, value: string) => send('set', { key, value })
+  // Панели справа: у них кнопки «шире» и «закрыть» на одном месте.
+  const RIGHT = ['settings', 'blocker', 'passwords', 'bookmarks', 'history', 'downloads']
   const time = (ms: number) => new Date(ms).toLocaleTimeString('ru')
   const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('ru') : 'из программы')
 
@@ -255,6 +259,14 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
 
 <main class:ready={!!s} class:left={s?.panel === 'tabs'} class:palette={s?.panel === 'search'} class:overview={s?.panel === 'overview'} class:help={s?.panel === 'help'}>
+  {#if s && (RIGHT.includes(s.panel ?? '') || (look.narrow && s.panel === 'tabs'))}
+    <div class="panelbar">
+      {#if !look.narrow}
+        <button id="panel-wide" title={s.panelWide ? 'Вернуть обычную ширину панели' : 'Расширить панель в полтора раза'} aria-pressed={s.panelWide} onclick={() => set('panel_wide', s!.panelWide ? 'off' : 'on')}><Icon name={s.panelWide ? 'narrow' : 'widen'} /></button>
+      {/if}
+      <button id="panel-close" title="Закрыть панель (Esc)" onclick={() => send('panel')}><Icon name="close" /></button>
+    </div>
+  {/if}
   {#if s && (s.panel === 'search' || s.panel === 'bookmarks' || s.panel === 'history' || s.panel === 'downloads')}
     {#key s.panel}<Library panel={s.panel} />{/key}
   {:else if s?.panel === 'help'}
@@ -581,6 +593,19 @@
 </main>
 
 <style>
+  .panelbar {
+    position: fixed;
+    top: 6px;
+    right: 12px;
+    z-index: 2;
+    display: flex;
+    gap: 2px;
+    background: var(--surface);
+  }
+  .panelbar button {
+    min-width: 30px;
+    height: 30px;
+  }
   .chips :global(.groups) {
     flex-wrap: wrap;
   }

@@ -87,6 +87,9 @@ impl Narrow {
 // Крупные кнопки под палец (планшет).
 choice!(Touch { Off = "off", On = "on" });
 
+// Боковая панель в полтора раза шире: одна на все панели справа.
+choice!(Wide { Off = "off", On = "on" });
+
 // Через сколько минут усыплять вкладку. «auto» — как было всегда: сроки по объёму памяти компьютера.
 choice!(SleepAfter { Auto = "auto", M15 = "15", M30 = "30", M60 = "60", Never = "never" });
 
@@ -163,6 +166,7 @@ pub struct Settings {
     pub icon_set: IconSet,
     pub narrow: Narrow,
     pub touch: Touch,
+    pub panel_wide: Wide,
     /// Включённые модули, по порядку `MODULES`.
     pub modules: [Switch; MODULES.len()],
 }
@@ -171,7 +175,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch", "panel_wide"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -206,6 +210,7 @@ impl Settings {
             "speed" => put(&mut self.speed, Speed::parse(value)),
             "style" => put(&mut self.style, Style::parse(value)),
             "narrow" => put(&mut self.narrow, Narrow::parse(value)),
+            "panel_wide" => put(&mut self.panel_wide, Wide::parse(value)),
             "touch" => put(&mut self.touch, Touch::parse(value)),
             "icon_set" => put(&mut self.icon_set, IconSet::parse(value)),
             "sleep_after" => put(&mut self.sleep_after, SleepAfter::parse(value)),
@@ -220,7 +225,7 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("panel_wide", d.panel_wide.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()

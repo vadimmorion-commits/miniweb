@@ -2127,6 +2127,39 @@ try {
   check('расширили — снова обычный', await until(async () => !(await phone())), await sizes())
   await quit()
 
+  // Расширение панелей справа.
+  const wideDir = `--data-dir=${join(data, 'wide')}`
+  await start(wideDir)
+  await ready(join(data, 'wide'))
+  await send('navigate', { text: `${base}/a` })
+  await until(async () => (await activeTitle()) === 'A')
+  const paneWidth = () => inSide(`innerWidth`)
+  const pageWidth = () => inUi(`document.querySelector('.page').offsetWidth`)
+  const fullPage = await pageWidth()
+  await send('panel', { kind: 'settings' })
+  check('панель обычной ширины', await until(async () => (await paneWidth()) === 264 && (await pageWidth()) === fullPage - 264), `${await paneWidth()} ${await pageWidth()} ${fullPage}`)
+  const closeSpot = () => inSide(`JSON.stringify((b => [innerWidth - b.right, b.top])(document.getElementById('panel-close').getBoundingClientRect()))`)
+  const spotAt = await closeSpot()
+  await clickSide('#panel-wide')
+  check('расширенная в полтора раза, страница подвинулась', await until(async () => (await paneWidth()) === 396 && (await pageWidth()) === fullPage - 396), `${await paneWidth()} ${await pageWidth()}`)
+  for (const kind of ['history', 'downloads', 'bookmarks', 'blocker', 'passwords']) {
+    await send('panel', { kind })
+    check(`ширина та же и кнопки на месте: ${kind}`, await until(async () => (await paneWidth()) === 396 && (await closeSpot()) === spotAt), `${await paneWidth()} ${await closeSpot()} ${spotAt}`)
+  }
+  await quit()
+  await start(wideDir)
+  await send('panel', { kind: 'history' })
+  check('после перезапуска осталась широкой', await until(async () => (await paneWidth()) === 396))
+  execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'resize.ps1'), String(proc.pid), '660', '700'])
+  const capped = async () => { const w = await inUi(`innerWidth`), p = await paneWidth(); return w < 660 && p < 396 && Math.abs(p - w * 0.6) < 2 && Math.abs((await pageWidth()) + p - w) < 2 }
+  check('в небольшом окне панель не больше шести десятых', await until(capped), `${await inUi(`innerWidth`)} ${await paneWidth()} ${await pageWidth()}`)
+  execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'resize.ps1'), String(proc.pid), '1100', '700'])
+  await clickSide('#panel-wide')
+  check('и обратно обычная', await until(async () => (await paneWidth()) === 264), `${await paneWidth()}`)
+  await clickSide('#panel-close')
+  check('крестик закрывает панель', await until(async () => !(await side()) && (await pageWidth()) === Math.round(await inUi(`innerWidth`))))
+  await quit()
+
   // Кнопка «Картинка в картинке».
   await start(`--data-dir=${join(data, 'pip')}`)
   await ready(join(data, 'pip'))

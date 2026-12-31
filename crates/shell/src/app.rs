@@ -16,7 +16,7 @@ use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::look;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{BarAt, Effects, Touch, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
+use miniweb_core::settings::{BarAt, Effects, Touch, Wide, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{GroupId, TabId, Tabs, GROUP_LIMIT};
 use serde_json::{json, Value};
@@ -247,6 +247,8 @@ pub struct App {
     pub(crate) limits: Limits,
     /// Узкий вид: решается по ширине окна при каждой раскладке.
     pub(crate) narrow: bool,
+    /// Ширина панели справа при прошлой раскладке: у расширенной она зависит от окна.
+    side_was: i32,
     pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
@@ -325,6 +327,7 @@ impl App {
             ui: None,
             insets: None,
             narrow: false,
+            side_was: 0,
             settings,
             look,
             sync: Default::default(),
@@ -695,6 +698,11 @@ impl App {
                 self.narrow = narrow;
                 self.ui_changed = true;
             }
+        }
+        let side = self.side_width();
+        if shown && side != self.side_was {
+            self.side_was = side;
+            self.ui_changed = true;
         }
         let (all, rest) = self.areas();
         self.ui_whole = self.needs_whole_window();
@@ -1787,6 +1795,8 @@ impl App {
             "style": self.settings.style.name(),
             "iconSet": self.settings.icon_set.name(),
             "narrow": self.narrow,
+            "panelWidth": self.side_width(),
+            "panelWide": self.settings.panel_wide == Wide::On,
             "narrowMode": self.settings.narrow.name(),
             "touch": self.settings.touch == Touch::On,
             "frame": self.settings.frame.name(),

@@ -44,6 +44,7 @@
     pip?: boolean
     narrow?: boolean
     touch?: boolean
+    panelWidth?: number
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
@@ -125,7 +126,7 @@
 
   function pull(e: PointerEvent) {
     if (dragged === null) return
-    const side = s.panel && !over.includes(s.panel) ? 264 : 0
+    const side = s.panel && !over.includes(s.panel) ? (s.panelWidth ?? 264) : 0
     dragged = fit(s.tabsAt === 'left' ? e.clientX : innerWidth - e.clientX - side)
   }
 
@@ -504,7 +505,7 @@
     {/if}
   </div>
   {#if !narrow && s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
-  {#if !narrow && s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
+  {#if !narrow && s.panel && !over.includes(s.panel)}<div class="side" style:width={`${s.panelWidth ?? 264}px`}></div>{/if}
 </div>
 
 {#if narrow}{@render phoneBar()}{:else if s.bar === 'bottom'}{@render toolbar()}{/if}
