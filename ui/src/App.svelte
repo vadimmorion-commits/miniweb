@@ -805,6 +805,10 @@
     padding: 0 0 0 6px;
     background: var(--surface);
   }
+  /* Свободное место достаётся адресу; за что тащить окно, остаётся узкая полоса. */
+  .bar .drag {
+    flex: 0 0 40px;
+  }
   .bar button {
     min-width: 30px;
     height: 30px;
