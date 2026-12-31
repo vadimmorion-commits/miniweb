@@ -38,6 +38,7 @@
     narrowMode: string
     touch: boolean
     panelWide: boolean
+    tabsCompact: boolean
     sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
@@ -254,6 +255,17 @@
     send('rules', { text: typed ?? s?.rules ?? '' })
     typed = null
   }
+
+  // Панель спрятана, но ещё не закрыта: проверки считают её закрытой.
+  $effect(() => void document.documentElement.toggleAttribute('data-parked', !!s && !s.panel))
+  // Спрятали: в следующий раз всё с чистого листа, пароли в полях не держим.
+  $effect(() => {
+    if (!s || s.panel) return
+    query = master = repeat = copy = again = differ = wanted = ''
+    picked = doomed = 0
+    shown = typed = null
+    entry = { url: '', username: '', password: '' }
+  })
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && send('panel')} />
@@ -273,8 +285,23 @@
     {#if s.help}<Help sections={s.help} />{/if}
   {:else if s?.panel === 'overview'}
     <Overview tabs={s.tabs} active={s.active} groups={s.groups} group={s.group} icons={icon} layout={s.overviewLayout} />
+  {:else if s?.panel === 'tabs' && s.tabsCompact && !look.narrow}
+    <div class="slim">
+      <button id="tabs-size" title="Список с названиями" onclick={() => set('tabs_compact', 'off')}><span class="mirror"><Icon name="widen" /></span></button>
+      <Groups groups={s.groups} current={s.group} compact />
+      {#each s.tabs as t (t.id)}
+        <div class="slim-tab" class:active={t.id === s.active} class:private={t.private} oncontextmenu={(e) => menu(e, t.id)} role="presentation">
+          <button class="name" title={`${t.private ? 'Приватная: ' : ''}${label(t)}`} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
+            {#if t.private}<Icon name="incognito" />{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<b>{label(t)[0].toUpperCase()}</b>{/if}
+          </button>
+          {#if t.sound}<Sound id={t.id} state={t.sound} />{/if}
+          {#if !t.pinned}<button class="x" title={`Закрыть: ${label(t)}`} onclick={() => send('close', { id: t.id })}><Icon name="close" size={10} /></button>{/if}
+        </div>
+      {/each}
+      <button id="new-tab" title="Новая вкладка (Ctrl+T)" onclick={() => open()}><Icon name="plus" /></button>
+    </div>
   {:else if s?.panel === 'tabs'}
-    <h2>Вкладки</h2>
+    <h2>Вкладки{#if !look.narrow}<button id="tabs-size" title="Только значки" onclick={() => set('tabs_compact', 'on')}><span class="mirror"><Icon name="narrow" /></span></button>{/if}</h2>
     <div class="chips"><Groups groups={s.groups} current={s.group} /><GroupName groups={s.groups} /></div>
     <input id="search" placeholder="Поиск по вкладкам" spellcheck="false" bind:value={query} oninput={() => (picked = 0)} onkeydown={search} use:focus />
     <ul>
@@ -605,6 +632,62 @@
   .panelbar button {
     min-width: 30px;
     height: 30px;
+  }
+  .mirror {
+    display: inline-flex;
+    transform: scaleX(-1);
+  }
+  h2 #tabs-size {
+    float: right;
+  }
+  main.left:has(.slim) {
+    padding: 6px 0;
+  }
+  .slim {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .slim button {
+    flex: none;
+  }
+  .slim-tab {
+    position: relative;
+    border: 1px solid transparent;
+    border-radius: 8px;
+  }
+  .slim-tab.active {
+    border-color: var(--border);
+    background: var(--hover);
+  }
+  .slim-tab.private {
+    border-bottom-color: #8b5fd0;
+  }
+  .slim-tab .name {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .slim-tab img {
+    width: 16px;
+    height: 16px;
+  }
+  .slim-tab .x {
+    position: absolute;
+    top: -3px;
+    right: -5px;
+    padding: 1px;
+    visibility: hidden;
+  }
+  .slim-tab:hover .x {
+    visibility: visible;
   }
   .chips :global(.groups) {
     flex-wrap: wrap;

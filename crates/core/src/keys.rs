@@ -36,6 +36,8 @@ pub enum Command {
     HardReload,
     /// Инструменты разработчика: открыть или закрыть.
     DevTools,
+    /// Всё окно на весь экран без панелей, и обратно.
+    FullScreen,
 }
 
 impl Command {
@@ -58,6 +60,7 @@ const F5: u16 = 0x74;
 const F6: u16 = 0x75;
 const COMMA: u16 = 0xBC;
 const F1: u16 = 0x70;
+const F11: u16 = 0x7A;
 const F12: u16 = 0x7B;
 
 /// `in_ui`: фокус на нашей панели, где встроенные клавиши страницы выключены.
@@ -74,6 +77,9 @@ pub fn shortcut(vk: u16, ctrl: bool, shift: bool, alt: bool, in_ui: bool) -> Opt
     }
     if !ctrl && !shift && !alt && vk == F1 {
         return Some(Command::Help);
+    }
+    if !ctrl && !shift && vk == F11 {
+        return Some(FullScreen);
     }
     if !ctrl && !shift && vk == F12 || ctrl && shift && letter('I') {
         return Some(DevTools);
@@ -122,6 +128,14 @@ mod tests {
         assert_eq!(shortcut(F1, false, false, false, false), Some(Command::Help));
         assert_eq!(shortcut(F1, false, false, false, true), Some(Command::Help));
         assert_eq!(shortcut(F1, true, false, false, false), None);
+    }
+
+    #[test]
+    fn full_screen_key() {
+        for page in [false, true] {
+            assert_eq!(shortcut(F11, false, false, false, page), Some(Command::FullScreen));
+            assert_eq!(shortcut(F11, true, false, false, page), None);
+        }
     }
 
     #[test]

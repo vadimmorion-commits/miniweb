@@ -94,3 +94,9 @@
 :root[data-style='arch'] .groups .chip.drop {
   clip-path: none;
 }
+
+/* Движение пальца вбок достаётся листанию, а не прокрутке. */
+.dial:not([data-layout='grid']),
+.view:not([data-layout='grid']) {
+  touch-action: pan-y;
+}

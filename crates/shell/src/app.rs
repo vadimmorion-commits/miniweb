@@ -128,6 +128,7 @@ pub enum Msg {
     /// Загрузка с этим номером изменила состояние.
     DownloadState(i64),
     EdgeHover,
+    DropSide,
     HoverCheck,
     SystemTheme,
     Tick,
@@ -223,6 +224,10 @@ pub struct App {
     maximized: bool,
     /// Стиль и положение окна до перехода на весь экран.
     fullscreen: Option<(isize, WINDOWPLACEMENT)>,
+    /// Весь экран по F11: держится, пока не нажмут ещё раз.
+    full_key: bool,
+    /// Список вкладок сейчас открывает мышь у края: клавиатура остаётся странице.
+    pub(crate) by_mouse: bool,
     /// Список вкладок открыт мышью у края и закроется, когда она уйдёт.
     pub(crate) panel_hover: bool,
     away: u8,
@@ -344,6 +349,8 @@ impl App {
             ui_whole: false,
             maximized: false,
             fullscreen: None,
+            full_key: false,
+            by_mouse: false,
             panel_hover: false,
             away: 0,
             ui_ready: false,
@@ -520,6 +527,7 @@ impl App {
             Msg::DownloadStarted(op) => self.download_started(op),
             Msg::DownloadState(id) => self.download_changed(id),
             Msg::EdgeHover => self.edge_hover(),
+            Msg::DropSide => self.drop_parked_side(),
             Msg::Verified(serial, answer) => self.verified(serial, answer),
             Msg::ClearClipboard => self.clear_clipboard(),
             Msg::FolderPicked => self.folder_picked(),
@@ -813,7 +821,7 @@ impl App {
 
     /// Весь экран нужен, пока его просит активная вкладка.
     fn sync_fullscreen(&mut self) {
-        let want = self.full().is_some();
+        let want = self.full_key || self.full().is_some();
         match (want, self.fullscreen.is_some()) {
             (true, false) => self.enter_fullscreen(),
             (false, true) => self.leave_fullscreen(),
@@ -864,8 +872,9 @@ impl App {
         if self.narrow || self.settings.tabs != TabsAt::Hidden || self.panel == Some(PanelKind::Tabs) || self.fullscreen.is_some() {
             return;
         }
+        self.by_mouse = true;
         self.toggle_panel(PanelKind::Tabs);
-        self.panel_hover = true;
+        self.by_mouse = false;
         self.away = 0;
         unsafe {
             SetTimer(Some(self.main), crate::HOVER_TIMER, 300, None);
@@ -1640,6 +1649,10 @@ impl App {
             Command::Pin => self.pin_tab(self.tabs.active()),
             Command::Split => self.split_menu(),
             Command::HardReload => self.hard_reload(),
+            Command::FullScreen => {
+                self.full_key = !self.full_key;
+                self.focus_page();
+            }
             Command::DevTools => self.toggle_devtools(),
         }
     }
@@ -1797,6 +1810,7 @@ impl App {
             "narrow": self.narrow,
             "panelWidth": self.side_width(),
             "panelWide": self.settings.panel_wide == Wide::On,
+            "tabsCompact": self.settings.tabs_compact == Wide::On,
             "narrowMode": self.settings.narrow.name(),
             "touch": self.settings.touch == Touch::On,
             "frame": self.settings.frame.name(),

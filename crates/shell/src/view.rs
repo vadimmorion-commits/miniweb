@@ -99,7 +99,7 @@ impl App {
     /// «Вернуть как было»: тема, кнопки и расположение панелей. Загруженная тема остаётся в списке.
     fn reset_look(&mut self) -> miniweb_core::storage::StorageResult<()> {
         let plain = Settings::default();
-        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name()), ("effects", plain.effects.name()), ("speed", plain.speed.name()), ("style", plain.style.name()), ("icon_set", plain.icon_set.name()), ("narrow", plain.narrow.name()), ("touch", plain.touch.name()), ("panel_wide", plain.panel_wide.name())] {
+        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name()), ("effects", plain.effects.name()), ("speed", plain.speed.name()), ("style", plain.style.name()), ("icon_set", plain.icon_set.name()), ("narrow", plain.narrow.name()), ("touch", plain.touch.name()), ("panel_wide", plain.panel_wide.name()), ("tabs_compact", plain.tabs_compact.name())] {
             self.set_setting(key, value);
         }
         self.set_setting("tabs_width", &plain.tabs_width.0.to_string());

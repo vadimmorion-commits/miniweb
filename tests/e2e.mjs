@@ -147,6 +147,10 @@ async function press(target, button, x, y) {
   ws.close()
 }
 
+// Палец вбок по элементу: `dx` меньше нуля — влево.
+const finger = (selector, dx) =>
+  `(() => { const n = document.querySelector(${JSON.stringify(selector)}); const t = (x) => new Touch({ identifier: 1, target: n, clientX: x, clientY: 200 }); n.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [t(400)] })); n.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [t(${400 + dx})] })) })()`
+
 const targets = async () => (await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json()).filter((t) => t.type === 'page')
 
 // `userGesture`: считать нажатием человека. Проверке «само не заиграло» это не годится.
@@ -164,7 +168,8 @@ async function evaluate(target, expression, userGesture = true) {
 async function view(name) {
   for (const t of (await targets()).filter((t) => t.url.startsWith('data:')))
     // Боковая панель может закрываться прямо сейчас: такую цель пропускаем.
-    if ((await evaluate(t, "document.documentElement.dataset.view || 'strip'").catch(() => null)) === name) return t
+    // Спрятанный список вкладок держат готовым: для проверок он закрыт.
+    if ((await evaluate(t, "'parked' in document.documentElement.dataset ? null : document.documentElement.dataset.view || 'strip'").catch(() => null)) === name) return t
 }
 const ui = () => view('strip')
 const side = () => view('side')
@@ -417,6 +422,17 @@ try {
   check('закрытие из списка: он остаётся', await until(async () => (await inUi(`document.querySelector('.count').textContent`)) === count) && !!(await side()))
   await click('.count')
   check('кнопка закрывает список', await until(async () => !(await side())))
+  const viewCount = async () => (await targets()).filter((t) => t.url.startsWith('data:')).length
+  const keptBefore = await viewCount()
+  await click('.count')
+  check('второй раз список не создаётся заново', await until(async () => !!(await listed())) && (await viewCount()) === keptBefore, `${keptBefore} ${await viewCount()}`)
+  check('и поиск в нём снова пустой', (await inSide(`document.getElementById('search').value`)) === '')
+  await clickSide('#tabs-size')
+  check('список одними значками', await until(async () => (await inSide(`innerWidth`)) === 48 && (await inSide(`!!document.querySelector('.slim') && !document.getElementById('search')`))), `${await inSide(`innerWidth`)}`)
+  await clickSide('#tabs-size')
+  check('и обратно с названиями', await until(async () => (await inSide(`innerWidth`)) === 300 && !!(await listed())), `${await inSide(`innerWidth`)}`)
+  await click('.count')
+  await until(async () => !(await side()))
 
   // Видео на весь экран: панели уходят, страница занимает монитор.
   await send('set', { key: 'tabs', value: 'top' })
@@ -428,6 +444,18 @@ try {
   check('на весь экран: страница во весь монитор', await until(async () => String(await size()) === (await monitor())), `${await size()} ${await monitor()}`)
   await send('testFullscreen', { on: false })
   check('после выхода всё как было', await until(async () => String(await size()) === String([bw, bh])), `${await size()} ${bw},${bh}`)
+  // F11: нажать клавишу скрытому окну нечем, ту же команду берём из поиска.
+  const f11 = async () => {
+    await send('panel', { kind: 'search' })
+    await until(() => inSide(`!!document.getElementById('find')`))
+    await inSide(`(() => { const i = document.getElementById('find'); i.value = 'полный экран'; i.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    await until(async () => (await inSide(`document.querySelector('li .row span')?.textContent`))?.includes('F11'))
+    await inSide(`document.querySelector('li .row').click()`)
+  }
+  await f11()
+  check('F11: страница во весь монитор', await until(async () => String(await size()) === (await monitor())), `${await size()} ${await monitor()}`)
+  await f11()
+  check('F11 ещё раз: всё как было', await until(async () => String(await size()) === String([bw, bh])), `${await size()} ${bw},${bh}`)
   // Пароли.
   const SECRET = 'S3cret-pw-123'
   const port = new URL(base).port
@@ -1621,6 +1649,10 @@ try {
   check('на последнем листе «Добавить сайт», стрелки не прыгают', await until(async () => (await onSheet()) === '0 3 true') && (await stage()) === pagerAt, `${await onSheet()} ${pagerAt} ${await stage()}`)
   await uiClick('#dial-next')
   check('стрелка листает по кругу', await until(async () => (await tiles()).startsWith('Первый,B')), await tiles())
+  await inUi(finger('.dial', 120))
+  check('палец вправо: лист назад', await until(async () => (await onSheet()) === '0 3 true'), await onSheet())
+  await inUi(finger('.dial', -120))
+  check('палец влево: лист вперёд', await until(async () => (await tiles()).startsWith('Первый,B')), await tiles())
   for (let i = 0; i < 10; i++) await send('dialRemove', { url: `${base}/more${i}` })
   await uiClick('#dial-layout [data-choice="grid"]')
   await until(async () => (await layout()) === 'grid' && (await tiles()) === 'Первый,B')
@@ -1809,6 +1841,8 @@ try {
   check('карусель листается', await until(async () => (await carousel()) === '2 / 6 4'), await carousel())
   await inSide(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`)
   check('и стрелкой', await until(async () => (await carousel()) === '3 / 6 5'), await carousel())
+  await inSide(finger('.view', 120))
+  check('и пальцем', await until(async () => (await carousel()) === '2 / 6 4'), await carousel())
   await send('panel')
   await until(async () => !(await side()))
   await openOverview()

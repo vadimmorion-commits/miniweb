@@ -1,5 +1,6 @@
 <script lang="ts">
   // Быстрый доступ на пустой вкладке: плитки сайтов сеткой, по кругу или листами.
+  import { swipe } from './swipe'
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Choice from './Choice.svelte'
@@ -114,7 +115,8 @@
   function take(e: PointerEvent, url: string) {
     dragged = false
     // По кругу переставлять некуда смотреть: порядок меняют в сетке и листами.
-    if (e.button !== 0 || layout === 'circle') return
+    // Палец в листах листает, а не переставляет.
+    if (e.button !== 0 || layout === 'circle' || (layout === 'pages' && e.pointerType === 'touch')) return
     const box = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect()
     grabbed = { url, pointer: e.pointerId, x: e.clientX, y: e.clientY, dx: e.clientX - box.left, dy: e.clientY - box.top }
   }
@@ -207,7 +209,7 @@
   </button>
 {/snippet}
 
-<div class="dial" data-layout={layout} onwheel={wheel}>
+<div class="dial" data-layout={layout} onwheel={wheel} use:swipe={(by) => layout !== 'grid' && (layout === 'circle' || pages > 1) && step(by)}>
   <div class="layouts"><Choice id="dial-layout" label="Как разложить плитки" options={layouts} value={layout} pick={(value) => send('set', { key: 'dial_layout', value })} /></div>
   {#if incognito}<p class="note"><Icon name="incognito" /> Приватная вкладка: история, пароли и сама вкладка не сохраняются.</p>{/if}
   <div class="stage">

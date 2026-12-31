@@ -19,9 +19,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
 const SIDE_WIDTH: i32 = 264;
+const SIDE_KEPT_MS: u32 = 120_000;
 /// Расширенная — в полтора раза, но не больше шести десятых окна.
 const SIDE_WIDE: i32 = SIDE_WIDTH * 3 / 2;
 const TABS_WIDTH: i32 = 300;
+/// Список одними значками.
+const TABS_COMPACT: i32 = 48;
 const SEARCH_WIDTH: i32 = 620;
 const SEARCH_HEIGHT: i32 = 440;
 
@@ -82,14 +85,19 @@ impl App {
             return;
         }
         self.ui_changed = true;
-        self.panel_hover = false;
+        self.panel_hover = self.by_mouse;
         // Ушли из настроек — кнопки снова нажимаются, а не перетаскиваются.
         if self.panel == Some(PanelKind::Settings) {
             self.look.editing = false;
         }
         if self.panel == Some(kind) {
             self.panel = None;
-            self.destroy_side();
+            // Список вкладок открывают часто: заново создавать его долго и рвано.
+            if kind == PanelKind::Tabs {
+                self.park_side();
+            } else {
+                self.destroy_side();
+            }
             self.focus_page();
             return;
         }
@@ -99,8 +107,28 @@ impl App {
             return;
         }
         self.layout();
-        if let Some(c) = self.side.as_ref().and_then(|s| s.ctrl.as_ref()) {
+        if let Some(c) = self.side.as_ref().and_then(|s| s.ctrl.as_ref()).filter(|_| !self.panel_hover) {
             self.take_focus(c);
+        }
+    }
+
+    /// Прячет панель, но держит её готовой ещё две минуты, потом отдаёт память.
+    fn park_side(&mut self) {
+        self.secrets.dismiss();
+        self.index = None;
+        self.past = None;
+        self.layout();
+        unsafe {
+            SetTimer(Some(self.main), crate::SIDE_TIMER, SIDE_KEPT_MS, None);
+        }
+    }
+
+    pub(crate) fn drop_parked_side(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.main), crate::SIDE_TIMER);
+        }
+        if self.panel.is_none() {
+            self.destroy_side();
         }
     }
 
@@ -171,11 +199,21 @@ impl App {
 
     pub(crate) fn layout_side(&self, shown: bool) {
         let Some(side) = &self.side else { return };
+        if self.panel.is_none() {
+            unsafe {
+                let _ = ShowWindow(side.host, SW_HIDE);
+                if let Some(c) = &side.ctrl {
+                    let _ = c.SetIsVisible(false);
+                }
+            }
+            return;
+        }
         let (all, page) = self.areas();
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
         let below = (page.bottom - page.top).max(0);
         // Список вкладок слева, поиск посередине, остальное справа.
         let (width, height) = match self.panel {
+            Some(PanelKind::Tabs) if self.settings.tabs_compact == Wide::On => (TABS_COMPACT, below),
             Some(PanelKind::Tabs) => (TABS_WIDTH, below),
             // Обзор плитками и справка — на всю страницу.
             Some(PanelKind::Overview | PanelKind::Help) => (all.right, below),
@@ -193,7 +231,7 @@ impl App {
         };
         unsafe {
             if shown {
-                let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE);
+                let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
             if let Some(c) = &side.ctrl {
                 if shown {
@@ -360,7 +398,7 @@ impl App {
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
                     "video_resume" => self.video_switched(),
-                    "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" => {
+                    "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" | "tabs_compact" => {
                         self.apply_frame();
                         self.layout();
                     }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { swipe } from './swipe'
   import { send } from './host'
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
@@ -94,7 +95,7 @@
   <button id="overview-private" title="Приватная вкладка (Ctrl+Shift+N)" onclick={() => open('newPrivate')}><Icon name="incognito" size={14} /> Приватная</button>
   <button id="overview-close" title="Закрыть обзор (Esc)" onclick={() => send('panel')}><Icon name="close" size={14} /> Закрыть</button>
 </header>
-<div class="view" data-layout={layout} onwheel={wheel}>
+<div class="view" data-layout={layout} onwheel={wheel} use:swipe={(by) => layout !== 'grid' && go(at + by * (layout === 'sheets' ? PER_SHEET : 1))}>
 {#if layout === 'sheets'}<button class="arrow" id="sheet-prev" title="Предыдущий лист (PageUp)" disabled={!sheet} onclick={() => go((sheet - 1) * PER_SHEET)}><Icon name="left" size={18} /></button>{/if}
 <ul bind:this={list} class:odd={sheet % 2 === 1}>
   {#each drawn as { t, i } (t.id)}
