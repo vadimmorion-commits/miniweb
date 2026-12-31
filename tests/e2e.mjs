@@ -400,6 +400,7 @@ try {
   await send('set', { key: 'tabs', value: 'hidden' })
   check('ряда вкладок нет, есть кнопка со счётчиком', await until(() => inUi(`!document.querySelector('.tabs') && document.querySelector('.count')?.textContent.includes('2') && !!document.querySelector('.bar .window')`)))
   check('при скрытых вкладках кнопки новой и приватной на панели', await inUi(`!!document.querySelector('.bar .new') && !!document.querySelector('.bar .incognito-new')`))
+  await sleep(700) // страница ещё может расширяться после ряда вкладок
   const wide = await until(async () => (await size())[0])
   const count = await inUi(`document.querySelector('.count').textContent`)
   const opened = Date.now()
@@ -2159,6 +2160,20 @@ try {
   check('окно стало узким — узкий вид сам', await until(phone), await sizes())
   resize(1100, 700)
   check('расширили — снова обычный', await until(async () => !(await phone())), await sizes())
+  // Обычный вид в тесном окне: лишние кнопки под «»», кнопки окна на месте.
+  resize(660, 700)
+  const bar = () => inUi(`(() => { const b = document.querySelector('.bar'), top = (q) => b.querySelector(q)?.offsetTop; return JSON.stringify([b.offsetHeight, !!b.querySelector('.spill'), top('.window') ?? 0, top('.gear')]) })()`)
+  const folded = async () => { const [h, spill, win, last] = JSON.parse(await bar()); return h === 38 && spill && win === 0 && last > 30 }
+  check('тесное окно: кнопки под «»», окно закрывается', await until(folded), await bar())
+  // Долгое нажатие и протяжка по кнопке не нажимают её; само окно скрытая проверка не двигает.
+  const pull = (dx) => inUi(`(() => { const b = document.querySelector('.spill'); const e = (type, x) => new PointerEvent(type, { bubbles: true, button: 0, pointerType: 'mouse', clientX: x, clientY: 10 }); b.dispatchEvent(e('pointerdown', 100)); b.dispatchEvent(e('pointermove', 100 + ${dx})); b.dispatchEvent(e('pointerup', 100 + ${dx})); b.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })()`)
+  await pull(40)
+  await sleep(500)
+  check('потянули за кнопку — она не сработала', await until(folded), await bar())
+  await inUi(`document.querySelector('.spill').click()`)
+  check('«»» показывает остальные', await until(async () => JSON.parse(await bar())[0] > 38), await bar())
+  await inUi(`document.querySelector('.spill').click()`)
+  check('и прячет обратно', await until(folded), await bar())
   await quit()
 
   // Расширение панелей справа.

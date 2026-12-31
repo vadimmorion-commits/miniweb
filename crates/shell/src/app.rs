@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Interface, BOOL, HSTRING, PCWSTR};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, PtInRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::Graphics::Gdi::InvalidateRect;
@@ -35,6 +35,7 @@ use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_D
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const UI_HTML: &str = include_str!("../../../ui/dist/index.html");
@@ -804,6 +805,12 @@ impl App {
                     let _ = ShowWindow(self.main, show);
                 }
                 "close" => post(Msg::Quit),
+                // Потянули за кнопку панели: дальше Windows двигает окно сама. Просьбу ставим в очередь,
+                // чтобы её цикл перетаскивания не начался, пока программа занята.
+                "drag" => {
+                    let _ = ReleaseCapture();
+                    let _ = PostMessageW(Some(self.main), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
+                }
                 _ => {}
             }
         }

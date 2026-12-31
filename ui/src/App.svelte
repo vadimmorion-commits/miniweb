@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { windowDrag } from './windrag'
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Dial from './Dial.svelte'
@@ -112,6 +113,23 @@
   })
   let shownTool = (id: string) => tools.some(([t]) => t === id)
 
+  // Узкое окно: не поместившиеся кнопки уходят на скрытые строки панели, «»» их показывает.
+  let spilled = $state(false)
+  let unfolded = $state(false)
+  // Вопрос браузера или сообщение нельзя прятать: тогда панель раскрывается сама.
+  let urgent = $state(false)
+  let open = $derived(spilled && (unfolded || urgent))
+  let barWidth = $state(0)
+  let bar: HTMLDivElement | undefined = $state()
+
+  $effect(() => {
+    void [s, barWidth]
+    if (!bar) return
+    const below = (css: string) => [...bar!.querySelectorAll<HTMLElement>(css)].some((e) => !e.closest('.window') && e.offsetTop > 30)
+    spilled = below('button:not(.spill), form')
+    urgent = below('.offer, .ask, .notice, .fresh')
+  })
+
   // Боковые вкладки: значки или ширина, выбранная мышью.
   const ICONS = 44
   let dragged: number | null = $state(null)
@@ -144,7 +162,7 @@
 
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа). Строка, а не само состояние:
   // оно приходит целиком, и отчёт на каждое замыкал бы круг с программой.
-  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar} ${narrow} ${s.touch} ${more}`)
+  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar} ${narrow} ${s.touch} ${more} ${open}`)
   $effect(() => {
     void arranged
     report()
@@ -426,7 +444,7 @@
 {/snippet}
 
 {#snippet toolbar()}
-<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView}>
+<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView} class:open={open || s.editView} class:framed={s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'} class:spilled use:windowDrag bind:this={bar} bind:clientWidth={barWidth}>
   <!-- Кнопки групп — в самом начале: тогда их место не зависит от того, что правее. -->
   {#if s.tabsAt === 'hidden'}<Groups groups={s.groups} current={s.group} />{/if}
   <GroupName groups={s.groups} />
@@ -447,6 +465,7 @@
     {@render newTabs()}
   {/if}
   {@render asides()}
+  {#if spilled && !s.editView}<button class="spill" title="Остальные кнопки" class:pressed={open} aria-expanded={open} onclick={() => (unfolded = !unfolded)}><Icon name="more" size={18} /></button>{/if}
   {#if s.editView}<span class="notice">Изменение вида</span><button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
   {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}
 </div>
@@ -805,9 +824,64 @@
     padding: 0 0 0 6px;
     background: var(--surface);
   }
-  /* Свободное место достаётся адресу; за что тащить окно, остаётся узкая полоса. */
+  /* Свободное место достаётся адресу. Окно тащат за любой просвет панели: кнопки и поля не в счёт. */
+  .bar {
+    app-region: drag;
+  }
+  .bar :global(:is(button, input, select, form, label, [role='button'], [role='menu'])) {
+    app-region: no-drag;
+  }
   .bar .drag {
-    flex: 0 0 40px;
+    flex: none;
+    min-width: 8px;
+  }
+  /* Всё, что не влезло в первую строку, ждёт ниже; кнопки окна и «»» всегда на месте. */
+  .bar:not(.phone) {
+    position: relative;
+    box-sizing: border-box;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    row-gap: 8px;
+    overflow: hidden;
+    padding-block: 4px;
+  }
+  .bar:not(.phone).open {
+    height: auto;
+  }
+  .bar:not(.phone) > :global(*),
+  .bar:not(.phone) .item > :global(*) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .bar:not(.phone) .item > :global(form) {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+  .bar.framed {
+    padding-right: 140px;
+  }
+  .bar.spilled {
+    padding-right: 42px;
+  }
+  .bar.framed.spilled {
+    padding-right: 174px;
+  }
+  .bar.framed .drag {
+    display: none;
+  }
+  .bar.framed .window {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 38px;
+  }
+  .spill {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+  }
+  .bar.framed .spill {
+    right: 138px;
   }
   .bar button {
     min-width: 30px;

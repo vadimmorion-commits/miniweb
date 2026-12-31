@@ -71,7 +71,7 @@
   background: #fff;
 }
 :root[data-style='arch'] .bar {
-  height: 37px;
+  height: 38px;
   border-bottom: 1px solid var(--border);
 }
 :root[data-style='arch'] .bar.bottom {
