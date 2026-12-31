@@ -7,6 +7,7 @@
   import GroupName from './GroupName.svelte'
   import Sound from './Sound.svelte'
   import Icon from './Icon.svelte'
+  import { look } from './look.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean; split: boolean; sound: 'playing' | 'muted' | null; pinned: boolean }
   type State = {
@@ -41,6 +42,8 @@
     inspecting?: boolean
     video?: boolean
     pip?: boolean
+    narrow?: boolean
+    touch?: boolean
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
@@ -94,6 +97,20 @@
     matchMedia(`(resolution: ${devicePixelRatio}dppx)`).addEventListener('change', report)
     return () => observer.disconnect()
   })
+  // Узкое окно, как телефон: сверху имя сайта, снизу адрес и пять кнопок. «Изменить вид» — только в обычном.
+  let narrow = $derived(!!s.narrow && !s.editView)
+  let more = $state(false)
+  const MAIN = ['back', 'reload', 'address', 'shield', 'overview', 'bookmarks', 'settings']
+  let rest = $derived(tools.filter(([id]) => !MAIN.includes(id)))
+  let site = $derived.by(() => {
+    try {
+      return new URL(tab!.url).host || label(tab!)
+    } catch {
+      return tab ? label(tab) : ''
+    }
+  })
+  let shownTool = (id: string) => tools.some(([t]) => t === id)
+
   // Боковые вкладки: значки или ширина, выбранная мышью.
   const ICONS = 44
   let dragged: number | null = $state(null)
@@ -126,7 +143,7 @@
 
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа). Строка, а не само состояние:
   // оно приходит целиком, и отчёт на каждое замыкал бы круг с программой.
-  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar}`)
+  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar} ${narrow} ${s.touch} ${more}`)
   $effect(() => {
     void arranged
     report()
@@ -314,7 +331,7 @@
   </div>
 {/if}
 
-{#if s.tabsAt === 'top'}{@render tabStrip()}{/if}
+{#if !narrow && s.tabsAt === 'top'}{@render tabStrip()}{/if}
 
 {#snippet tool(id: string)}
   {#if id === 'back'}
@@ -377,27 +394,7 @@
   {/if}
 {/snippet}
 
-{#snippet toolbar()}
-<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView}>
-  <!-- Кнопки групп — в самом начале: тогда их место не зависит от того, что правее. -->
-  {#if s.tabsAt === 'hidden'}<Groups groups={s.groups} current={s.group} />{/if}
-  <GroupName groups={s.groups} />
-  {#each tools as [id, shown] (id)}
-    <div class="item" class:wide={id === 'address'} class:hidden={!shown}>
-      {@render tool(id)}
-      {#if s.editView}
-        <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
-        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
-        {#if id !== 'address' && id !== 'settings'}
-          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}><Icon name={shown ? 'close' : 'plus'} size={10} /></button>
-        {/if}
-      {/if}
-    </div>
-  {/each}
-  {#if s.tabsAt === 'hidden'}
-    <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}><Icon name="list" /> {s.tabs.length}</button>
-    {@render newTabs()}
-  {/if}
+{#snippet asides()}
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
   {#if s.offer}
     <span class="offer" title={`${s.offer.username || 'без имени'} на ${s.offer.site}`}>
@@ -425,30 +422,92 @@
   {#if s.keys > 0 || s.panel === 'passwords'}
     <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}><Icon name="key" /> {s.keys}</button>
   {/if}
+{/snippet}
+
+{#snippet toolbar()}
+<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView}>
+  <!-- Кнопки групп — в самом начале: тогда их место не зависит от того, что правее. -->
+  {#if s.tabsAt === 'hidden'}<Groups groups={s.groups} current={s.group} />{/if}
+  <GroupName groups={s.groups} />
+  {#each tools as [id, shown] (id)}
+    <div class="item" class:wide={id === 'address'} class:hidden={!shown}>
+      {@render tool(id)}
+      {#if s.editView}
+        <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
+        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
+        {#if id !== 'address' && id !== 'settings'}
+          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}><Icon name={shown ? 'close' : 'plus'} size={10} /></button>
+        {/if}
+      {/if}
+    </div>
+  {/each}
+  {#if s.tabsAt === 'hidden'}
+    <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}><Icon name="list" /> {s.tabs.length}</button>
+    {@render newTabs()}
+  {/if}
+  {@render asides()}
   {#if s.editView}<span class="notice">Изменение вида</span><button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
   {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}
 </div>
 {/snippet}
 
-<!-- Панель снизу: наверху остаётся полоска с кнопками окна. -->
-{#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'bottom'}<div class="tabs caption">{@render windowButtons()}</div>{/if}
+{#snippet phoneTop()}
+  <div class="phonetop" class:private={tab?.private}>
+    <button class="chip" title="Группы и список вкладок" class:pressed={s.panel === 'tabs'} onclick={() => send('panel', { kind: 'tabs' })}>{s.groups.findIndex((g) => g[0] === s.group) + 1 || 1}</button>
+    <span class="site">{#if tab?.private}<Icon name="incognito" size={14} /> {/if}{site}</span>
+    {#if shownTool('reload')}{@render tool('reload')}{/if}
+    {#if s.frame === 'tabs'}{@render windowButtons()}{/if}
+  </div>
+{/snippet}
 
-{#if s.bar === 'top'}{@render toolbar()}{/if}
+{#snippet phoneBar()}
+  <div class="bar phone">
+    <GroupName groups={s.groups} />
+    <div class="asides">{@render asides()}</div>
+    {#if more}
+      <!-- Остальные кнопки обычной панели: в узком виде ничего не пропадает. -->
+      <div class="more" role="menu" tabindex="-1" onclick={() => (more = false)} onkeydown={() => {}}>
+        {#each rest as [id] (id)}<div class="item">{@render tool(id)}</div>{/each}
+        <button class="incognito-new" title="Новая приватная вкладка (Ctrl+Shift+N)" onclick={() => send('newPrivate')}><Icon name="incognito" /></button>
+        <button class="groupnew" title="Новая группа вкладок" onclick={() => send('group', { action: 'add' })}><Icon name="groupAdd" /></button>
+      </div>
+    {/if}
+    <div class="line">
+      {#if shownTool('address')}<div class="item wide">{@render tool('address')}</div>{/if}
+      {#if shownTool('shield')}<div class="item">{@render tool('shield')}</div>{/if}
+    </div>
+    <nav>
+      {@render tool('back')}
+      <button class="overview" title="Обзор вкладок" class:pressed={s.panel === 'overview'} onclick={() => send('panel', { kind: 'overview' })}><Icon name="overview" size={18} /> {s.tabs.length}</button>
+      <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}><Icon name="plus" size={20} /></button>
+      <button class="library" title="Избранное (Ctrl+Shift+O)" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}><Icon name="bookmarks" size={18} /></button>
+      {@render tool('settings')}
+      <button class="others" title="Ещё кнопки" class:pressed={more} aria-expanded={more} onclick={() => (more = !more)}><Icon name="more" size={18} /></button>
+    </nav>
+  </div>
+{/snippet}
+
+{#if narrow}{@render phoneTop()}{/if}
+
+<!-- Панель снизу: наверху остаётся полоска с кнопками окна. -->
+{#if !narrow && s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'bottom'}<div class="tabs caption">{@render windowButtons()}</div>{/if}
+
+{#if !narrow && s.bar === 'top'}{@render toolbar()}{/if}
 
 <div class="middle">
-  {#if s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
-  <div class="page" class:edge={s.tabsAt === 'hidden'} bind:this={hole}>
+  {#if !narrow && s.tabsAt === 'left'}{@render tabStrip()}{@render grip()}{/if}
+  <div class="page" class:edge={!narrow && s.tabsAt === 'hidden'} bind:this={hole}>
     {#if s.split}
       <Split split={s.split} tabs={s.tabs} active={s.active} icons={icon} dial={s.dial} layout={s.dialLayout} />
     {:else if s.dial}
       {#key s.active}<Dial tiles={s.dial} icons={icon} incognito={!!tab?.private} layout={s.dialLayout} />{/key}
     {/if}
   </div>
-  {#if s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
-  {#if s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
+  {#if !narrow && s.tabsAt === 'right'}{@render grip()}{@render tabStrip()}{/if}
+  {#if !narrow && s.panel && !over.includes(s.panel)}<div class="side"></div>{/if}
 </div>
 
-{#if s.bar === 'bottom'}{@render toolbar()}{/if}
+{#if narrow}{@render phoneBar()}{:else if s.bar === 'bottom'}{@render toolbar()}{/if}
 
 <style>
   :global(body) {
@@ -870,6 +929,97 @@
   /* Скрытые вкладки: у края остаётся полоска, за которой следит окно. */
   .page.edge {
     margin-left: 3px;
+  }
+  /* Узкий вид. */
+  .phonetop {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    height: 48px;
+    padding-left: 8px;
+    app-region: drag;
+  }
+  .phonetop.private {
+    background: #5b3a8e;
+    color: #fff;
+  }
+  .phonetop :global(button) {
+    min-width: 40px;
+    height: 40px;
+    app-region: no-drag;
+  }
+  .phonetop .chip {
+    border: 1px solid var(--border);
+    border-radius: 50%;
+  }
+  .phonetop .site {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-align: center;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .phonetop .window {
+    height: 48px;
+  }
+  .phonetop .window :global(button) {
+    min-width: 0;
+    width: 40px;
+    height: 48px;
+  }
+  .phonetop .drag {
+    display: none;
+  }
+  .bar.phone {
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    gap: 6px;
+    padding: 6px 8px 8px;
+    border-top: 1px solid var(--border);
+  }
+  .phone .asides {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+  }
+  .phone .asides:empty {
+    display: none;
+  }
+  .phone .asides :global(.offer) {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+  .phone .line,
+  .phone .more {
+    display: flex;
+    gap: 6px;
+  }
+  .phone .more {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .phone .line .item.wide {
+    flex: 1;
+    min-width: 0;
+  }
+  .bar.phone :global(button) {
+    min-width: 44px;
+    height: 44px;
+  }
+  .bar.phone form input {
+    height: 40px;
+    min-width: 0;
+    border-radius: 20px;
+  }
+  .phone nav {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    justify-items: center;
+    gap: 4px;
   }
   /* Место под боковую панель: сама она — отдельный WebView поверх. */
   .side {

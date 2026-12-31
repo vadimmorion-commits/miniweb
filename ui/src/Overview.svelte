@@ -4,11 +4,15 @@
   import GroupName from './GroupName.svelte'
   import Choice from './Choice.svelte'
   import Icon from './Icon.svelte'
+  import { look } from './look.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; private: boolean; split?: boolean; pinned?: boolean }
-  let { tabs, active, groups, group, icons, layout }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string>; layout: string } = $props()
+  let { tabs, active, groups, group, icons, layout: chosen }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string>; layout: string } = $props()
+  // В узком окне карусели тесно: вместо неё сетка.
+  let layout = $derived(look.narrow && chosen === 'carousel' ? 'grid' : chosen)
 
-  const layouts = [['grid', 'Сетка'], ['carousel', 'Карусель'], ['sheets', 'Листы']] as const
+  const ALL = [['grid', 'Сетка'], ['carousel', 'Карусель'], ['sheets', 'Листы']] as const
+  let layouts = $derived(look.narrow ? ALL.filter(([k]) => k !== 'carousel') : ALL)
   const PER_SHEET = 4
 
   const label = (t: Tab) => t.title || t.url || 'Новая вкладка'

@@ -1,4 +1,5 @@
 //! Параллельный просмотр: где какая страница, меню и команды. Сами правила — в `tabs`.
+use miniweb_core::settings::Touch;
 use crate::app::App;
 use miniweb_core::tabs::{cells, TabId, SPLIT_LIMIT};
 use serde_json::{json, Value};
@@ -31,8 +32,10 @@ impl App {
             return vec![(full.unwrap_or(self.tabs.active()), rest, rest)];
         };
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
-        let (pad, head) = (PAD * dpi / 96, HEAD * dpi / 96);
-        let places = cells(shown.len(), split.stacked, &split.cuts, rest.right - rest.left, rest.bottom - rest.top);
+        // Под палец заголовок части выше. В узком окне части только друг под другом.
+        let head = if self.settings.touch == Touch::On { 32 } else { HEAD };
+        let (pad, head) = (PAD * dpi / 96, head * dpi / 96);
+        let places = cells(shown.len(), split.stacked || self.narrow, &split.cuts, rest.right - rest.left, rest.bottom - rest.top);
         shown
             .into_iter()
             .zip(places)
@@ -64,7 +67,7 @@ impl App {
                 json!({ "id": id, "x": css(c.left - rest.left), "y": css(c.top - rest.top), "w": css(c.right - c.left), "h": css(c.bottom - c.top), "loaded": self.has_view(*id) })
             })
             .collect();
-        json!({ "stacked": split.stacked, "panes": list })
+        json!({ "stacked": split.stacked || self.narrow, "panes": list })
     }
 
     /// Ставит вкладку рядом с активной; саму себя активная получает в пару новой пустой вкладкой.

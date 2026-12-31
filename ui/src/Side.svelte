@@ -34,6 +34,8 @@
     sleepAfter: string
     style: string
     iconSet: string
+    narrowMode: string
+    touch: boolean
     sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
@@ -67,6 +69,7 @@
   const sleeps = [['auto', 'Как сейчас'], ['15', '15 мин'], ['30', '30 мин'], ['60', '60 мин'], ['never', 'Никогда']] as const
   const styles = [['strict', 'Строгий'], ['soft', 'Мягкий'], ['arch', 'Собранный']] as const
   const iconSets = [['strict', 'Тонкие'], ['soft', 'Округлые'], ['arch', 'Чертёж']] as const
+  const narrows = [['auto', 'Сам'], ['off', 'Обычный'], ['on', 'Узкий']] as const
   const speeds = [['fast', 'Быстро'], ['normal', 'Обычно'], ['smooth', 'Плавно']] as const
   const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа'], ['hidden', 'Скрытые']] as const
   const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
@@ -364,6 +367,9 @@
       <Choice id="style" label="Стиль" options={styles} value={s.style} pick={(v) => set('style', v)} />
       <span>Значки</span>
       <Choice id="icon-set" label="Значки" options={iconSets} value={s.iconSet} pick={(v) => set('icon_set', v)} />
+      <label><input type="checkbox" id="touch" checked={s.touch} onchange={(e) => set('touch', e.currentTarget.checked ? 'on' : 'off')} />Крупные кнопки (под палец)</label>
+      <span>Вид окна (узкий — как на телефоне; «Сам» — когда окно уже 600 точек)</span>
+      <Choice id="narrow" label="Вид окна" options={narrows} value={s.narrowMode} pick={(v) => set('narrow', v)} />
       <p>Цвета</p>
       <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
         {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}

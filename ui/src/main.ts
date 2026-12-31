@@ -4,6 +4,7 @@ import { look } from './look.svelte'
 import './theme.css'
 import './effects.css'
 import './styles.css'
+import './touch.css'
 import App from './App.svelte'
 import Side from './Side.svelte'
 
@@ -24,6 +25,9 @@ host.addEventListener('message', (e: MessageEvent) => {
   const fx = e.data.fx
   if (!fx) return
   look.icons = e.data.iconSet
+  look.narrow = e.data.narrow
+  root.toggleAttribute('data-narrow', !!e.data.narrow)
+  root.toggleAttribute('data-touch', !!e.data.touch)
   // «Строгий» — это вид без добавок, поэтому пометка есть только у двух других.
   if (e.data.style === 'strict') delete root.dataset.style
   else root.dataset.style = e.data.style

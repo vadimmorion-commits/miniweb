@@ -4,13 +4,17 @@
   import { host, send } from './host'
   import Choice from './Choice.svelte'
   import Icon from './Icon.svelte'
+  import { look } from './look.svelte'
 
   type Tile = { url: string; title: string; icon: string }
   type Offer = { url: string; title: string; from: string }
 
-  let { tiles, icons, incognito, layout }: { tiles: Tile[]; icons: Record<string, string>; incognito: boolean; layout: string } = $props()
+  let { tiles, icons, incognito, layout: chosen }: { tiles: Tile[]; icons: Record<string, string>; incognito: boolean; layout: string } = $props()
 
-  const layouts = [['grid', 'Сетка'], ['circle', 'По кругу'], ['pages', 'Листами']] as const
+  const ALL = [['grid', 'Сетка'], ['circle', 'По кругу'], ['pages', 'Листами']] as const
+  // В узком окне кругу тесно: вместо него сетка, и выбрать его нельзя.
+  let layouts = $derived(look.narrow ? ALL.filter(([k]) => k !== 'circle') : ALL)
+  let layout = $derived(look.narrow && chosen === 'circle' ? 'grid' : chosen)
   const PER_PAGE = 6
   const ON_RING = 10
 

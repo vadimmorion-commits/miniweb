@@ -170,10 +170,13 @@ impl App {
             Some(PanelKind::Search) => (SEARCH_WIDTH, (SEARCH_HEIGHT * dpi / 96).min(below)),
             _ => (SIDE_WIDTH, below),
         };
+        // В узком окне любая панель — на всю ширину.
+        let width = if self.narrow && self.panel != Some(PanelKind::Search) { all.right } else { width };
         let width = (width * dpi / 96).min(all.right);
         let x = match self.panel {
             Some(PanelKind::Tabs | PanelKind::Overview | PanelKind::Help) => 0,
             Some(PanelKind::Search) => (all.right - width) / 2,
+            _ if self.narrow => 0,
             _ => all.right - width,
         };
         unsafe {
@@ -345,7 +348,7 @@ impl App {
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
                     "video_resume" => self.video_switched(),
-                    "frame" | "tabs" | "bar" => {
+                    "frame" | "tabs" | "bar" | "narrow" | "touch" => {
                         self.apply_frame();
                         self.layout();
                     }

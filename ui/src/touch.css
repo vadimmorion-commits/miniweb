@@ -1,0 +1,129 @@
+/* «Крупные кнопки (под палец)»: `:root[data-touch]`. Узкое окно, как на телефоне: `:root[data-narrow]`.
+   Высоты ряда и панели растут: программа берёт их из разметки и сдвигает страницу сама. */
+:root[data-touch] body {
+  font-size: 15px;
+}
+:root[data-touch] .tabs:not(.column) {
+  height: 46px;
+}
+:root[data-touch] .tabs .column .tab,
+:root[data-touch] .tabs.column .tab {
+  height: 44px;
+}
+:root[data-touch] .tabs .new,
+:root[data-touch] .tabs .x {
+  min-width: 40px;
+}
+:root[data-touch] .tabs .sound {
+  width: 36px;
+  height: 36px;
+}
+:root[data-touch] .window button {
+  width: 52px;
+}
+:root[data-touch] .bar:not(.phone) {
+  height: 52px;
+}
+:root[data-touch] .bar button {
+  min-width: 42px;
+  height: 42px;
+}
+:root[data-touch] .bar form input {
+  height: 40px;
+  border-radius: 20px;
+}
+:root[data-touch] .groups .chip {
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  line-height: 34px;
+}
+:root[data-touch] .dial .tile:not(.hub),
+:root[data-touch] .dial .tiles .open {
+  width: 140px;
+  height: 120px;
+}
+:root[data-touch] .dial[data-layout='circle'] .tiles .tile,
+:root[data-touch] .dial[data-layout='circle'] .tiles .open {
+  width: 88px;
+  height: 76px;
+}
+:root[data-touch] .dial[data-layout='pages'] .stage > .tiles {
+  flex-basis: 468px;
+  height: 252px;
+}
+:root[data-touch] .dial .act {
+  width: 36px;
+  height: 36px;
+}
+:root[data-touch] main button:not(.x, .act, .sound),
+:root[data-touch] main select,
+:root[data-touch] main input:not([type='checkbox'], [type='radio'], [type='range']),
+:root[data-touch] .dial button:not(.act, .open),
+:root[data-touch] .pane button {
+  min-height: 40px;
+}
+:root[data-touch] main .x {
+  min-width: 40px;
+  min-height: 40px;
+}
+:root[data-touch] main input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+}
+:root[data-touch] .pane header {
+  height: 32px;
+}
+:root[data-touch] .pane header button {
+  min-height: 30px;
+}
+
+:root[data-touch] .choice button {
+  padding: 0 2px;
+  font-size: 13px;
+}
+/* Номера групп — круглые: общее правило высоты их вытягивает. */
+:root[data-touch] main .groups .chip,
+:root[data-narrow] main .groups .chip {
+  width: 40px;
+  min-width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+
+/* Узкое окно. */
+:root[data-narrow] .dial {
+  padding: 10px;
+}
+:root[data-narrow] .dial[data-layout='grid'] .tiles {
+  gap: 10px;
+}
+:root[data-narrow] .dial[data-layout='pages'] .stage {
+  gap: 4px;
+}
+:root[data-narrow] .dial[data-layout='pages'] .stage > .tiles {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 236px;
+  padding: 8px;
+  gap: 8px;
+}
+:root[data-narrow] main button,
+:root[data-narrow] main select {
+  min-height: 40px;
+}
+:root[data-narrow] main .x {
+  min-width: 40px;
+}
+:root[data-narrow] main.overview .view ul {
+  grid-template-columns: 1fr;
+}
+:root[data-narrow] main.help .help {
+  flex-direction: column;
+}
+:root[data-narrow] main.help .help nav {
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: auto;
+  max-height: 30vh;
+}

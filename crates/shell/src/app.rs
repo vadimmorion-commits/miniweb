@@ -16,7 +16,7 @@ use miniweb_core::blocker::{Blocker, Cosmetic, Rules};
 use miniweb_core::look;
 use miniweb_core::lifecycle::{self, Action, Candidate, Limits, State};
 use miniweb_core::policy::Policy;
-use miniweb_core::settings::{BarAt, Effects, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
+use miniweb_core::settings::{BarAt, Effects, Touch, Frame, Module, Settings, Switch, TabsAt, Theme, MODULES, VideoResume};
 use miniweb_core::storage::Storage;
 use miniweb_core::tabs::{GroupId, TabId, Tabs, GROUP_LIMIT};
 use serde_json::{json, Value};
@@ -245,6 +245,8 @@ pub struct App {
     pub(crate) reload_after_build: bool,
     pub(crate) shown_log: u64,
     pub(crate) limits: Limits,
+    /// Узкий вид: решается по ширине окна при каждой раскладке.
+    pub(crate) narrow: bool,
     pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
@@ -322,6 +324,7 @@ impl App {
             ui_host: HWND::default(),
             ui: None,
             insets: None,
+            narrow: false,
             settings,
             look,
             sync: Default::default(),
@@ -580,7 +583,7 @@ impl App {
     /// видеопамяти, и WebView2 не возвращает её после сжатия. Пустую вкладку закрашивает само окно.
     fn needs_whole_window(&self) -> bool {
         // И ради быстрого доступа на пустой вкладке: его рисует сама панель. И ради рамок параллельного просмотра.
-        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom || self.dial_shown() || self.tabs.shown().len() > 1
+        matches!(self.settings.tabs, TabsAt::Left | TabsAt::Right) || self.settings.bar == BarAt::Bottom || self.dial_shown() || self.tabs.shown().len() > 1 || self.narrow
     }
 
     pub(crate) fn has_view(&self, id: TabId) -> bool {
@@ -681,6 +684,18 @@ impl App {
     pub(crate) fn layout(&mut self) {
         // В свёрнутом виде ничего не рисуем: WebView2 тогда тратит меньше.
         let shown = !unsafe { IsIconic(self.main) }.as_bool();
+        if shown {
+            let mut r = RECT::default();
+            unsafe {
+                let _ = GetClientRect(self.main, &mut r);
+            }
+            let width = r.right * 96 / unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
+            let narrow = self.settings.narrow.applies(width);
+            if narrow != self.narrow {
+                self.narrow = narrow;
+                self.ui_changed = true;
+            }
+        }
         let (all, rest) = self.areas();
         self.ui_whole = self.needs_whole_window();
         let ui = if self.ui_whole { all } else { RECT { bottom: rest.top, ..all } };
@@ -838,7 +853,7 @@ impl App {
     }
 
     fn edge_hover(&mut self) {
-        if self.settings.tabs != TabsAt::Hidden || self.panel == Some(PanelKind::Tabs) || self.fullscreen.is_some() {
+        if self.narrow || self.settings.tabs != TabsAt::Hidden || self.panel == Some(PanelKind::Tabs) || self.fullscreen.is_some() {
             return;
         }
         self.toggle_panel(PanelKind::Tabs);
@@ -1771,6 +1786,9 @@ impl App {
             "fx": { "on": self.settings.effects == Effects::On, "glass": self.settings.glass.0, "sheen": self.settings.sheen.0, "speed": self.settings.speed.name() },
             "style": self.settings.style.name(),
             "iconSet": self.settings.icon_set.name(),
+            "narrow": self.narrow,
+            "narrowMode": self.settings.narrow.name(),
+            "touch": self.settings.touch == Touch::On,
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
