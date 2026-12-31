@@ -1,5 +1,6 @@
 <script lang="ts">
   import { send } from './host'
+  import Icon from './Icon.svelte'
 
   type Section = { id: string; title: string; items?: string[]; keys?: [string, string][] }
   // Текст приходит из программы только вместе с открытой справкой (crates/shell/src/help.json).
@@ -12,7 +13,7 @@
 
 <header>
   <h1>Справка</h1>
-  <button id="help-close" title="Закрыть справку (Esc)" onclick={() => send('panel')}>✕ Закрыть</button>
+  <button id="help-close" title="Закрыть справку (Esc)" onclick={() => send('panel')}><Icon name="close" size={14} /> Закрыть</button>
 </header>
 <div class="help">
   <nav>

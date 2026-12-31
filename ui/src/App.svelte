@@ -6,6 +6,7 @@
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
   import Sound from './Sound.svelte'
+  import Icon from './Icon.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; state: 'live' | 'sleeping' | 'unloaded'; loading: boolean; private: boolean; split: boolean; sound: 'playing' | 'muted' | null; pinned: boolean }
   type State = {
@@ -271,15 +272,15 @@
   <!-- Пустое место тянет окно, двойной щелчок разворачивает. -->
   <div class="drag"></div>
   <div class="window">
-    <button title="Свернуть" onclick={() => send('window', { action: 'min' })}>&#x2013;</button>
-    <button title={s.maximized ? 'Восстановить' : 'Развернуть'} onclick={() => send('window', { action: 'max' })}>{s.maximized ? '❐' : '□'}</button>
-    <button class="close" title="Закрыть" onclick={() => send('window', { action: 'close' })}>✕</button>
+    <button title="Свернуть" onclick={() => send('window', { action: 'min' })}><Icon name="winMin" size={14} /></button>
+    <button title={s.maximized ? 'Восстановить' : 'Развернуть'} onclick={() => send('window', { action: 'max' })}><Icon name={s.maximized ? 'winRestore' : 'winMax'} size={14} /></button>
+    <button class="close" title="Закрыть" onclick={() => send('window', { action: 'close' })}><Icon name="close" size={14} /></button>
   </div>
 {/snippet}
 
 {#snippet newTabs()}
-  <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}>+</button>
-  <button class="new incognito-new" title="Новая приватная вкладка: без истории и паролей (Ctrl+Shift+N)" onclick={() => send('newPrivate')}>🕶</button>
+  <button class="new" title="Новая вкладка (Ctrl+T)" onclick={() => send('new')}><Icon name="plus" /></button>
+  <button class="new incognito-new" title="Новая приватная вкладка: без истории и паролей (Ctrl+Shift+N)" onclick={() => send('newPrivate')}><Icon name="incognito" /></button>
 {/snippet}
 
 {#snippet tabStrip()}
@@ -288,12 +289,12 @@
   {#each s.tabs as t (t.id)}
     <div class="tab" role="tab" tabindex="-1" data-tab={t.id} class:active={t.id === s.active} class:idle={t.state !== 'live'} class:carried={t.id === carried?.id} class:private={t.private} class:parted={t.split} class:pinned={t.pinned} animate:flip={{ duration: 140 }} oncontextmenu={(e) => menu(e, t.id)}>
       <button class="name" title={`${t.private ? 'Приватная: ' : ''}${t.pinned ? 'Закреплена: ' : ''}${label(t)}${t.split ? ' (в параллельном просмотре)' : ''}${t.pinned ? '. Правая кнопка: открепить' : ''}`} onclick={() => send('activate', { id: t.id })} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })} onpointerdown={(e) => take(e, t.id)}>
-        {#if t.private}<i class="mask">🕶</i>{/if}
+        {#if t.private}<i class="mask"><Icon name="incognito" size={14} /></i>{/if}
         {#if t.loading}<span class="dot">…</span>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" draggable="false" />{:else if icons || t.pinned}<b>{label(t)[0].toUpperCase()}</b>{/if}
         <span>{label(t)}</span>
       </button>
       {#if t.sound}<Sound id={t.id} state={t.sound} />{/if}
-      {#if !t.pinned}<button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}>×</button>{/if}
+      {#if !t.pinned}<button class="x" title="Закрыть (Ctrl+W)" onclick={() => send('close', { id: t.id })}><Icon name="close" size={12} /></button>{/if}
     </div>
   {/each}
   {@render newTabs()}
@@ -317,20 +318,20 @@
 
 {#snippet tool(id: string)}
   {#if id === 'back'}
-    <button title="Назад (Alt+←)" disabled={!s.back} onclick={() => send('back')}>←</button>
+    <button title="Назад (Alt+←)" disabled={!s.back} onclick={() => send('back')}><Icon name="back" /></button>
   {:else if id === 'forward'}
-    <button title="Вперёд (Alt+→)" disabled={!s.forward} onclick={() => send('forward')}>→</button>
+    <button title="Вперёд (Alt+→)" disabled={!s.forward} onclick={() => send('forward')}><Icon name="forward" /></button>
   {:else if id === 'reload'}
     {#if tab?.loading}
-      <button title="Остановить" onclick={() => send('stop')}>✕</button>
+      <button title="Остановить" onclick={() => send('stop')}><Icon name="close" /></button>
     {:else}
-      <button title="Обновить (F5)" onclick={() => send('reload')}>⟳</button>
+      <button title="Обновить (F5)" onclick={() => send('reload')}><Icon name="reload" /></button>
     {/if}
   {:else if id === 'hard'}
-    <button class="hard" title="Обновить начисто: взять всё для этой страницы заново, мимо кэша; вход на сайт останется (Ctrl+F5)" disabled={!tab?.url && !s.editView} onclick={() => send('hardReload')}>🧹</button>
+    <button class="hard" title="Обновить начисто: взять всё для этой страницы заново, мимо кэша; вход на сайт останется (Ctrl+F5)" disabled={!tab?.url && !s.editView} onclick={() => send('hardReload')}><Icon name="hard" /></button>
   {:else if id === 'address'}
     <form onsubmit={go} class:private={tab?.private}>
-      {#if tab?.private}<span class="incognito" title="История, вкладка и пароли после закрытия не сохраняются">🕶 Приватная</span>{/if}
+      {#if tab?.private}<span class="incognito" title="История, вкладка и пароли после закрытия не сохраняются"><Icon name="incognito" size={14} /> Приватная</span>{/if}
       <input
         bind:this={input}
         value={typed ?? tab?.url ?? ''}
@@ -344,35 +345,35 @@
     <!-- Только когда на странице есть видео; поверх самой страницы ничего не рисуется. -->
     {#if s.video && !s.editView}
       <button class="pip" class:pressed={s.pip} aria-pressed={!!s.pip} title={s.pip ? 'Видео в маленьком окне: нажмите, чтобы вернуть на страницу' : 'Картинка в картинке: видео в маленьком окне поверх других программ'} onclick={() => send('pip')}>
-        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.8" y="4.2" width="14.4" height="11.6" rx="1.6" /><rect x="9.2" y="9.6" width="6" height="4.4" rx="1" fill="currentColor" /></svg>
+        <Icon name="pip" size={18} />
       </button>
     {/if}
   {:else if id === 'star'}
-    <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}>{s.bookmarked ? '★' : '☆'}</button>
+    <button class="star" title="В избранное (Ctrl+D)" onclick={() => send('bookmark')}><Icon name={s.bookmarked ? 'starOn' : 'star'} /></button>
   {:else if id === 'pin'}
-    <button class="pin" class:pressed={s.pinned} disabled={!tab?.url && !s.editView} title={s.pinned ? 'Убрать из быстрого доступа' : 'Добавить сайт в быстрый доступ (плитки на новой вкладке)'} onclick={() => send('pin')}>📌</button>
+    <button class="pin" class:pressed={s.pinned} disabled={!tab?.url && !s.editView} title={s.pinned ? 'Убрать из быстрого доступа' : 'Добавить сайт в быстрый доступ (плитки на новой вкладке)'} onclick={() => send('pin')}><Icon name="pin" /></button>
   {:else if id === 'shield'}
     {#if s.protected !== null || s.editView}
       <button class="shield" class:off={!s.protected} class:pressed={s.panel === 'blocker'} title="Блокировщик: уровень для сайта и журнал" onclick={() => send('panel', { kind: 'blocker' })}>
-        🛡 {s.protected ? s.blocked : 'выкл'}
+        <Icon name={s.protected ? 'shield' : 'shieldOff'} /> {s.protected ? s.blocked : 'выкл'}
       </button>
     {/if}
   {:else if id === 'search'}
-    <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}>🔍</button>
+    <button title="Поиск везде (Ctrl+K)" class="find" class:pressed={s.panel === 'search'} onclick={() => send('panel', { kind: 'search' })}><Icon name="search" /></button>
   {:else if id === 'overview'}
-    <button title="Обзор вкладок плитками (Ctrl+Shift+E)" class="overview" class:pressed={s.panel === 'overview'} onclick={() => send('panel', { kind: 'overview' })}>▦</button>
+    <button title="Обзор вкладок плитками (Ctrl+Shift+E)" class="overview" class:pressed={s.panel === 'overview'} onclick={() => send('panel', { kind: 'overview' })}><Icon name="overview" /></button>
   {:else if id === 'split'}
-    <button title="Параллельный просмотр: 2–4 вкладки на одном экране" class="parallel" class:pressed={!!s.split} onclick={() => send('split', { action: 'menu' })}>◫</button>
+    <button title="Параллельный просмотр: 2–4 вкладки на одном экране" class="parallel" class:pressed={!!s.split} onclick={() => send('split', { action: 'menu' })}><Icon name="split" /></button>
   {:else if id === 'bookmarks'}
-    <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}>☰</button>
+    <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}><Icon name="bookmarks" /></button>
   {:else if id === 'history'}
-    <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}>🕘</button>
+    <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}><Icon name="history" /></button>
   {:else if id === 'downloads'}
-    <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}>⭳</button>
+    <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}><Icon name="downloads" /></button>
   {:else if id === 'devtools'}
-    <button title="Инструменты разработчика (F12)" class="inspect" class:pressed={s.inspecting} disabled={!tab?.url && !s.editView} onclick={() => send('devtools')}>🛠</button>
+    <button title="Инструменты разработчика (F12)" class="inspect" class:pressed={s.inspecting} disabled={!tab?.url && !s.editView} onclick={() => send('devtools')}><Icon name="devtools" /></button>
   {:else if id === 'settings'}
-    <button title="Настройки (Ctrl+,)" class="gear" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}>⚙</button>
+    <button title="Настройки (Ctrl+,)" class="gear" class:pressed={s.panel === 'settings'} onclick={() => send('panel', { kind: 'settings' })}><Icon name="settings" /></button>
   {/if}
 {/snippet}
 
@@ -388,13 +389,13 @@
         <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
         <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
         {#if id !== 'address' && id !== 'settings'}
-          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}>{shown ? '×' : '+'}</button>
+          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}><Icon name={shown ? 'close' : 'plus'} size={10} /></button>
         {/if}
       {/if}
     </div>
   {/each}
   {#if s.tabsAt === 'hidden'}
-    <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}>▤ {s.tabs.length}</button>
+    <button class="count" class:pressed={s.panel === 'tabs'} title="Вкладки (Ctrl+Shift+A)" onclick={() => send('panel', { kind: 'tabs' })}><Icon name="list" /> {s.tabs.length}</button>
     {@render newTabs()}
   {/if}
   {#if s.notice}<span class="notice">{s.notice}</span>{/if}
@@ -403,11 +404,11 @@
       <span>{s.offer.update ? 'Обновить пароль' : 'Сохранить пароль'} {s.offer.username} на {s.offer.site}?</span>
       <button class="yes" onclick={() => send('offer', { answer: 'save' })}>Да</button>
       <button class="never" title="Больше не спрашивать на этом сайте" onclick={() => send('offer', { answer: 'never' })}>Никогда</button>
-      <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}>✕</button>
+      <button class="later" title="Не сейчас" onclick={() => send('offer', { answer: 'later' })}><Icon name="close" size={14} /></button>
     </span>
   {/if}
   {#if (s.update?.found || s.update?.ready) && s.panel !== 'settings'}
-    <button class="fresh" title="Подробности в настройках" onclick={() => send('panel', { kind: 'settings' })}>⬆ Обновление</button>
+    <button class="fresh" title="Подробности в настройках" onclick={() => send('panel', { kind: 'settings' })}><Icon name="up" size={14} /> Обновление</button>
   {/if}
   {#if s.ask}
     <span class="offer ask" title={`Сайт ${s.ask.site} хочет ${s.ask.what}`}>
@@ -415,14 +416,14 @@
       <span><b>{s.ask.site.length > 40 ? '…' + s.ask.site.slice(-40) : s.ask.site}</b> хочет {s.ask.what}</span>
       <button class="yes" disabled={ripe !== s.ask.id} onclick={() => send('permit', { id: s.ask!.id, answer: 'allow' })}>Разрешить</button>
       <button class="never" title="Запретить и запомнить" disabled={ripe !== s.ask.id} onclick={() => send('permit', { id: s.ask!.id, answer: 'deny' })}>Запретить</button>
-      <button class="later" title="Не сейчас" onclick={() => send('permit', { id: s.ask!.id, answer: 'later' })}>✕</button>
+      <button class="later" title="Не сейчас" onclick={() => send('permit', { id: s.ask!.id, answer: 'later' })}><Icon name="close" size={14} /></button>
     </span>
   {/if}
   {#if s.zoom !== 100}
     <button title="Вернуть 100% (Ctrl+0)" onclick={() => send('zoomReset')}>{s.zoom}%</button>
   {/if}
   {#if s.keys > 0 || s.panel === 'passwords'}
-    <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}>🔑 {s.keys}</button>
+    <button class="keys" class:pressed={s.panel === 'passwords'} title="Пароли для этого сайта (Ctrl+Shift+L заполняет)" onclick={() => send('panel', { kind: 'passwords' })}><Icon name="key" /> {s.keys}</button>
   {/if}
   {#if s.editView}<span class="notice">Изменение вида</span><button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
   {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}

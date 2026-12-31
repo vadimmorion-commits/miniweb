@@ -340,6 +340,8 @@ impl App {
             Ok(true) => {
                 self.filtering.borrow_mut().policy.global = self.settings.level;
                 match key {
+                    // Значки меняются вместе со стилем; потом набор можно выбрать отдельно.
+                    "style" if self.settings.set(&self.storage, "icon_set", value).is_err() => self.notice = "Не удалось сохранить настройку".into(),
                     "theme" => self.apply_theme(),
                     "devtools" => self.devtools_moved_setting(),
                     "video_resume" => self.video_switched(),

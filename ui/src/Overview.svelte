@@ -3,6 +3,7 @@
   import Groups from './Groups.svelte'
   import GroupName from './GroupName.svelte'
   import Choice from './Choice.svelte'
+  import Icon from './Icon.svelte'
 
   type Tab = { id: number; title: string; url: string; icon: string; private: boolean; split?: boolean; pinned?: boolean }
   let { tabs, active, groups, group, icons, layout }: { tabs: Tab[]; active: number; groups: [number, string][]; group: number; icons: Record<string, string>; layout: string } = $props()
@@ -85,35 +86,35 @@
   <Choice id="overview-layout" label="Вид обзора" options={layouts} value={layout} pick={(value) => send('set', { key: 'overview_layout', value })} />
   <Groups {groups} current={group} />
   <GroupName {groups} />
-  <button id="overview-new" title="Новая вкладка (Ctrl+T)" onclick={() => open('new')}>+ Вкладка</button>
-  <button id="overview-private" title="Приватная вкладка (Ctrl+Shift+N)" onclick={() => open('newPrivate')}>🕶 Приватная</button>
-  <button id="overview-close" title="Закрыть обзор (Esc)" onclick={() => send('panel')}>✕ Закрыть</button>
+  <button id="overview-new" title="Новая вкладка (Ctrl+T)" onclick={() => open('new')}><Icon name="plus" size={14} /> Вкладка</button>
+  <button id="overview-private" title="Приватная вкладка (Ctrl+Shift+N)" onclick={() => open('newPrivate')}><Icon name="incognito" size={14} /> Приватная</button>
+  <button id="overview-close" title="Закрыть обзор (Esc)" onclick={() => send('panel')}><Icon name="close" size={14} /> Закрыть</button>
 </header>
 <div class="view" data-layout={layout} onwheel={wheel}>
-{#if layout === 'sheets'}<button class="arrow" id="sheet-prev" title="Предыдущий лист (PageUp)" disabled={!sheet} onclick={() => go((sheet - 1) * PER_SHEET)}>‹</button>{/if}
+{#if layout === 'sheets'}<button class="arrow" id="sheet-prev" title="Предыдущий лист (PageUp)" disabled={!sheet} onclick={() => go((sheet - 1) * PER_SHEET)}><Icon name="left" size={18} /></button>{/if}
 <ul bind:this={list} class:odd={sheet % 2 === 1}>
   {#each drawn as { t, i } (t.id)}
     <li class="sheen" data-offset={layout === 'carousel' ? i - at : null} style:--o={layout === 'carousel' ? i - at : null} class:active={t.id === active} class:picked={i === at} class:private={t.private} oncontextmenu={(e) => (e.preventDefault(), send('tabMenu', { id: t.id }))}>
       <button class="card" title={t.url} onclick={() => (layout === 'carousel' && i !== at ? go(i) : choose(t.id))} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
         <span class="head">
-          {#if t.private}<i>🕶</i>{:else if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}<i class="letter">{label(t)[0].toUpperCase()}</i>{/if}
-          <b>{t.split ? '◫ ' : ''}{label(t)}</b>
+          {#if t.private}<i><Icon name="incognito" /></i>{:else if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}<i class="letter">{label(t)[0].toUpperCase()}</i>{/if}
+          <b>{#if t.split}<Icon name="split" size={14} /> {/if}{label(t)}</b>
         </span>
         <small>{t.pinned ? 'закреплена · ' : ''}{t.url || 'пустая'}</small>
       </button>
-      {#if !t.pinned}<button class="x" title="Закрыть вкладку" onclick={() => send('close', { id: t.id })}>×</button>{/if}
+      {#if !t.pinned}<button class="x" title="Закрыть вкладку" onclick={() => send('close', { id: t.id })}><Icon name="close" size={14} /></button>{/if}
     </li>
   {/each}
 </ul>
-{#if layout === 'sheets'}<button class="arrow" id="sheet-next" title="Следующий лист (PageDown)" disabled={sheet >= sheets - 1} onclick={() => go((sheet + 1) * PER_SHEET)}>›</button>{/if}
+{#if layout === 'sheets'}<button class="arrow" id="sheet-next" title="Следующий лист (PageDown)" disabled={sheet >= sheets - 1} onclick={() => go((sheet + 1) * PER_SHEET)}><Icon name="right" size={18} /></button>{/if}
 </div>
 {#if !found.length}
   <p class="hint">Ничего не нашлось.</p>
 {:else if layout === 'carousel'}
   <div class="pager">
-    <button id="carousel-prev" disabled={!at} onclick={() => go(at - 1)}>‹ Назад</button>
+    <button id="carousel-prev" disabled={!at} onclick={() => go(at - 1)}><Icon name="left" size={14} /> Назад</button>
     <span id="carousel-at">{at + 1} / {found.length}</span>
-    <button id="carousel-next" disabled={at >= found.length - 1} onclick={() => go(at + 1)}>Вперёд ›</button>
+    <button id="carousel-next" disabled={at >= found.length - 1} onclick={() => go(at + 1)}>Вперёд <Icon name="right" size={14} /></button>
   </div>
   <p class="hint">Стрелки и колесо мыши листают, Enter открывает среднюю вкладку. Щелчок по боковой ставит её в середину.</p>
 {:else if layout === 'sheets'}

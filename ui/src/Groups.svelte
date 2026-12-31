@@ -1,5 +1,6 @@
 <script lang="ts">
   import { send } from './host'
+  import Icon from './Icon.svelte'
 
   // Кнопки групп: только номера, все одного размера — переключение ничего не сдвигает. Имя в подсказке.
   // Что внутри чужой группы, здесь не видно и не хранится.
@@ -18,7 +19,7 @@
     <button class="chip pick" class:current={id === current} class:drop={drop === String(id)} data-group={id} title={`${title} (Ctrl+${i + 1}). Правая кнопка: переименовать или удалить`} aria-pressed={id === current} onclick={() => send('group', { action: 'switch', id })} ondblclick={() => send('group', { action: 'ask', id })} oncontextmenu={(e) => menu(e, id)}>{i + 1}</button>
   {/each}
   {#if groups.length < LIMIT}
-    <button class="chip add" class:drop={drop === 'new'} data-group="new" title="Новая группа вкладок" onclick={() => send('group', { action: 'add' })}>⊞</button>
+    <button class="chip add" class:drop={drop === 'new'} data-group="new" title="Новая группа вкладок" onclick={() => send('group', { action: 'add' })}><Icon name="groupAdd" /></button>
   {/if}
 </div>
 

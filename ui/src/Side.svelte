@@ -7,6 +7,7 @@
   import Help from './Help.svelte'
   import Choice from './Choice.svelte'
   import Sound from './Sound.svelte'
+  import Icon from './Icon.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
@@ -32,6 +33,7 @@
     videoResume: boolean
     sleepAfter: string
     style: string
+    iconSet: string
     sleepUsual: [number, number]
     permissions?: [number, string, string, boolean][]
     backup?: string
@@ -64,6 +66,7 @@
   const themes = [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']] as const
   const sleeps = [['auto', 'Как сейчас'], ['15', '15 мин'], ['30', '30 мин'], ['60', '60 мин'], ['never', 'Никогда']] as const
   const styles = [['strict', 'Строгий'], ['soft', 'Мягкий'], ['arch', 'Собранный']] as const
+  const iconSets = [['strict', 'Тонкие'], ['soft', 'Округлые'], ['arch', 'Чертёж']] as const
   const speeds = [['fast', 'Быстро'], ['normal', 'Обычно'], ['smooth', 'Плавно']] as const
   const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа'], ['hidden', 'Скрытые']] as const
   const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
@@ -263,27 +266,27 @@
       {#each found as t, i (t.id)}
         <li class="tab" class:active={t.id === s.active} class:picked={query !== '' && i === picked} oncontextmenu={(e) => menu(e, t.id)}>
           <button class="name" title={t.private ? `Приватная: ${t.url}` : t.url} onclick={() => choose(t.id)} onauxclick={(e) => e.button === 1 && send('close', { id: t.id })}>
-            {#if t.private}<i class="mask">🕶</i>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
+            {#if t.private}<i class="mask"><Icon name="incognito" size={14} /></i>{:else if icon[t.icon]}<img src={icon[t.icon]} alt="" />{:else}<i></i>{/if}
             <span>{label(t)}</span>
           </button>
           {#if t.sound}<Sound id={t.id} state={t.sound} />{/if}
-          {#if t.pinned}<small title="Закреплённая: открепить — правой кнопкой">закреплена</small>{:else}<button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}>×</button>{/if}
+          {#if t.pinned}<small title="Закреплённая: открепить — правой кнопкой">закреплена</small>{:else}<button class="x" title="Закрыть" onclick={() => send('close', { id: t.id })}><Icon name="close" size={12} /></button>{/if}
         </li>
       {/each}
     </ul>
-    <button class="wide" id="new-tab" onclick={() => open()}>+ Новая вкладка</button>
-    <button class="wide" id="new-private" title="Ctrl+Shift+N: без истории, паролей и следов после закрытия" onclick={() => open('newPrivate')}>🕶 Приватная вкладка</button>
+    <button class="wide" id="new-tab" onclick={() => open()}><Icon name="plus" size={14} /> Новая вкладка</button>
+    <button class="wide" id="new-private" title="Ctrl+Shift+N: без истории, паролей и следов после закрытия" onclick={() => open('newPrivate')}><Icon name="incognito" size={14} /> Приватная вкладка</button>
   {:else if s?.panel === 'passwords'}
     <h2>Пароли</h2>
     {#snippet rows(list: Login[])}
       <ul>
         {#each list as l (l.id)}
           <li class="login">
-            <span>{#if l.locked}<b title="Под мастер-паролем">🔒 </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
+            <span>{#if l.locked}<b title="Под мастер-паролем"><Icon name="lock" size={14} /> </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
             {#if l.here}<button class="fill" title="Заполнить форму (Ctrl+Shift+L)" onclick={() => send('pwFill', { id: l.id })}>Заполнить</button>{/if}
-            <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}>👁</button>
-            <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}>⧉</button>
-            <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}>×</button>
+            <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}><Icon name="eye" /></button>
+            <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}><Icon name="copy" /></button>
+            <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}><Icon name="close" size={12} /></button>
           </li>
         {/each}
       </ul>
@@ -301,7 +304,7 @@
         </form>
       {/if}
       {#if s.passwords?.status}<p id="pw-status">{s.passwords.status}</p>{/if}
-      {#if s.passwords?.unlocked}<button class="wide" id="pw-lock-now" title="Иначе запрётся само через 5 минут" onclick={() => ((shown = null), send('pwLockNow'))}>🔒 Запереть сейчас</button>{/if}
+      {#if s.passwords?.unlocked}<button class="wide" id="pw-lock-now" title="Иначе запрётся само через 5 минут" onclick={() => ((shown = null), send('pwLockNow'))}><Icon name="lock" size={14} /> Запереть сейчас</button>{/if}
     </div>
     {#if s.passwords?.pageOrigin}
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
@@ -359,6 +362,8 @@
     <div class="box" id="appearance">
       <h3>Оформление</h3>
       <Choice id="style" label="Стиль" options={styles} value={s.style} pick={(v) => set('style', v)} />
+      <span>Значки</span>
+      <Choice id="icon-set" label="Значки" options={iconSets} value={s.iconSet} pick={(v) => set('icon_set', v)} />
       <p>Цвета</p>
       <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
         {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}
@@ -531,12 +536,12 @@
       <label><input type="checkbox" id="autofill" checked={s.autofill} onchange={(e) => set('autofill', e.currentTarget.checked ? 'on' : 'off')} />Подставлять самим, если пароль на сайте один</label>
       <label><input type="checkbox" id="offer-save" checked={s.offerSave} onchange={(e) => set('offer_save', e.currentTarget.checked ? 'on' : 'off')} />Предлагать сохранить после входа</label>
     </fieldset>
-    <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}>🔑 Пароли…</button>
+    <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}><Icon name="key" size={14} /> Пароли…</button>
     {/if}
     {#if s.journal}
       <button class="wide" id="journal" title="Что ломалось: без адресов и паролей" onclick={() => send('journal')}>Открыть журнал ошибок…</button>
     {/if}
-    <button class="wide" title="Ctrl+P" onclick={print}>⎙ Печать…</button>
+    <button class="wide" title="Ctrl+P" onclick={print}><Icon name="print" size={14} /> Печать…</button>
     <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>
@@ -561,7 +566,7 @@
       {#each log as [at, site, domain, kind, list], i (i)}
         <li title={`${list}\nна ${site}, ${kind}`}>
           <span>{domain}<small>{time(at)} · {list.split(':')[0]}</small></span>
-          <button title="Всегда разрешать этот домен" onclick={() => send('allow', { domain })}>✓</button>
+          <button title="Всегда разрешать этот домен" onclick={() => send('allow', { domain })}><Icon name="check" size={14} /></button>
         </li>
       {/each}
     </ul>

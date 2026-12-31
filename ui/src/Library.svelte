@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import Icon from './Icon.svelte'
   import { host, send } from './host'
 
   let { panel }: { panel: 'search' | 'bookmarks' | 'history' | 'downloads' } = $props()
@@ -214,7 +215,7 @@
   <input class="query" id="marks" placeholder="Поиск в избранном" spellcheck="false" bind:value={query} />
   <form class="new" onsubmit={create}>
     <input class="query" id="folder-name" placeholder="Новая папка" spellcheck="false" bind:value={newFolder} />
-    <button class="act" id="folder-add" title="Создать папку">+</button>
+    <button class="act" id="folder-add" title="Создать папку"><Icon name="plus" /></button>
   </form>
   {#if status}<p id="lib-status">{status}</p>{/if}
   {#if canUnsort}<button class="wide" id="unsort" onclick={() => send('libUnsort')}>Вернуть, как было до разбора</button>{/if}
@@ -227,7 +228,7 @@
       <label><input type="checkbox" id="sort-all" bind:checked={everything} onchange={propose} /> и те, что уже в папках</label>
       {#if !proposal.length}<p id="sort-none">Перекладывать нечего: для этих ссылок правила не нашли папку.</p>{/if}
       {#each targets as to (to)}
-        <div class="target">→ {to}</div>
+        <div class="target"><Icon name="forward" size={14} /> {to}</div>
         {#each proposal.filter((p) => p.to === to) as p (p.id)}
           <label class="move">
             <input type="checkbox" checked={!unchecked.includes(p.id)} onchange={() => (unchecked = unchecked.includes(p.id) ? unchecked.filter((i) => i !== p.id) : [...unchecked, p.id])} />
@@ -247,7 +248,7 @@
           {#each group as m (m.id)}
             <li>
               <span title={m.url}>{m.title || m.url}<small>{m.folder || 'Без папки'} · {m.url}</small></span>
-              <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» (${m.url}) из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
+              <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» (${m.url}) из избранного?`, run: () => send('libDelete', { id: m.id }) })}><Icon name="close" size={12} /></button>
             </li>
           {/each}
         </ul>
@@ -265,14 +266,14 @@
     {@const inside = shown.filter((m) => m.folder === folder)}
     <details open={!folder || !!query || !!only} data-folder={folder} class:over={drag?.moved && drag.over === folder}>
       <summary>{folder || 'Без папки'} <small>({inside.length})</small></summary>
-      {#if folder}<button class="wide here" onclick={() => send('libHere', { folder })}>+ открытую страницу сюда</button>{/if}
+      {#if folder}<button class="wide here" onclick={() => send('libHere', { folder })}><Icon name="plus" size={14} /> открытую страницу сюда</button>{/if}
       {#if folder && !inside.length && !query}<button class="wide drop" onclick={() => (confirm = { text: `Удалить пустую папку «${folder}»?`, run: () => send('libFolderDelete', { folder }) })}>Удалить папку</button>{/if}
       <ul>
         {#each inside as m (m.id)}
           <li class="mark">
             <button class="row" title={m.url} onpointerdown={(e) => grab(e, m)} onclick={(e) => dragged || pick({ kind: 'bookmark', url: m.url }, e.ctrlKey)}><span>{m.title || m.url}{#if m.tags}<small>{m.tags}</small>{/if}</span></button>
-            <button class="act edit" title="Название, папка и метки" onclick={() => (edited = { ...m, fresh: '' })}>✎</button>
-            <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => send('libDelete', { id: m.id }) })}>×</button>
+            <button class="act edit" title="Название, папка и метки" onclick={() => (edited = { ...m, fresh: '' })}><Icon name="edit" size={14} /></button>
+            <button class="act del" title="Удалить" onclick={() => (confirm = { text: `Удалить «${m.title || m.url}» из избранного?`, run: () => send('libDelete', { id: m.id }) })}><Icon name="close" size={12} /></button>
           </li>
         {/each}
       </ul>
@@ -300,7 +301,7 @@
       {#if !query && (!i || day(v.time) !== day(visits[i - 1].time))}<li class="day">{day(v.time)}</li>{/if}
       <li class="visit">
         <button class="row" title={v.url} onclick={(e) => pick({ kind: 'history', url: v.url }, e.ctrlKey)}><span>{v.title || v.url}<small>{query ? when(v.time) : time(v.time)} · {v.url.split('/')[2]}</small></span></button>
-        <button class="act del" title="Убрать из истории" onclick={() => (confirm = { text: `Убрать из истории «${v.title || v.url}»?`, run: () => send('libForget', { url: v.url, text: query }) })}>×</button>
+        <button class="act del" title="Убрать из истории" onclick={() => (confirm = { text: `Убрать из истории «${v.title || v.url}»?`, run: () => send('libForget', { url: v.url, text: query }) })}><Icon name="close" size={12} /></button>
       </li>
     {/each}
   </ul>
@@ -314,9 +315,9 @@
       <li class="load">
         <span>{d.name}<small>{d.from} · {when(d.time)}</small>
           <small>{#if d.state === 'running'}{bytes(d.size)}{d.total > 0 ? ` из ${bytes(d.total)}` : ''}{:else if d.state === 'failed'}не скачано{:else if !d.exists}файла уже нет{:else}{bytes(d.size)}{/if}</small></span>
-        {#if d.state === 'running'}<button class="act cancel" title="Отменить" onclick={() => send('libCancel', { id: d.id })}>■</button>{/if}
-        {#if d.open && d.exists}<button class="act" title="Открыть" onclick={() => send('libOpen', { id: d.id })}>↗</button>{/if}
-        {#if d.state === 'done' && d.exists}<button class="act" title="Показать в папке" onclick={() => send('libFolder', { id: d.id })}>📂</button>{/if}
+        {#if d.state === 'running'}<button class="act cancel" title="Отменить" onclick={() => send('libCancel', { id: d.id })}><Icon name="stop" size={14} /></button>{/if}
+        {#if d.open && d.exists}<button class="act" title="Открыть" onclick={() => send('libOpen', { id: d.id })}><Icon name="external" size={14} /></button>{/if}
+        {#if d.state === 'done' && d.exists}<button class="act" title="Показать в папке" onclick={() => send('libFolder', { id: d.id })}><Icon name="folder" size={14} /></button>{/if}
       </li>
     {/each}
   </ul>

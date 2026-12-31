@@ -1770,6 +1770,7 @@ impl App {
             "overviewLayout": self.settings.overview_layout.name(),
             "fx": { "on": self.settings.effects == Effects::On, "glass": self.settings.glass.0, "sheen": self.settings.sheen.0, "speed": self.settings.speed.name() },
             "style": self.settings.style.name(),
+            "iconSet": self.settings.icon_set.name(),
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,

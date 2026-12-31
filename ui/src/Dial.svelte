@@ -3,6 +3,7 @@
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Choice from './Choice.svelte'
+  import Icon from './Icon.svelte'
 
   type Tile = { url: string; title: string; icon: string }
   type Offer = { url: string; title: string; from: string }
@@ -190,23 +191,23 @@
       <span class="face">{#if icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{:else}{label(t)[0]?.toUpperCase()}{/if}</span>
       <span class="name">{label(t)}</span>
     </button>
-    <button class="act edit" title="Переименовать" onclick={() => (renaming = { url: t.url, title: t.title })}>✎</button>
-    <button class="act del" class:sure={doomed === t.url} title={doomed === t.url ? 'Нажмите ещё раз, чтобы убрать' : 'Убрать из быстрого доступа'} onclick={() => remove(t.url)} onpointerleave={() => (doomed = '')}>×</button>
+    <button class="act edit" title="Переименовать" onclick={() => (renaming = { url: t.url, title: t.title })}><Icon name="edit" size={14} /></button>
+    <button class="act del" class:sure={doomed === t.url} title={doomed === t.url ? 'Нажмите ещё раз, чтобы убрать' : 'Убрать из быстрого доступа'} onclick={() => remove(t.url)} onpointerleave={() => (doomed = '')}><Icon name="close" size={12} /></button>
   {/if}
 {/snippet}
 
 {#snippet plus()}
   <button class="open add" id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}>
-    <span class="face">+</span>
+    <span class="face"><Icon name="plus" size={20} /></span>
     <span class="name">Добавить сайт</span>
   </button>
 {/snippet}
 
 <div class="dial" data-layout={layout} onwheel={wheel}>
   <div class="layouts"><Choice id="dial-layout" label="Как разложить плитки" options={layouts} value={layout} pick={(value) => send('set', { key: 'dial_layout', value })} /></div>
-  {#if incognito}<p class="note">🕶 Приватная вкладка: история, пароли и сама вкладка не сохраняются.</p>{/if}
+  {#if incognito}<p class="note"><Icon name="incognito" /> Приватная вкладка: история, пароли и сама вкладка не сохраняются.</p>{/if}
   <div class="stage">
-    {#if layout === 'pages'}<button class="arrow" id="dial-prev" title="Предыдущий лист (←)" disabled={pages < 2} data-page={(page + pages - 1) % pages} onclick={() => step(-1)}>‹</button>{/if}
+    {#if layout === 'pages'}<button class="arrow" id="dial-prev" title="Предыдущий лист (←)" disabled={pages < 2} data-page={(page + pages - 1) % pages} onclick={() => step(-1)}><Icon name="left" size={18} /></button>{/if}
     <div class="tiles" class:odd={page % 2 === 1} bind:this={grid}>
       {#each drawn as { t, at } (t.url)}
         <div class="tile" data-dial={t.url} class:carried={carried?.url === t.url} class:top={layout === 'circle' && at === 0} style:transform={layout === 'circle' ? spot(at) : null} animate:flip={{ duration: layout === 'circle' ? 0 : 140 }} onpointerenter={() => (pointed = t.url)}>
@@ -221,13 +222,13 @@
             <small>{centre.url.replace(/^https?:\/\//, '')}</small>
             <button id="dial-go" onclick={() => send('dialOpen', { url: centre.url, newTab: false })}>Открыть</button>
           {/if}
-          <button id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}>+ Добавить сайт</button>
+          <button id="dial-add" class:pressed={adding} title="Добавить сайт в быстрый доступ" onclick={start}><Icon name="plus" size={14} /> Добавить сайт</button>
         </div>
       {:else if layout !== 'pages' || page === pages - 1}
         <div class="tile">{@render plus()}</div>
       {/if}
     </div>
-    {#if layout === 'pages'}<button class="arrow" id="dial-next" title="Следующий лист (→)" disabled={pages < 2} data-page={(page + 1) % pages} onclick={() => step(1)}>›</button>{/if}
+    {#if layout === 'pages'}<button class="arrow" id="dial-next" title="Следующий лист (→)" disabled={pages < 2} data-page={(page + 1) % pages} onclick={() => step(1)}><Icon name="right" size={18} /></button>{/if}
   </div>
   {#if layout === 'pages'}
     <div class="pager">
@@ -237,8 +238,8 @@
     </div>
   {:else if layout === 'circle' && shown.length > 1}
     <div class="pager">
-      <button id="dial-back" onclick={() => step(-1)}>‹ Повернуть</button>
-      <button id="dial-forward" onclick={() => step(1)}>Дальше ›</button>
+      <button id="dial-back" onclick={() => step(-1)}><Icon name="left" size={14} /> Повернуть</button>
+      <button id="dial-forward" onclick={() => step(1)}>Дальше <Icon name="right" size={14} /></button>
     </div>
   {/if}
 
@@ -248,7 +249,7 @@
         <h3>{from}</h3>
         <div class="offers">
           {#each offers.filter((o) => o.from === from) as o (o.url)}
-            <button class="offer-site" title={o.url} onclick={() => add(o.url, o.title)}>+ {label(o)}</button>
+            <button class="offer-site" title={o.url} onclick={() => add(o.url, o.title)}><Icon name="plus" size={14} /> {label(o)}</button>
           {/each}
         </div>
       {/each}

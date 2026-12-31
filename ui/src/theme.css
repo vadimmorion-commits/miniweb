@@ -52,3 +52,39 @@ button.pressed {
 button:disabled {
   opacity: 0.35;
 }
+/* Значки (icons.ts): набор задаёт толщину и углы линий, `.t` — полутон «Округлых», `.f` — сплошная часть. */
+.i {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: -3px;
+}
+.i-soft {
+  stroke-width: 2;
+}
+.i-arch {
+  stroke-width: 1.35;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.i .f {
+  fill: currentColor;
+}
+.i .b {
+  stroke: none;
+  fill: currentColor;
+  fill-opacity: 0.12;
+}
+.i .d {
+  opacity: 0.45;
+}
+.i-soft .t {
+  fill: currentColor;
+  fill-opacity: 0.16;
+}
+.i-arch rect {
+  rx: 0;
+}

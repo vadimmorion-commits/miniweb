@@ -1,6 +1,7 @@
 <script lang="ts">
   import { send } from './host'
   import Dial from './Dial.svelte'
+  import Icon from './Icon.svelte'
 
   // Параллельный просмотр. Сами страницы — отдельные окна поверх панели: ей достаются рамки, заголовки частей,
   // границы между ними и то, что видно в части без страницы. Места считает программа.
@@ -47,13 +48,13 @@
     <section class="pane" class:focused={p.id === active} class:private={t?.private} data-pane={p.id} style:left={`${p.x}px`} style:top={`${p.y}px`} style:width={`${p.w}px`} style:height={`${p.h}px`}>
       <header>
         <button class="title" title={t?.url || label(t)} onclick={() => activate(p.id)}>
-          {#if t?.private}<i>🕶</i>{:else if t && icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{/if}
+          {#if t?.private}<i><Icon name="incognito" size={14} /></i>{:else if t && icons[t.icon]}<img src={icons[t.icon]} alt="" draggable="false" />{/if}
           <span>{label(t)}</span>
         </button>
         {#if split.panes.length < 4}
-          <button class="turn" title={split.stacked ? 'Расположить рядом' : 'Расположить друг под другом'} onclick={() => { activate(p.id); send('split', { action: 'stack', on: !split.stacked }) }}>{split.stacked ? '◫ Рядом' : '⊟ Друг под другом'}</button>
+          <button class="turn" title={split.stacked ? 'Расположить рядом' : 'Расположить друг под другом'} onclick={() => { activate(p.id); send('split', { action: 'stack', on: !split.stacked }) }}><Icon name={split.stacked ? 'split' : 'stack'} size={14} /> {split.stacked ? 'Рядом' : 'Друг под другом'}</button>
         {/if}
-        <button class="leave" title="Убрать из параллельного просмотра (вкладка останется)" onclick={() => send('split', { action: 'remove', id: p.id })}>✕</button>
+        <button class="leave" title="Убрать из параллельного просмотра (вкладка останется)" onclick={() => send('split', { action: 'remove', id: p.id })}><Icon name="close" size={14} /></button>
       </header>
       <div class="body">
         {#if !t?.url}

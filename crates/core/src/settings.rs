@@ -64,6 +64,9 @@ impl<const D: u8> Percent<D> {
 // Стиль оформления: форма вкладок, панели и кнопок групп. Цвета — отдельно, это палитра.
 choice!(Style { Strict = "strict", Soft = "soft", Arch = "arch" });
 
+// Набор значков из эскизов: тонкие, округлые, чертёж. Выбор стиля ставит свой набор.
+choice!(IconSet { Strict = "strict", Soft = "soft", Arch = "arch" });
+
 // Через сколько минут усыплять вкладку. «auto» — как было всегда: сроки по объёму памяти компьютера.
 choice!(SleepAfter { Auto = "auto", M15 = "15", M30 = "30", M60 = "60", Never = "never" });
 
@@ -137,6 +140,7 @@ pub struct Settings {
     pub speed: Speed,
     pub sleep_after: SleepAfter,
     pub style: Style,
+    pub icon_set: IconSet,
     /// Включённые модули, по порядку `MODULES`.
     pub modules: [Switch; MODULES.len()],
 }
@@ -145,7 +149,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -179,6 +183,7 @@ impl Settings {
             "sheen" => put(&mut self.sheen, Percent::parse(value)),
             "speed" => put(&mut self.speed, Speed::parse(value)),
             "style" => put(&mut self.style, Style::parse(value)),
+            "icon_set" => put(&mut self.icon_set, IconSet::parse(value)),
             "sleep_after" => put(&mut self.sleep_after, SleepAfter::parse(value)),
             _ => match (LISTS.iter().position(|l| l.id == key), MODULES.iter().position(|m| m.0.key() == key)) {
                 (Some(i), _) => put(&mut self.lists[i], Switch::parse(value)),
@@ -191,7 +196,7 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()

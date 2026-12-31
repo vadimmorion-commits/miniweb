@@ -1,5 +1,6 @@
 import { mount } from 'svelte'
 import { host } from './host'
+import { look } from './look.svelte'
 import './theme.css'
 import './effects.css'
 import './styles.css'
@@ -22,6 +23,7 @@ function shine(e: PointerEvent) {
 host.addEventListener('message', (e: MessageEvent) => {
   const fx = e.data.fx
   if (!fx) return
+  look.icons = e.data.iconSet
   // «Строгий» — это вид без добавок, поэтому пометка есть только у двух других.
   if (e.data.style === 'strict') delete root.dataset.style
   else root.dataset.style = e.data.style
