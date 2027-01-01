@@ -315,6 +315,7 @@ impl App {
         let filtering = Filtering {
             policy: Policy::new(settings.level, sites),
             mine: Rules::new(&custom_rules),
+            no_shorts: settings.no_shorts == miniweb_core::settings::NoShorts::On,
             ..Filtering::default()
         };
         // Списки разбираются, пока запускается WebView2.
@@ -1854,6 +1855,7 @@ impl App {
         // Отдельно: в одном `json!` больше полей компилятор уже не разворачивает.
         state["uiScale"] = json!(self.settings.ui_scale.name());
         state["scale"] = json!(self.scale_pct());
+        state["noShorts"] = json!(self.settings.no_shorts == miniweb_core::settings::NoShorts::On);
         // Плитки нужны только пустой вкладке.
         let tiles = if self.dial_shown() { self.storage.tiles().unwrap_or_default() } else { Vec::new() };
         state["dial"] = if self.dial_shown() {

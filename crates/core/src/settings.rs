@@ -103,6 +103,9 @@ impl Narrow {
 // Крупные кнопки под палец (планшет).
 choice!(Touch { Off = "off", On = "on" });
 
+// Не показывать Shorts на YouTube.
+choice!(NoShorts { Off = "off", On = "on" });
+
 // Боковая панель в полтора раза шире: одна на все панели справа.
 choice!(Wide { Off = "off", On = "on" });
 
@@ -183,6 +186,7 @@ pub struct Settings {
     pub rim: Percent<50>,
     pub shadow: Percent<40>,
     pub ui_scale: UiScale,
+    pub no_shorts: NoShorts,
     pub speed: Speed,
     pub sleep_after: SleepAfter,
     pub style: Style,
@@ -200,7 +204,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch", "panel_wide", "tabs_compact", "blur", "sat", "rim", "shadow", "ui_scale"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch", "panel_wide", "tabs_compact", "blur", "sat", "rim", "shadow", "ui_scale", "no_shorts"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -238,6 +242,7 @@ impl Settings {
             "rim" => put(&mut self.rim, Percent::parse(value)),
             "shadow" => put(&mut self.shadow, Percent::parse(value)),
             "ui_scale" => put(&mut self.ui_scale, UiScale::parse(value)),
+            "no_shorts" => put(&mut self.no_shorts, NoShorts::parse(value)),
             "style" => put(&mut self.style, Style::parse(value)),
             "narrow" => put(&mut self.narrow, Narrow::parse(value)),
             "panel_wide" => put(&mut self.panel_wide, Wide::parse(value)),
@@ -256,7 +261,7 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("panel_wide", d.panel_wide.name()), ("tabs_compact", d.tabs_compact.name()), ("ui_scale", d.ui_scale.name()), ("toolbar", ""), ("toolbar_extra", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("panel_wide", d.panel_wide.name()), ("tabs_compact", d.tabs_compact.name()), ("ui_scale", d.ui_scale.name()), ("no_shorts", d.no_shorts.name()), ("toolbar", ""), ("toolbar_extra", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()

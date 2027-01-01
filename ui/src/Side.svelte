@@ -35,6 +35,7 @@
     modules: [string, string, boolean][]
     offerSave: boolean
     videoResume: boolean
+    noShorts: boolean
     sleepAfter: string
     style: string
     iconSet: string
@@ -241,7 +242,7 @@
     ['view', 'Вид', 'стиль цвета значки тема стекло размытие насыщенность грань тень блики скорость крупные кнопки узкий'],
     ['panels', 'Панели и вкладки', 'кнопки панели вкладки сверху слева скрытые поиск инструменты разработчика'],
     ['memory', 'Память и видео', 'усыплять модули видео'],
-    ['guard', 'Защита и реклама', 'блокировка реклама фильтры правила разрешения камера микрофон cookies кэш'],
+    ['guard', 'Защита и реклама', 'блокировка реклама фильтры правила разрешения камера микрофон cookies кэш youtube shorts шорты'],
     ['pass', 'Пароли', 'пароль подстановка'],
     ['data', 'Мои данные', 'синхронизация диск копия загрузки'],
     ['about', 'О программе', 'установить по умолчанию журнал печать'],
@@ -689,6 +690,10 @@
         {#each levels as [value, text] (value)}<option {value}>{text}</option>{/each}
       </select>
     </fieldset>
+    <div data-sec="guard" class="card">
+      <label class="sw-row"><span>Не показывать Shorts на YouTube</span><input type="checkbox" class="toggle" id="no-shorts" checked={s.noShorts} onchange={(e) => set('no_shorts', e.currentTarget.checked ? 'on' : 'off')} /></label>
+      <p class="hint">Шорты пропадают из лент, а ссылка на шорт ведёт на главную.</p>
+    </div>
     <fieldset data-sec="guard" class="card">
       <legend>Списки фильтров</legend>
       {#each s.lists as l (l.id)}

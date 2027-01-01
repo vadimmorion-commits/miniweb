@@ -429,6 +429,10 @@ impl App {
                         self.layout();
                     }
                     "level" => self.protection_changed(),
+                    "no_shorts" => {
+                        self.filtering.borrow_mut().no_shorts = self.settings.no_shorts == miniweb_core::settings::NoShorts::On;
+                        self.protection_changed();
+                    }
                     // Открытые страницы получат или потеряют скрипт при следующей загрузке вкладки.
                     "mod_passwords" => self.passwords_switched(),
                     _ if LISTS.iter().any(|l| l.id == key) => self.protection_changed(),

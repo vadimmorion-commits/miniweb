@@ -65,7 +65,11 @@ pub unsafe fn inject(core: &ICoreWebView2, shared: &Rc<Shared>, filtering: &Shar
     let script = new.map(|host| {
         let page = format!("https://{host}/");
         let f = filtering.borrow();
-        let body = f.blocker.as_ref().map(|b| b.scripts(&page, f.level(&page))).unwrap_or_default();
+        let mut body = f.blocker.as_ref().map(|b| b.scripts(&page, f.level(&page))).unwrap_or_default();
+        if f.no_shorts && (host == "youtube.com" || host.ends_with(".youtube.com")) {
+            body.push('\n');
+            body.push_str(include_str!("noshorts.js"));
+        }
         (host, body)
     });
     let registered = script.is_some_and(|(host, body)| {

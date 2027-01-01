@@ -40,6 +40,8 @@ pub struct Filtering {
     pub log_version: u64,
     /// Растёт при любом изменении защиты: страницы перерегистрируют свои скрипты.
     pub version: u64,
+    /// «Не показывать Shorts»: не зависит от уровня блокировки.
+    pub no_shorts: bool,
 }
 
 impl Filtering {
