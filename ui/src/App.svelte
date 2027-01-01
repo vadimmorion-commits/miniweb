@@ -48,6 +48,7 @@
     narrow?: boolean
     touch?: boolean
     scale?: number
+    subsFresh?: number
     panelWidth?: number
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
@@ -468,6 +469,8 @@
     <button title="Избранное (Ctrl+Shift+O)" class="library" class:pressed={s.panel === 'bookmarks'} onclick={() => send('panel', { kind: 'bookmarks' })}><Icon name="bookmarks" /></button>
   {:else if id === 'history'}
     <button title="История (Ctrl+H)" class="past" class:pressed={s.panel === 'history'} onclick={() => send('panel', { kind: 'history' })}><Icon name="history" /></button>
+  {:else if id === 'subs'}
+    <button title={s.subsFresh ? `Подписки: новых ${s.subsFresh}` : 'Подписки'} class="subs" class:pressed={s.panel === 'subs'} onclick={() => send('panel', { kind: 'subs' })}><Icon name="subs" />{#if s.subsFresh}<sup>{s.subsFresh > 99 ? '99+' : s.subsFresh}</sup>{/if}</button>
   {:else if id === 'downloads'}
     <button title="Загрузки (Ctrl+J)" class="loads" class:pressed={s.panel === 'downloads'} onclick={() => send('panel', { kind: 'downloads' })}><Icon name="downloads" /></button>
   {:else if id === 'devtools'}
@@ -957,6 +960,12 @@
   }
   .bar.framed .spill {
     right: 138px;
+  }
+  .bar .subs sup {
+    margin-left: 2px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--warning);
   }
   .bar button {
     min-width: 30px;

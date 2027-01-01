@@ -6,6 +6,7 @@
   import Overview from './Overview.svelte'
   import Help from './Help.svelte'
   import Choice from './Choice.svelte'
+  import Subs from './Subs.svelte'
   import Sound from './Sound.svelte'
   import Icon from './Icon.svelte'
   import { toolNames } from './tools'
@@ -14,7 +15,8 @@
   type List = { id: string; title: string; on: boolean; date: number | null }
   type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
   type State = {
-    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'overview' | 'help'
+    panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'subs' | 'overview' | 'help'
+    subs?: any
     help?: any
     passwords?: { logins: Login[]; pageOrigin: string | null; status: string; need: 'new' | 'enter' | null; siteAutofill: string; noSave: boolean; siteLocked: boolean; unlocked: boolean }
     off: string[]
@@ -322,7 +324,7 @@
 
   const set = (key: string, value: string) => send('set', { key, value })
   // Панели справа: у них кнопки «шире» и «закрыть» на одном месте.
-  const RIGHT = ['settings', 'blocker', 'passwords', 'bookmarks', 'history', 'downloads']
+  const RIGHT = ['settings', 'blocker', 'passwords', 'bookmarks', 'history', 'downloads', 'subs']
   const time = (ms: number) => new Date(ms).toLocaleTimeString('ru')
   const day = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString('ru') : 'из программы')
 
@@ -467,6 +469,8 @@
       <input id="pw-pass" type="password" placeholder="Пароль" bind:value={entry.password} />
       <button class="wide" id="pw-add">Сохранить</button>
     </form>
+  {:else if s?.panel === 'subs' && s.subs}
+    <Subs subs={s.subs} />
   {:else if s?.panel === 'settings'}
     <div id="settings" data-open={sec} class:searching={!!sought}>
     {#if sec && !sought}

@@ -15,6 +15,7 @@ pub mod search;
 pub mod settings;
 pub mod sorting;
 pub mod storage;
+pub mod subs;
 pub mod sync;
 pub mod tabs;
 pub mod update;

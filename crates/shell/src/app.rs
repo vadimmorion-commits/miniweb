@@ -85,6 +85,8 @@ pub enum PageEvent {
 }
 
 pub enum Msg {
+    KidsReady(Option<ICoreWebView2Controller>),
+    Kids(Value),
     EnvReady(Option<ICoreWebView2Environment>),
     UiReady(Option<ICoreWebView2Controller>),
     Created(TabId, u32, Option<ICoreWebView2Controller>),
@@ -247,6 +249,11 @@ pub struct App {
     pub(crate) filtering: SharedFiltering,
     /// Списки разбираются и обновляются в отдельном потоке.
     pub(crate) building: Option<std::thread::JoinHandle<(Blocker, String)>>,
+    /// Идущая проверка каналов и что о ней сказать.
+    pub(crate) subs_work: Option<std::thread::JoinHandle<crate::subs::Found>>,
+    pub(crate) subs_status: String,
+    /// Детский режим: пока он есть, всё остальное окно не работает.
+    pub(crate) kids: Option<crate::kids::Kids>,
     pub(crate) loaded_lists: Vec<usize>,
     pub(crate) update_status: String,
     pub(crate) custom_rules: String,
@@ -369,6 +376,9 @@ impl App {
             editing: None,
             filtering: Rc::new(std::cell::RefCell::new(filtering)),
             building: Some(building),
+            subs_work: None,
+            subs_status: String::new(),
+            kids: None,
             loaded_lists,
             update_status: String::new(),
             custom_rules,
@@ -427,6 +437,10 @@ impl App {
     }
 
     pub fn handle(&mut self, msg: Msg) {
+        // Из детского режима не выйти ни клавишами, ни ссылкой извне, ни тем, что осталось от обычного окна.
+        if self.kids.is_some() && matches!(msg, Msg::Command(_) | Msg::External(_) | Msg::FromUi(..) | Msg::EdgeHover | Msg::PageFocused(_) | Msg::NewWindow { .. } | Msg::OpenLink(..)) {
+            return;
+        }
         match msg {
             Msg::EnvReady(Some(env)) => {
                 self.env = Some(env.clone());
@@ -453,7 +467,9 @@ impl App {
                 self.ui = Some(ctrl);
                 self.apply_theme();
                 self.layout();
-                if !self.hold {
+                if self.kids_wanted() {
+                    self.kids_open();
+                } else if !self.hold {
                     self.show_active();
                 } else {
                     self.focus_page();
@@ -463,6 +479,8 @@ impl App {
                 }
             }
             Msg::UiReady(None) => self.fail("Не удалось создать панель"),
+            Msg::KidsReady(ctrl) => self.kids_ready(ctrl),
+            Msg::Kids(v) => self.kids_message(&v),
             Msg::Created(id, gen, ctrl) => self.created(id, gen, ctrl),
             Msg::Page(id, gen, event) => {
                 if self.views.get(&id).is_some_and(|v| v.gen == gen) {
@@ -715,6 +733,9 @@ impl App {
                 self.ui_changed = true;
             }
         }
+        if self.kids.is_some() {
+            return self.layout_kids(shown);
+        }
         let scale = self.scale_pct();
         if shown && scale != self.scale_was {
             self.scale_was = scale;
@@ -781,7 +802,7 @@ impl App {
     }
 
     fn frameless(&self) -> bool {
-        self.settings.frame == Frame::Tabs && self.fullscreen.is_none()
+        self.settings.frame == Frame::Tabs && self.fullscreen.is_none() && self.kids.is_none()
     }
 
     /// Высота полоски, за которую меняют размер сверху; у развёрнутого окна её нет.
@@ -872,7 +893,7 @@ impl App {
         self.layout();
     }
 
-    fn leave_fullscreen(&mut self) {
+    pub(crate) fn leave_fullscreen(&mut self) {
         let Some((style, mut placement)) = self.fullscreen.take() else { return };
         // Окно проверок остаётся скрытым (или показанным на виртуальном мониторе) и не берёт клавиатуру.
         if self.hidden {
@@ -1142,6 +1163,13 @@ impl App {
         self.ui_changed = true;
     }
 
+    /// Выгружает все вкладки: в детском режиме они не должны ни играть, ни занимать память.
+    pub(crate) fn close_views(&mut self) {
+        for id in self.views.keys().copied().collect::<Vec<_>>() {
+            self.destroy(id);
+        }
+    }
+
     fn destroy(&mut self, id: TabId) {
         self.drop_asks(id);
         self.drop_devtools(id);
@@ -1354,6 +1382,13 @@ impl App {
 
     pub(crate) fn leave_active(&mut self) {
         self.seen.insert(self.tabs.active(), Instant::now());
+    }
+
+    /// Своя ссылка из панели: в новой вкладке, сразу на виду.
+    pub(crate) fn open_in_new_tab(&mut self, url: &str) {
+        self.leave_active();
+        self.tabs.open(url, None, true);
+        self.switched();
     }
 
     /// Активная вкладка сменилась.
@@ -1852,6 +1887,7 @@ impl App {
             "pip": view.is_some_and(|v| v.pip),
         });
         self.look.state(&mut state);
+        self.subs_state(&mut state, self.panel == Some(PanelKind::Subscriptions));
         // Отдельно: в одном `json!` больше полей компилятор уже не разворачивает.
         state["uiScale"] = json!(self.settings.ui_scale.name());
         state["scale"] = json!(self.scale_pct());
@@ -1892,6 +1928,11 @@ impl App {
 
     fn tick(&mut self) {
         self.ticks += 1;
+        // Первая проверка каналов — когда браузер уже открылся и осмотрелся.
+        if self.ticks == 3 {
+            self.subs_daily();
+        }
+        self.subs_finish();
         self.settled_visits();
         if self.secrets.expire() {
             self.ui_changed = true;

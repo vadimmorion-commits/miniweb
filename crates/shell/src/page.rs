@@ -190,7 +190,7 @@ fn without_fragment(url: &str) -> &str {
     url.split('#').next().unwrap_or(url)
 }
 
-unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, shared: Rc<Shared>, filtering: SharedFiltering) -> Result<()> {
+pub(crate) unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Environment, shared: Rc<Shared>, filtering: SharedFiltering) -> Result<()> {
     let all = HSTRING::from("*");
     match core.cast::<ICoreWebView2_22>() {
         // Ловим и запросы из рамок других сайтов и воркеров.

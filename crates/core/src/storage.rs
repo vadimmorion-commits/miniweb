@@ -58,6 +58,10 @@ const MIGRATIONS: &[&str] = &["
 ", "
     -- Закреплённые вкладки: как и группа, сверяются по месту и адресу.
     CREATE TABLE tab_pinned (pos INTEGER PRIMARY KEY, url TEXT NOT NULL);
+", "
+    -- Подписки на каналы: что вышло и что из этого ещё не смотрели.
+    CREATE TABLE channels (id TEXT PRIMARY KEY, title TEXT NOT NULL, kids INTEGER NOT NULL);
+    CREATE TABLE videos (id TEXT PRIMARY KEY, channel TEXT NOT NULL, title TEXT NOT NULL, published TEXT NOT NULL, fresh INTEGER NOT NULL);
 "];
 
 /// Запись без пароля.

@@ -37,6 +37,7 @@ pub enum PanelKind {
     Bookmarks,
     History,
     Downloads,
+    Subscriptions,
     /// Вкладки плитками поверх страницы.
     Overview,
     /// Справка на всю страницу.
@@ -63,6 +64,7 @@ impl PanelKind {
             PanelKind::Bookmarks => "bookmarks",
             PanelKind::History => "history",
             PanelKind::Downloads => "downloads",
+            PanelKind::Subscriptions => "subs",
             PanelKind::Overview => "overview",
             PanelKind::Help => "help",
         }
@@ -573,6 +575,7 @@ impl App {
             "panel" => match word("kind") {
                 "settings" => self.toggle_panel(PanelKind::Settings),
                 "blocker" => self.toggle_panel(PanelKind::Blocker),
+                "subs" => self.toggle_panel(PanelKind::Subscriptions),
                 "tabs" => self.toggle_panel(PanelKind::Tabs),
                 "passwords" => self.toggle_panel(PanelKind::Passwords),
                 "search" => self.toggle_panel(PanelKind::Search),
@@ -655,6 +658,8 @@ impl App {
             }
             "rules" => self.set_rules(word("text")),
             "update" => self.rebuild(true),
+            c @ ("subsFollow" | "subsCheck" | "subsRemove" | "subsKids" | "subsSeen" | "subsOpen") => self.subs_command(c, v),
+            "kidsStart" => self.kids_start(v["password"].as_str().unwrap_or("")),
             "clearLog" => {
                 let mut filtering = self.filtering.borrow_mut();
                 filtering.log.clear();

@@ -49,7 +49,7 @@ fn source() -> (String, String) {
 }
 
 /// Код ответа и тело. Свой запрос вместо `URLDownloadToFile`: нужен код, чтобы отличить «выпусков нет».
-fn get(url: &str, limit: usize) -> Option<(u32, Vec<u8>)> {
+pub(crate) fn get(url: &str, limit: usize) -> Option<(u32, Vec<u8>)> {
     unsafe {
         let session = InternetOpenW(w!("miniweb"), INTERNET_OPEN_TYPE_PRECONFIG.0, None, None, 0);
         if session.is_null() {

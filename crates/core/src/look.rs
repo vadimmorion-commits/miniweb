@@ -107,7 +107,7 @@ pub fn css(p: &Palette) -> String {
 }
 
 /// Кнопки панели в обычном порядке. Адресную строку и настройки убрать нельзя.
-pub const TOOLS: [(&str, &str); 16] = [
+pub const TOOLS: [(&str, &str); 17] = [
     ("back", "Назад"),
     ("forward", "Вперёд"),
     ("reload", "Обновить"),
@@ -122,6 +122,7 @@ pub const TOOLS: [(&str, &str); 16] = [
     ("bookmarks", "Избранное"),
     ("history", "История"),
     ("downloads", "Загрузки"),
+    ("subs", "Подписки"),
     ("devtools", "Инструменты разработчика"),
     ("settings", "Настройки"),
 ];
@@ -200,7 +201,7 @@ mod tests {
 
     #[test]
     fn toolbar_keeps_essentials_and_new_buttons() {
-        assert_eq!(toolbar_text(&toolbar("")), "back,forward,reload,hard,address,star,pin,shield,search,overview,split,bookmarks,history,downloads,devtools,settings");
+        assert_eq!(toolbar_text(&toolbar("")), "back,forward,reload,hard,address,star,pin,shield,search,overview,split,bookmarks,history,downloads,subs,devtools,settings");
         let saved = toolbar("settings,-settings,-address,-back,zzz,search,reload");
         let text = toolbar_text(&saved);
         assert!(text.starts_with("settings,address,star,pin,shield,-back,forward"), "{text}");
