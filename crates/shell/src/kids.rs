@@ -4,6 +4,7 @@ use crate::app::{App, Msg};
 use crate::page::{self, Shared};
 use crate::post;
 use crate::vault;
+use miniweb_core::blocker::Level;
 use miniweb_core::subs::{self, Channel};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -185,6 +186,8 @@ impl App {
         self.panel = None;
         self.destroy_side();
         self.close_views();
+        // Реклама режется, даже если защиту в настройках выключили.
+        self.kids_floor(Some(Level::Standard));
         let style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
         let Ok(host) = (unsafe { CreateWindowExW(Default::default(), w!("STATIC"), None, style, 0, 0, 0, 0, Some(self.main), None, None, None) }) else { return };
         self.kids = Some(Kids { host, ctrl: None, shared: Rc::default(), allowed: Rc::default() });
@@ -221,6 +224,17 @@ impl App {
         }
         self.layout();
         self.kids_list(false);
+    }
+
+    fn kids_floor(&mut self, level: Option<Level>) {
+        {
+            let mut filtering = self.filtering.borrow_mut();
+            filtering.policy.floor = level;
+            filtering.version += 1;
+        }
+        if crate::filtering::wanted(&self.settings, &self.filtering.borrow().policy) != self.loaded_lists {
+            self.rebuild(false);
+        }
     }
 
     fn kids_core(&self) -> Option<ICoreWebView2> {
@@ -279,6 +293,7 @@ impl App {
             }
             let _ = DestroyWindow(kids.host);
         }
+        self.kids_floor(None);
         self.apply_frame();
         self.ui_changed = true;
         self.layout();

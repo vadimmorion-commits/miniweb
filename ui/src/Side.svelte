@@ -637,7 +637,7 @@
     {/if}
     <fieldset data-sec="data" class="card">
       <legend>Синхронизация</legend>
-      <p class="hint">Переносит избранное, настройки, пароли и историю.</p>
+      <p class="hint">Переносит избранное, настройки, пароли, историю и подписки.</p>
       {#if s.sync.dir}
         <p class="path">{s.sync.dir}</p>
         <button class="wide" id="sync-now" onclick={() => send('syncNow')}>Синхронизировать сейчас</button>

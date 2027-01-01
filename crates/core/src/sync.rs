@@ -20,7 +20,7 @@ pub struct Entry {
     pub held: bool,
 }
 
-/// Ключи: `d\tадрес` — плитка быстрого доступа, `b\tадрес` — ссылка, `f\tпапка`, `p\tсайт\tимя` — пароль, `s\tнастройка`, `l\tсайт` — уровень защиты.
+/// Ключи: `d\tадрес` — плитка быстрого доступа, `b\tадрес` — ссылка, `f\tпапка`, `p\tсайт\tимя` — пароль, `s\tнастройка`, `l\tсайт` — уровень защиты, `c\tканал` — подписка (сами ролики каждый проверяет у себя).
 pub type Ledger = BTreeMap<String, Entry>;
 
 /// Настройки, общие для всех компьютеров.
@@ -38,7 +38,8 @@ pub fn readable(key: &str, value: Option<&str>) -> bool {
         (Some(("d", _)), Some(v)) => tile_fields(v).is_some(),
         (Some(("f", _)), Some(v)) => v.is_empty(),
         (Some(("l", _)), Some(v)) => Level::parse(v).is_some(),
-        (Some(("b" | "d" | "f" | "l" | "p", _)), _) => true,
+        (Some(("c", _)), Some(v)) => channel_fields(v).is_some(),
+        (Some(("b" | "d" | "f" | "l" | "p" | "c", _)), _) => true,
         _ => false,
     }
 }
@@ -54,6 +55,11 @@ fn bookmark_fields(value: &str) -> Option<(String, String, String)> {
 
 /// Название и место плитки быстрого доступа.
 fn tile_fields(value: &str) -> Option<(String, i64)> {
+    serde_json::from_str(value).ok()
+}
+
+/// Название канала и отметка «для детей».
+fn channel_fields(value: &str) -> Option<(String, bool)> {
     serde_json::from_str(value).ok()
 }
 
@@ -240,6 +246,9 @@ impl Storage {
         for folder in self.folders()? {
             out.insert(format!("f\t{folder}"), String::new());
         }
+        for c in self.channels()? {
+            out.insert(format!("c\t{}", c.id), serde_json::json!((c.title, c.kids)).to_string());
+        }
         for (host, level) in self.site_levels()? {
             out.insert(format!("l\t{host}"), level.name().to_string());
         }
@@ -268,6 +277,11 @@ impl Storage {
             (Some(("d", url)), None) => self.remove_tile(url),
             (Some(("f", folder)), Some(_)) => self.add_folder(folder),
             (Some(("f", folder)), None) => self.delete_folder(folder),
+            (Some(("c", id)), Some(value)) => channel_fields(value).map_or(Ok(()), |(title, kids)| {
+                self.save_feed(id, &title, &[])?;
+                self.set_kids_channel(id, kids)
+            }),
+            (Some(("c", id)), None) => self.remove_channel(id),
             _ => Ok(()),
         }
     }
@@ -449,6 +463,24 @@ mod tests {
         assert_eq!(two.tiles().unwrap().len(), 1);
         // Плитка из версии новее не применяется и не удаляется.
         assert!(!readable("d\thttps://c.test/", Some("[\"В\",0,\"круг\"]")));
+    }
+
+    #[test]
+    fn subscriptions_travel_between_computers() {
+        let (one, two) = (Storage::in_memory().unwrap(), Storage::in_memory().unwrap());
+        let key = "c\tUC0123456789abcdefghijkl";
+        one.save_feed(&key[2..], "Мульты", &[]).unwrap();
+        one.set_kids_channel(&key[2..], true).unwrap();
+        let value = one.sync_snapshot().unwrap().remove(key).unwrap();
+        assert!(readable(key, Some(&value)));
+        two.apply_bookmark_change(key, Some(&value), 1).unwrap();
+        let got = two.channels().unwrap();
+        assert_eq!((got[0].title.as_str(), got[0].kids), ("Мульты", true));
+        // Первые ролики на новом компьютере не «новые»: это не то, что вышло с прошлой проверки.
+        let video = crate::subs::Video { id: "aaaaaaaaaaa".into(), title: "x".into(), published: "2026".into() };
+        assert_eq!(two.save_feed(&key[2..], "Мульты", &[video]).unwrap(), 0);
+        two.apply_bookmark_change(key, None, 2).unwrap();
+        assert!(two.channels().unwrap().is_empty());
     }
 
     #[test]

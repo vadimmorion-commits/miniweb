@@ -166,7 +166,8 @@ async function evaluate(target, expression, userGesture = true) {
 
 // Оба вида интерфейса — data:-страницы, различаются пометкой в разметке.
 async function view(name) {
-  for (const t of (await targets()).filter((t) => t.url.startsWith('data:')))
+  // Вшитую страницу движок иногда называет не `data:…`, а `about:blank`: узнаём её по названию.
+  for (const t of (await targets()).filter((t) => t.url.startsWith('data:') || (t.url === 'about:blank' && t.title === 'miniweb')))
     // Боковая панель может закрываться прямо сейчас: такую цель пропускаем.
     // Спрятанный список вкладок держат готовым: для проверок он закрыт.
     if ((await evaluate(t, "'parked' in document.documentElement.dataset ? null : document.documentElement.dataset.view || 'strip'").catch(() => null)) === name) return t
@@ -423,7 +424,7 @@ try {
   check('закрытие из списка: он остаётся', await until(async () => (await inUi(`document.querySelector('.count').textContent`)) === count) && !!(await side()))
   await click('.count')
   check('кнопка закрывает список', await until(async () => !(await side())))
-  const viewCount = async () => (await targets()).filter((t) => t.url.startsWith('data:')).length
+  const viewCount = async () => (await targets()).filter((t) => t.url.startsWith('data:') || (t.url === 'about:blank' && t.title === 'miniweb')).length
   const keptBefore = await viewCount()
   await click('.count')
   check('второй раз список не создаётся заново', await until(async () => !!(await listed())) && (await viewCount()) === keptBefore, `${keptBefore} ${await viewCount()}`)

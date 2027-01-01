@@ -519,7 +519,7 @@ impl App {
         for (key, value) in changes {
             let value = value.as_deref();
             let done = match key.split_once('\t') {
-                Some(("b" | "d" | "f", _)) => self.storage.apply_bookmark_change(key, value, (now_ms() / 1000) as i64).is_ok(),
+                Some(("b" | "d" | "f" | "c", _)) => self.storage.apply_bookmark_change(key, value, (now_ms() / 1000) as i64).is_ok(),
                 Some(("s", name)) if core::synced_setting(name) => value.is_none_or(|v| self.storage.set_setting(name, v).is_ok()),
                 Some(("l", host)) => self.storage.set_site_level(host, value.and_then(Level::parse)).is_ok(),
                 Some(("p", rest)) => rest.split_once('\t').is_none_or(|(site, user)| match value {
@@ -557,6 +557,11 @@ impl App {
         }
         if any("d\t") {
             self.ui_changed = true;
+        }
+        if any("c\t") {
+            self.ui_changed = true;
+            // Ролики пришедшего канала проверяем сразу, а не через сутки.
+            self.subs_check();
         }
         if any("b\t") || any("f\t") {
             if self.panel == Some(PanelKind::Bookmarks) {

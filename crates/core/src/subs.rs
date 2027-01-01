@@ -112,10 +112,12 @@ impl Storage {
         } else {
             self.db.execute("UPDATE channels SET title = ?2 WHERE id = ?1", params![channel, title])?;
         }
+        // Новым считается только то, что вышло после уже виденных роликов этого канала.
+        let seen_before: bool = self.db.query_row("SELECT EXISTS (SELECT 1 FROM videos WHERE channel = ?1)", [channel], |r| r.get(0))?;
         let mut fresh = 0;
         for v in videos {
-            let added = self.db.execute("INSERT OR IGNORE INTO videos VALUES (?1, ?2, ?3, ?4, ?5)", params![v.id, channel, v.title, v.published, known.is_some()])?;
-            fresh += added * usize::from(known.is_some());
+            let added = self.db.execute("INSERT OR IGNORE INTO videos VALUES (?1, ?2, ?3, ?4, ?5)", params![v.id, channel, v.title, v.published, seen_before])?;
+            fresh += added * usize::from(seen_before);
         }
         self.db.execute("DELETE FROM videos WHERE channel = ?1 AND id NOT IN (SELECT id FROM videos WHERE channel = ?1 ORDER BY published DESC LIMIT ?2)", params![channel, KEPT])?;
         Ok(fresh)

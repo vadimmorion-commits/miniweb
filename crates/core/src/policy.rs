@@ -8,6 +8,8 @@ pub struct Policy {
     sites: HashMap<String, Level>,
     /// Защита выключена до перезапуска браузера.
     paused: HashSet<String>,
+    /// Ниже этого уровня не опускаться нигде: детский режим не зависит от настроек и паузы.
+    pub floor: Option<Level>,
 }
 
 /// Под каким именем хранится настройка сайта. Действует и на поддомены.
@@ -17,7 +19,7 @@ pub fn site_key(host: &str) -> &str {
 
 impl Policy {
     pub fn new(global: Level, sites: HashMap<String, Level>) -> Self {
-        Self { global, sites, paused: HashSet::new() }
+        Self { global, sites, paused: HashSet::new(), floor: None }
     }
 
     /// Домен, чьё правило действует на этот адрес: сам или родительский.
@@ -39,10 +41,8 @@ impl Policy {
     }
 
     pub fn level(&self, host: &str) -> Level {
-        if self.paused(host) {
-            return Level::Off;
-        }
-        self.rule_for(host).map_or(self.global, |(_, l)| l)
+        let own = if self.paused(host) { Level::Off } else { self.rule_for(host).map_or(self.global, |(_, l)| l) };
+        self.floor.map_or(own, |floor| if floor > own { floor } else { own })
     }
 
     pub fn set(&mut self, domain: &str, level: Option<Level>) {
@@ -62,13 +62,22 @@ impl Policy {
 
     /// Нужен ли где-нибудь этот уровень: от этого зависит, какие списки грузить.
     pub fn uses(&self, level: Level) -> bool {
-        self.global >= level || self.sites.values().any(|&l| l >= level)
+        self.global >= level || self.floor.is_some_and(|f| f >= level) || self.sites.values().any(|&l| l >= level)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floor_beats_switched_off_protection() {
+        let mut p = Policy::new(Level::Off, [("a.test".to_string(), Level::Max)].into());
+        p.pause("b.test", true);
+        p.floor = Some(Level::Standard);
+        assert_eq!((p.level("b.test"), p.level("c.test"), p.level("a.test")), (Level::Standard, Level::Standard, Level::Max));
+        assert!(p.uses(Level::Standard));
+    }
 
     #[test]
     fn domain_rule_covers_subdomains_but_not_neighbours() {
