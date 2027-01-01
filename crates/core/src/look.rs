@@ -5,7 +5,8 @@ use serde_json::Value;
 pub const COLORS: [&str; 7] = ["frame", "surface", "field", "border", "text", "warning", "danger"];
 pub const FRAME: usize = 0;
 pub const SURFACE: usize = 1;
-const TEXT: usize = 4;
+pub const FIELD: usize = 2;
+pub const TEXT: usize = 4;
 const WARNING: usize = 5;
 const DANGER: usize = 6;
 const THEME_LIMIT: usize = 16 * 1024;
@@ -152,6 +153,26 @@ pub fn toolbar_text(list: &[(&str, bool)]) -> String {
     list.iter().map(|(id, shown)| format!("{}{id}", if *shown { "" } else { "-" })).collect::<Vec<_>>().join(",")
 }
 
+/// Кнопки под «⋯» из записи «history,downloads». Обязательные и незнакомые туда не попадают.
+pub fn extra(saved: &str) -> Vec<&'static str> {
+    TOOLS.iter().map(|t| t.0).filter(|id| !KEPT.contains(id) && saved.split(',').any(|s| s == *id)).collect()
+}
+
+/// Куда деть кнопку: «bar» — на панель, «more» — под «⋯», «hidden» — не показывать.
+pub fn place(list: &mut [(&'static str, bool)], extra_now: &mut Vec<&'static str>, id: &str, to: &str) -> bool {
+    let Some(at) = list.iter().position(|t| t.0 == id) else { return false };
+    if KEPT.contains(&id) || !["bar", "more", "hidden"].contains(&to) {
+        return false;
+    }
+    let id = list[at].0;
+    list[at].1 = to != "hidden";
+    extra_now.retain(|e| *e != id);
+    if to == "more" {
+        extra_now.push(id);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,5 +206,17 @@ mod tests {
         assert!(text.starts_with("settings,address,star,pin,shield,-back,forward"), "{text}");
         assert_eq!(saved.len(), TOOLS.len());
         assert_eq!(toolbar(&text), saved);
+    }
+
+    #[test]
+    fn buttons_move_under_the_dots() {
+        let mut list = toolbar("");
+        let mut more = extra("history,address,zzz,settings");
+        assert_eq!(more, ["history"]);
+        assert!(place(&mut list, &mut more, "downloads", "more") && place(&mut list, &mut more, "history", "hidden"));
+        assert_eq!(more, ["downloads"]);
+        assert!(list.contains(&("history", false)) && list.contains(&("downloads", true)));
+        assert!(place(&mut list, &mut more, "history", "bar") && list.contains(&("history", true)));
+        assert!(!place(&mut list, &mut more, "settings", "more") && !place(&mut list, &mut more, "back", "куда-то") && !place(&mut list, &mut more, "zzz", "bar"));
     }
 }

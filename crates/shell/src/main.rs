@@ -8,6 +8,7 @@ mod filtering;
 mod install;
 mod journal;
 mod library;
+mod menu;
 mod page;
 mod panel;
 mod permissions;
@@ -118,6 +119,15 @@ pub fn set_hover(width: i32) {
     HOVER.set(width);
 }
 
+/// Мышь у края над самой панелью (параллельный просмотр, новая вкладка, панель снизу): окно
+/// её движений там не получает, поэтому о них говорит панель. Дальше всё как обычно.
+pub unsafe fn edge_moved(hwnd: HWND) {
+    if HOVER.get() > 0 && !HOVERING.get() {
+        HOVERING.set(true);
+        SetTimer(Some(hwnd), EDGE_TIMER, 150, None);
+    }
+}
+
 /// Мышь задержалась у края: не просто проехала мимо.
 unsafe fn still_at_edge(hwnd: HWND) -> bool {
     let mut p = POINT::default();
@@ -192,6 +202,9 @@ fn drain() {
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_WAKE => drain(),
+        // Пункты списка «⋯» рисуем сами.
+        WM_MEASUREITEM if menu::measure(hwnd, l) => return LRESULT(1),
+        WM_DRAWITEM if menu::draw(l) => return LRESULT(1),
         WM_VERIFIED => post(Msg::Verified(w.0, l.0)),
         WM_PICKED => post(Msg::FolderPicked),
         WM_MASTER => post(Msg::MasterChecked),
@@ -225,8 +238,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             _ => {}
         },
         WM_MOUSEMOVE if ((l.0 & 0xffff) as i16 as i32) < HOVER.get() && !HOVERING.get() => {
-            HOVERING.set(true);
-            SetTimer(Some(hwnd), EDGE_TIMER, 150, None);
+            edge_moved(hwnd);
         }
         WM_SETTINGCHANGE => {
             post(Msg::SystemTheme);

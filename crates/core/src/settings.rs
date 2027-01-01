@@ -45,19 +45,35 @@ choice!(Effects { Off = "off", On = "on" });
 // Скорость переходов при включённых эффектах.
 choice!(Speed { Normal = "normal", Fast = "fast", Smooth = "smooth" });
 
-/// Доля в процентах: сила стекла и яркость бликов.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Percent<const DEFAULT: u8>(pub u8);
+// Масштаб самой оболочки: текст, кнопки и значки. Сайты и рамки не меняются.
+choice!(UiScale { S100 = "100", S115 = "115", S125 = "125" });
 
-impl<const D: u8> Default for Percent<D> {
+impl UiScale {
+    /// Какой масштаб действует, в процентах. Под палец выбор человека не спрашивают: решает
+    /// ширина окна (в точках без учёта масштаба Windows), чтобы два увеличения не сложились.
+    pub fn percent(self, touch: Touch, width: i32) -> i32 {
+        match (touch, self) {
+            (Touch::On, _) if width >= 1100 => 125,
+            (Touch::On, _) | (Touch::Off, UiScale::S115) => 115,
+            (Touch::Off, UiScale::S125) => 125,
+            (Touch::Off, UiScale::S100) => 100,
+        }
+    }
+}
+
+/// Число от 0 до `MAX`: настройки стекла.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Percent<const DEFAULT: u8, const MAX: u8 = 100>(pub u8);
+
+impl<const D: u8, const MAX: u8> Default for Percent<D, MAX> {
     fn default() -> Self {
         Self(D)
     }
 }
 
-impl<const D: u8> Percent<D> {
+impl<const D: u8, const MAX: u8> Percent<D, MAX> {
     fn parse(s: &str) -> Option<Self> {
-        s.parse().ok().filter(|p| *p <= 100).map(Self)
+        s.parse().ok().filter(|p| *p <= MAX).map(Self)
     }
 }
 
@@ -160,6 +176,13 @@ pub struct Settings {
     pub effects: Effects,
     pub glass: Percent<65>,
     pub sheen: Percent<55>,
+    /// Размытие фона, точки.
+    pub blur: Percent<16, 28>,
+    /// Насыщенность цвета под стеклом, проценты.
+    pub sat: Percent<145, 200>,
+    pub rim: Percent<50>,
+    pub shadow: Percent<40>,
+    pub ui_scale: UiScale,
     pub speed: Speed,
     pub sleep_after: SleepAfter,
     pub style: Style,
@@ -177,7 +200,7 @@ impl Settings {
     /// Незнакомое или пустое значение заменяется значением по умолчанию.
     pub fn load(storage: &Storage) -> rusqlite::Result<Self> {
         let mut s = Self::default();
-        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch", "panel_wide", "tabs_compact"];
+        let keys = ["theme", "tabs", "level", "auto_update", "frame", "bar", "search", "tabs_width", "autofill", "offer_save", "dial_layout", "devtools", "video_resume", "effects", "glass", "sheen", "speed", "overview_layout", "sleep_after", "style", "icon_set", "narrow", "touch", "panel_wide", "tabs_compact", "blur", "sat", "rim", "shadow", "ui_scale"];
         for key in keys.into_iter().chain(LISTS.iter().map(|l| l.id)).map(String::from).chain(MODULES.iter().map(|m| m.0.key())) {
             let key = key.as_str();
             if let Some(value) = storage.setting(key)? {
@@ -210,6 +233,11 @@ impl Settings {
             "glass" => put(&mut self.glass, Percent::parse(value)),
             "sheen" => put(&mut self.sheen, Percent::parse(value)),
             "speed" => put(&mut self.speed, Speed::parse(value)),
+            "blur" => put(&mut self.blur, Percent::parse(value)),
+            "sat" => put(&mut self.sat, Percent::parse(value)),
+            "rim" => put(&mut self.rim, Percent::parse(value)),
+            "shadow" => put(&mut self.shadow, Percent::parse(value)),
+            "ui_scale" => put(&mut self.ui_scale, UiScale::parse(value)),
             "style" => put(&mut self.style, Style::parse(value)),
             "narrow" => put(&mut self.narrow, Narrow::parse(value)),
             "panel_wide" => put(&mut self.panel_wide, Wide::parse(value)),
@@ -228,12 +256,12 @@ impl Settings {
     /// Значения, пока человек их не менял, — в том виде, в каком они записываются в базу.
     pub fn defaults() -> Vec<(String, String)> {
         let d = Settings::default();
-        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("panel_wide", d.panel_wide.name()), ("tabs_compact", d.tabs_compact.name()), ("toolbar", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
+        let fixed = [("theme", d.theme.name()), ("tabs", d.tabs.name()), ("level", d.level.name()), ("auto_update", d.auto_update.name()), ("frame", d.frame.name()), ("bar", d.bar.name()), ("search", d.search.name()), ("autofill", d.autofill.name()), ("offer_save", d.offer_save.name()), ("dial_layout", d.dial_layout.name()), ("overview_layout", d.overview_layout.name()), ("devtools", d.devtools.name()), ("video_resume", d.video_resume.name()), ("effects", d.effects.name()), ("speed", d.speed.name()), ("sleep_after", d.sleep_after.name()), ("style", d.style.name()), ("icon_set", d.icon_set.name()), ("narrow", d.narrow.name()), ("touch", d.touch.name()), ("panel_wide", d.panel_wide.name()), ("tabs_compact", d.tabs_compact.name()), ("ui_scale", d.ui_scale.name()), ("toolbar", ""), ("toolbar_extra", ""), ("palette", ""), ("custom_theme", ""), ("custom_rules", "")];
         let width = d.tabs_width.0.to_string();
         fixed
             .into_iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
-            .chain([("tabs_width".to_string(), width), ("glass".to_string(), d.glass.0.to_string()), ("sheen".to_string(), d.sheen.0.to_string())])
+            .chain([("tabs_width".to_string(), width), ("glass".to_string(), d.glass.0.to_string()), ("sheen".to_string(), d.sheen.0.to_string()), ("blur".to_string(), d.blur.0.to_string()), ("sat".to_string(), d.sat.0.to_string()), ("rim".to_string(), d.rim.0.to_string()), ("shadow".to_string(), d.shadow.0.to_string())])
             .chain(LISTS.iter().map(|l| (l.id.to_string(), Switch::On.name().to_string())))
             .chain(MODULES.iter().map(|m| (m.0.key(), Switch::On.name().to_string())))
             .collect()
@@ -283,6 +311,18 @@ mod tests {
         assert_eq!(s.devtools, DevtoolsAt::Right);
         assert!(s.set(&db, "devtools", "window").unwrap());
         assert_eq!(Settings::load(&db).unwrap().devtools, DevtoolsAt::Window);
+    }
+
+    #[test]
+    fn finger_mode_picks_the_scale_by_width() {
+        assert_eq!(UiScale::S100.percent(Touch::On, 1099), 115);
+        assert_eq!(UiScale::S100.percent(Touch::On, 1100), 125);
+        assert_eq!(UiScale::S125.percent(Touch::Off, 800), 125);
+        let db = Storage::in_memory().unwrap();
+        let mut s = Settings::load(&db).unwrap();
+        assert!(s.set(&db, "blur", "28").unwrap() && s.set(&db, "sat", "200").unwrap() && s.set(&db, "ui_scale", "115").unwrap());
+        assert!(!s.set(&db, "blur", "29").unwrap() && !s.set(&db, "ui_scale", "150").unwrap());
+        assert_eq!(Settings::load(&db).unwrap().ui_scale, UiScale::S115);
     }
 
     #[test]

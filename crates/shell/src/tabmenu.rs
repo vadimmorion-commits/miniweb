@@ -1,12 +1,19 @@
 //! Меню вкладки по правой кнопке.
 use crate::app::{App, Command, From};
+use crate::menu;
 use miniweb_core::address::host_of;
+use miniweb_core::look;
 use miniweb_core::tabs::{GroupId, TabId, GROUP_LIMIT};
-use serde_json::json;
+use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+use webview2_com::ExecuteScriptCompletedHandler;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTALIGN, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS,
 };
 
 /// Пункты по порядку: номер пункта меню — место здесь плюс один.
@@ -25,11 +32,67 @@ impl App {
     pub(crate) unsafe fn popup(&self, menu: HMENU) -> usize {
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
+        self.popup_at(menu, p, TPM_RIGHTBUTTON)
+    }
+
+    unsafe fn popup_at(&self, menu: HMENU, p: POINT, how: TRACK_POPUP_MENU_FLAGS) -> usize {
         // Без этого меню не закрывается щелчком по странице: она — окно другого процесса.
         let _ = SetForegroundWindow(self.main);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, self.main, None).0;
+        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | how, p.x, p.y, None, self.main, None).0;
         let _ = DestroyMenu(menu);
         chosen as usize
+    }
+
+    /// Список под кнопкой «⋯»: ложится поверх страницы и ничего не сдвигает. Что в нём и что делает
+    /// пункт, знает панель: она присылает подписи и значки, а получает обратно номер.
+    pub(crate) fn more_menu(&mut self, v: &Value) {
+        // Скрытому окну проверок меню показывать негде.
+        if self.hidden {
+            return;
+        }
+        // Второе нажатие на «⋯»: меню оно уже закрыло, а дошедший следом щелчок открыл бы его снова.
+        if self.more_closed.take().is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+            return;
+        }
+        let Some(items) = v["items"].as_array().filter(|i| !i.is_empty()) else { return };
+        let dpi = unsafe { GetDpiForWindow(self.main) }.max(96);
+        let at = |key: &str| (v[key].as_f64().unwrap_or(0.0) * f64::from(dpi) / 96.0).round() as i32;
+        let mut p = POINT { x: at("x"), y: at("y") };
+        let side = v["size"].as_i64().unwrap_or(0).clamp(0, 96) as i32;
+        let rows = items
+            .iter()
+            .take(40)
+            .map(|item| menu::Row {
+                title: item["title"].as_str().unwrap_or("").chars().take(60).collect::<String>().encode_utf16().collect(),
+                mask: item["icon"].as_array().map(|a| a.iter().map(|n| n.as_u64().unwrap_or(0).min(255) as u8).collect()).unwrap_or_default(),
+                on: item["on"].as_bool().unwrap_or(false),
+            })
+            .collect();
+        let off: Vec<bool> = items.iter().map(|i| i["off"].as_bool().unwrap_or(false)).collect();
+        let dark = self.dark();
+        let colors = if dark { &self.look.palette.dark } else { &self.look.palette.light };
+        let theme = menu::Look { surface: colors[look::SURFACE], field: colors[look::FIELD], text: colors[look::TEXT], dark };
+        let chosen = unsafe {
+            let _ = ClientToScreen(self.ui_host, &mut p);
+            let Ok(popup) = CreatePopupMenu() else { return };
+            menu::fill(popup, rows, theme, side, dpi, (self.scale_pct(), self.settings.touch == miniweb_core::settings::Touch::On), &off);
+            let chosen = self.popup_at(popup, p, TPM_RIGHTALIGN);
+            menu::close();
+            // Закрыли без выбора, а кнопка мыши ещё нажата над «⋯» (её правый нижний угол — `p`).
+            let mut at_now = POINT::default();
+            let pressed = GetAsyncKeyState(i32::from(VK_LBUTTON.0)) < 0 || GetAsyncKeyState(i32::from(VK_RBUTTON.0)) < 0;
+            if chosen == 0 && pressed && GetCursorPos(&mut at_now).is_ok() && at_now.x <= p.x && at_now.x >= p.x - at("w") && at_now.y <= p.y && at_now.y >= p.y - at("h") {
+                self.more_closed = Some(Instant::now());
+            }
+            chosen
+        };
+        let Some(ctrl) = self.ui.as_ref().filter(|_| chosen > 0) else { return };
+        let script = HSTRING::from(format!("dispatchEvent(new CustomEvent('morepick',{{detail:{chosen}}}))"));
+        unsafe {
+            if let Ok(core) = ctrl.CoreWebView2() {
+                let _ = core.ExecuteScript(&script, &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))));
+            }
+        }
     }
 
     fn other_groups(&self, than: GroupId) -> Vec<(GroupId, String)> {

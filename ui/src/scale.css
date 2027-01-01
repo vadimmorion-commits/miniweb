@@ -1,0 +1,187 @@
+/* Умный масштаб интерфейса: :root[data-scale='115'] | :root[data-scale='125'].
+   Подключается в main.ts ПОСЛЕ touch.css:
+     import './theme.css'
+     import './effects.css'
+     import './styles.css'
+     import './touch.css'
+     import './scale.css'
+
+   Принципы:
+   - Каждый тип элемента растёт на свой мягкий процент (+10…25%), чтобы мелкие значки и вкладки было удобно нажимать на 2K/4K, но в ряд всё равно помещалось много вкладок.
+   - Рамки остаются 1 px (не утолщаются и не размываются).
+   - Открытая страница сайта (WebView2) НЕ масштабируется — только оболочка браузера.
+   - В режиме «под палец» (:root[data-touch]) ручной выбор масштаба выключается; программа сама ставит data-scale='115' (< 1100 логических px) или '125' (>= 1100 логических px).
+   - Нулевая нагрузка на память: обычные CSS-переменные и размеры, без анимаций.
+*/
+
+:root {
+  --ui-scale-text: 1;
+  --ui-scale-icon: 1;
+}
+
+/* ─── Режим мыши: 115% ─── */
+:root[data-scale='115']:not([data-touch]) {
+  --ui-scale-text: 1.12;
+  --ui-scale-icon: 1.12;
+}
+:root[data-scale='115']:not([data-touch]) body {
+  font-size: 14.5px;
+}
+:root[data-scale='115']:not([data-touch]) .tabs:not(.column) {
+  height: 37px; /* +15% */
+}
+:root[data-scale='115']:not([data-touch]) .tabs.column .tab {
+  height: 35px;
+}
+:root[data-scale='115']:not([data-touch]) .tabs .new,
+:root[data-scale='115']:not([data-touch]) .tabs .x {
+  min-width: 32px;
+}
+:root[data-scale='115']:not([data-touch]) .tabs .sound {
+  width: 28px;
+  height: 28px;
+}
+:root[data-scale='115']:not([data-touch]) .bar:not(.phone) {
+  height: 45px; /* +12.5% */
+}
+:root[data-scale='115']:not([data-touch]) .bar button {
+  min-width: 35px; /* +16% */
+  height: 35px;
+}
+:root[data-scale='115']:not([data-touch]) .bar form input {
+  height: 32px; /* +14% */
+  border-radius: 16px;
+}
+:root[data-scale='115']:not([data-touch]) .groups .chip {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  line-height: 24px;
+}
+:root[data-scale='115']:not([data-touch]) .bar button svg,
+:root[data-scale='115']:not([data-touch]) .tabs .new svg,
+:root[data-scale='115']:not([data-touch]) .tabs .x svg {
+  transform: scale(var(--ui-scale-icon));
+}
+:root[data-scale='115']:not([data-touch]) main button:not(.x, .act, .sound, .switch),
+:root[data-scale='115']:not([data-touch]) main select,
+:root[data-scale='115']:not([data-touch]) main input:not([type='checkbox'], [type='radio'], [type='range']) {
+  min-height: 34px;
+}
+:root[data-scale='115']:not([data-touch]) main input[type='checkbox'].toggle {
+  width: 40px;
+  height: 22px;
+}
+:root[data-scale='115']:not([data-touch]) main input[type='checkbox'].toggle::before {
+  width: 16px;
+  height: 16px;
+}
+:root[data-scale='115']:not([data-touch]) main input[type='checkbox'].toggle:checked::before {
+  transform: translateX(18px);
+}
+:root[data-scale='115']:not([data-touch]) .dial .tile:not(.hub),
+:root[data-scale='115']:not([data-touch]) .dial .tiles .open {
+  width: 130px;
+  height: 112px;
+}
+
+/* ─── Режим мыши: 125% (удобно на экранах выше Full HD) ─── */
+:root[data-scale='125']:not([data-touch]) {
+  --ui-scale-text: 1.22;
+  --ui-scale-icon: 1.2;
+}
+:root[data-scale='125']:not([data-touch]) body {
+  font-size: 16px; /* +23% */
+}
+:root[data-scale='125']:not([data-touch]) .tabs:not(.column) {
+  height: 38px; /* +19% — сохраняет много вкладок в ряду */
+}
+:root[data-scale='125']:not([data-touch]) .tabs.column .tab {
+  height: 38px;
+}
+:root[data-scale='125']:not([data-touch]) .tabs .new,
+:root[data-scale='125']:not([data-touch]) .tabs .x {
+  min-width: 34px;
+}
+:root[data-scale='125']:not([data-touch]) .tabs .sound {
+  width: 30px;
+  height: 30px;
+}
+:root[data-scale='125']:not([data-touch]) .bar:not(.phone) {
+  height: 48px; /* +20% */
+}
+:root[data-scale='125']:not([data-touch]) .bar button {
+  min-width: 38px; /* +26% */
+  height: 38px;
+}
+:root[data-scale='125']:not([data-touch]) .bar form input {
+  height: 35px; /* +25% */
+  border-radius: 18px;
+}
+:root[data-scale='125']:not([data-touch]) .groups .chip {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  line-height: 26px;
+}
+:root[data-scale='125']:not([data-touch]) .bar button svg,
+:root[data-scale='125']:not([data-touch]) .tabs .new svg,
+:root[data-scale='125']:not([data-touch]) .tabs .x svg {
+  transform: scale(var(--ui-scale-icon));
+}
+:root[data-scale='125']:not([data-touch]) main button:not(.x, .act, .sound, .switch),
+:root[data-scale='125']:not([data-touch]) main select,
+:root[data-scale='125']:not([data-touch]) main input:not([type='checkbox'], [type='radio'], [type='range']) {
+  min-height: 38px;
+}
+:root[data-scale='125']:not([data-touch]) main input[type='checkbox'].toggle {
+  width: 42px;
+  height: 23px;
+}
+:root[data-scale='125']:not([data-touch]) main input[type='checkbox'].toggle::before {
+  width: 17px;
+  height: 17px;
+}
+:root[data-scale='125']:not([data-touch]) main input[type='checkbox'].toggle:checked::before {
+  transform: translateX(19px);
+}
+:root[data-scale='125']:not([data-touch]) .dial .tile:not(.hub),
+:root[data-scale='125']:not([data-touch]) .dial .tiles .open {
+  width: 136px;
+  height: 118px;
+}
+
+/* ─── Режим «под палец» (:root[data-touch]): без двойного умножения ───
+   Программа автоматически ставит data-scale='115' (< 1100 px) или '125' (>= 1100 px).
+   Для '115' действуют базовые размеры из touch.css (плюс мягкий потолок);
+   для '125' чуть увеличиваем высоту кнопок/вкладок и значков до удобного потолка. */
+:root[data-touch][data-scale='115'] {
+  --ui-scale-icon: 1.1;
+}
+:root[data-touch][data-scale='125'] {
+  --ui-scale-icon: 1.18;
+}
+:root[data-touch][data-scale='125'] body {
+  font-size: 15.5px;
+}
+:root[data-touch][data-scale='125'] .tabs:not(.column) {
+  height: 48px;
+}
+:root[data-touch][data-scale='125'] .bar:not(.phone) {
+  height: 54px;
+}
+:root[data-touch][data-scale='125'] .bar button {
+  min-width: 44px;
+  height: 44px;
+}
+:root[data-touch][data-scale='125'] .bar button svg,
+:root[data-touch][data-scale='115'] .bar button svg {
+  transform: scale(var(--ui-scale-icon));
+}
+
+/* Не ломаем отключение анимаций и не трогаем скругления/рамки */
+:root[data-scale='115'] .choice button,
+:root[data-scale='125'] .choice button {
+  min-height: 32px;
+  padding: 0 6px;
+}

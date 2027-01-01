@@ -6,7 +6,7 @@ use crate::post;
 use miniweb_core::address::host_of;
 use miniweb_core::blocker::{Level, Rules, LISTS, RULES_LIMIT};
 use miniweb_core::policy::site_key;
-use miniweb_core::settings::{Module, Switch, TabsAt, MODULES, Wide};
+use miniweb_core::settings::{Touch, Module, Switch, TabsAt, MODULES, Wide};
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
@@ -20,8 +20,6 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Ширина боковой панели в CSS-пикселях; столько же оставляет под неё верхняя панель.
 const SIDE_WIDTH: i32 = 264;
 const SIDE_KEPT_MS: u32 = 120_000;
-/// Расширенная — в полтора раза, но не больше шести десятых окна.
-const SIDE_WIDE: i32 = SIDE_WIDTH * 3 / 2;
 const TABS_WIDTH: i32 = 300;
 /// Список одними значками.
 const TABS_COMPACT: i32 = 48;
@@ -195,12 +193,29 @@ impl App {
 
     /// Ширина панели справа, в точках без учёта масштаба.
     pub(crate) fn side_width(&self) -> i32 {
+        // Крупнее масштаб — шире панель, чтобы подписи не теснились.
+        let base = match (self.settings.touch, self.scale_pct()) {
+            (Touch::On, 125) => 320,
+            (Touch::On, _) => 296,
+            (Touch::Off, 125) => 312,
+            (Touch::Off, 115) => 288,
+            _ => SIDE_WIDTH,
+        };
         if self.settings.panel_wide == Wide::Off {
-            return SIDE_WIDTH;
+            return base;
         }
+        (base * 3 / 2).min((self.window_width() * 6 / 10).max(base))
+    }
+
+    /// Ширина окна в точках без учёта масштаба Windows.
+    fn window_width(&self) -> i32 {
         let dpi = unsafe { GetDpiForWindow(self.main) }.max(96) as i32;
-        let window = self.room().0.right * 96 / dpi;
-        SIDE_WIDE.min((window * 6 / 10).max(SIDE_WIDTH))
+        self.room().0.right * 96 / dpi
+    }
+
+    /// Действующий масштаб оболочки, в процентах.
+    pub(crate) fn scale_pct(&self) -> i32 {
+        self.settings.ui_scale.percent(self.settings.touch, self.window_width())
     }
 
     pub(crate) fn layout_side(&self, shown: bool) {
@@ -409,7 +424,7 @@ impl App {
                         self.apply_frame();
                         self.layout();
                     }
-                    "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" | "tabs_compact" => {
+                    "frame" | "tabs" | "bar" | "narrow" | "touch" | "panel_wide" | "tabs_compact" | "ui_scale" => {
                         self.apply_frame();
                         self.layout();
                     }
@@ -533,6 +548,8 @@ impl App {
             "close" => self.close(id),
             "new" => self.command(Command::New),
             "newPrivate" => self.command(Command::NewPrivate),
+            "edge" if from == From::Strip => unsafe { crate::edge_moved(self.main) },
+            "moreMenu" if from == From::Strip => self.more_menu(v),
             "navigate" => self.navigate(word("text")),
             "reload" => self.command(Command::Reload),
             "hardReload" => self.command(Command::HardReload),
@@ -592,7 +609,7 @@ impl App {
                     self.sync_command(cmd, v);
                 }
             }
-            "viewEdit" | "toolbar" | "palette" | "themeImport" | "lookReset" => self.look_command(word("cmd"), v),
+            "viewEdit" | "toolbar" | "toolPlace" | "palette" | "themeImport" | "lookReset" => self.look_command(word("cmd"), v),
             "siteLevel" => self.set_site_level(Level::parse(word("level"))),
             "pause" => {
                 if let Some(host) = self.tabs.get(self.tabs.active()).and_then(|t| host_of(&t.url)) {

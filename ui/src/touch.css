@@ -1,5 +1,7 @@
 /* «Крупные кнопки (под палец)»: `:root[data-touch]`. Узкое окно, как на телефоне: `:root[data-narrow]`.
-   Высоты ряда и панели растут: программа берёт их из разметки и сдвигает страницу сама. */
+   Высоты ряда и панели растут: программа берёт их из разметки и сдвигает страницу сама.
+   В режиме `:root[data-touch]` ручной выбор масштаба выключается; подключаемый после этого файла `scale.css`
+   автоматически подбирает безопасные пределы `115%` (< 1100 логических px) или `125%` (>= 1100 логических px) без двойного умножения. */
 :root[data-touch] body {
   font-size: 15px;
 }
@@ -56,7 +58,7 @@
   width: 36px;
   height: 36px;
 }
-:root[data-touch] main button:not(.x, .act, .sound),
+:root[data-touch] main button:not(.x, .act, .sound, .switch),
 :root[data-touch] main select,
 :root[data-touch] main input:not([type='checkbox'], [type='radio'], [type='range']),
 :root[data-touch] .dial button:not(.act, .open),
@@ -71,13 +73,24 @@
   width: 20px;
   height: 20px;
 }
+/* Переключатели «вкл/выкл» в режиме под палец */
+:root[data-touch] main input[type='checkbox'].toggle {
+  width: 44px;
+  height: 24px;
+}
+:root[data-touch] main input[type='checkbox'].toggle::before {
+  width: 18px;
+  height: 18px;
+}
+:root[data-touch] main input[type='checkbox'].toggle:checked::before {
+  transform: translateX(20px);
+}
 :root[data-touch] .pane header {
   height: 32px;
 }
 :root[data-touch] .pane header button {
   min-height: 30px;
 }
-
 :root[data-touch] .choice button {
   padding: 0 2px;
   font-size: 13px;
@@ -108,7 +121,7 @@
   padding: 8px;
   gap: 8px;
 }
-:root[data-narrow] main button,
+:root[data-narrow] main button:not(.switch),
 :root[data-narrow] main select {
   min-height: 40px;
 }

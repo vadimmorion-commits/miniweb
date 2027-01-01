@@ -13,6 +13,8 @@ pub struct Look {
     /// Тема из файла, если её загружали.
     custom: Option<Palette>,
     pub toolbar: Vec<(&'static str, bool)>,
+    /// Кнопки, убранные под «⋯».
+    pub extra: Vec<&'static str>,
     /// Кнопки сейчас перетаскиваются, а не нажимаются.
     pub editing: bool,
     status: String,
@@ -33,7 +35,7 @@ impl Look {
                 look::preset(&key)
             }
         };
-        Self { key, palette, custom, toolbar: look::toolbar(&stored("toolbar")), editing: false, status: String::new() }
+        Self { key, palette, custom, toolbar: look::toolbar(&stored("toolbar")), extra: look::extra(&stored("toolbar_extra")), editing: false, status: String::new() }
     }
 
     pub fn state(&self, state: &mut Value) {
@@ -47,6 +49,7 @@ impl Look {
         state["palette"] = json!(self.key);
         state["themeStatus"] = json!(self.status);
         state["toolbar"] = json!(self.toolbar);
+        state["extra"] = json!(self.extra);
         state["editView"] = json!(self.editing);
     }
 }
@@ -61,7 +64,22 @@ impl App {
             }
             "toolbar" => {
                 self.look.toolbar = look::toolbar(word("order"));
-                self.storage.set_setting("toolbar", &look::toolbar_text(&self.look.toolbar))
+                // Пустой порядок — «как было»: и под «⋯» ничего не остаётся.
+                let emptied = if word("order").is_empty() {
+                    self.look.extra.clear();
+                    self.storage.set_setting("toolbar_extra", "")
+                } else {
+                    Ok(())
+                };
+                emptied.and_then(|()| self.storage.set_setting("toolbar", &look::toolbar_text(&self.look.toolbar)))
+            }
+            "toolPlace" => {
+                if look::place(&mut self.look.toolbar, &mut self.look.extra, word("id"), word("place")) {
+                    let extra = self.look.extra.join(",");
+                    self.storage.set_setting("toolbar_extra", &extra).and_then(|()| self.storage.set_setting("toolbar", &look::toolbar_text(&self.look.toolbar)))
+                } else {
+                    Ok(())
+                }
             }
             "palette" => self.use_palette(word("key")),
             "themeImport" => match look::parse_theme(word("text")) {
@@ -99,12 +117,15 @@ impl App {
     /// «Вернуть как было»: тема, кнопки и расположение панелей. Загруженная тема остаётся в списке.
     fn reset_look(&mut self) -> miniweb_core::storage::StorageResult<()> {
         let plain = Settings::default();
-        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name()), ("effects", plain.effects.name()), ("speed", plain.speed.name()), ("style", plain.style.name()), ("icon_set", plain.icon_set.name()), ("narrow", plain.narrow.name()), ("touch", plain.touch.name()), ("panel_wide", plain.panel_wide.name()), ("tabs_compact", plain.tabs_compact.name())] {
+        for (key, value) in [("theme", plain.theme.name()), ("tabs", plain.tabs.name()), ("frame", plain.frame.name()), ("bar", plain.bar.name()), ("effects", plain.effects.name()), ("speed", plain.speed.name()), ("style", plain.style.name()), ("icon_set", plain.icon_set.name()), ("narrow", plain.narrow.name()), ("touch", plain.touch.name()), ("panel_wide", plain.panel_wide.name()), ("tabs_compact", plain.tabs_compact.name()), ("ui_scale", plain.ui_scale.name())] {
             self.set_setting(key, value);
         }
         self.set_setting("tabs_width", &plain.tabs_width.0.to_string());
         self.set_setting("glass", &plain.glass.0.to_string());
         self.set_setting("sheen", &plain.sheen.0.to_string());
+        for (key, value) in [("blur", plain.blur.0), ("sat", plain.sat.0), ("rim", plain.rim.0), ("shadow", plain.shadow.0)] {
+            self.set_setting(key, &value.to_string());
+        }
         self.look_command("toolbar", &json!({ "order": "" }));
         self.look.editing = false;
         self.use_palette(look::PRESETS[0].0)

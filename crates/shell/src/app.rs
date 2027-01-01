@@ -196,7 +196,7 @@ pub struct App {
     pub(crate) gone: HashSet<TabId>,
     pub(crate) env: Option<ICoreWebView2Environment>,
     /// Окно панели: лежит под страницами и занимает всё окно.
-    ui_host: HWND,
+    pub(crate) ui_host: HWND,
     pub(crate) ui: Option<ICoreWebView2Controller>,
     /// Сколько панель занимает слева, сверху, справа и снизу, в пикселях экрана.
     pub(crate) insets: Option<[i32; 4]>,
@@ -231,6 +231,8 @@ pub struct App {
     pub(crate) by_mouse: bool,
     /// Список вкладок открыт мышью у края и закроется, когда она уйдёт.
     pub(crate) panel_hover: bool,
+    /// Когда список «⋯» закрыли нажатием на саму «⋯».
+    pub(crate) more_closed: Option<std::time::Instant>,
     away: u8,
     pub(crate) ui_ready: bool,
     pub(crate) secrets: Secrets,
@@ -255,6 +257,8 @@ pub struct App {
     pub(crate) narrow: bool,
     /// Ширина панели справа при прошлой раскладке: у расширенной она зависит от окна.
     side_was: i32,
+    /// Действующий масштаб оболочки, который панель уже знает.
+    scale_was: i32,
     pub(crate) notice: String,
     /// После сбоя активная вкладка ждёт щелчка, чтобы не падать по кругу.
     hold: bool,
@@ -334,6 +338,7 @@ impl App {
             insets: None,
             narrow: false,
             side_was: 0,
+            scale_was: 100,
             settings,
             look,
             sync: Default::default(),
@@ -353,6 +358,7 @@ impl App {
             full_key: false,
             by_mouse: false,
             panel_hover: false,
+            more_closed: None,
             away: 0,
             ui_ready: false,
             secrets: Secrets::default(),
@@ -708,6 +714,11 @@ impl App {
                 self.ui_changed = true;
             }
         }
+        let scale = self.scale_pct();
+        if shown && scale != self.scale_was {
+            self.scale_was = scale;
+            self.ui_changed = true;
+        }
         let side = self.side_width();
         if shown && side != self.side_was {
             self.side_was = side;
@@ -912,7 +923,7 @@ impl App {
         }
     }
 
-    fn dark(&self) -> bool {
+    pub(crate) fn dark(&self) -> bool {
         match self.settings.theme {
             Theme::Dark => true,
             Theme::Light => false,
@@ -1811,7 +1822,7 @@ impl App {
             "theme": self.settings.theme.name(),
             "dialLayout": self.settings.dial_layout.name(),
             "overviewLayout": self.settings.overview_layout.name(),
-            "fx": { "on": self.settings.effects == Effects::On, "glass": self.settings.glass.0, "sheen": self.settings.sheen.0, "speed": self.settings.speed.name() },
+            "fx": { "on": self.settings.effects == Effects::On, "glass": self.settings.glass.0, "sheen": self.settings.sheen.0, "speed": self.settings.speed.name(), "blur": self.settings.blur.0, "sat": self.settings.sat.0, "rim": self.settings.rim.0, "shadow": self.settings.shadow.0 },
             "style": self.settings.style.name(),
             "iconSet": self.settings.icon_set.name(),
             "narrow": self.narrow,
@@ -1840,6 +1851,9 @@ impl App {
             "pip": view.is_some_and(|v| v.pip),
         });
         self.look.state(&mut state);
+        // Отдельно: в одном `json!` больше полей компилятор уже не разворачивает.
+        state["uiScale"] = json!(self.settings.ui_scale.name());
+        state["scale"] = json!(self.scale_pct());
         // Плитки нужны только пустой вкладке.
         let tiles = if self.dial_shown() { self.storage.tiles().unwrap_or_default() } else { Vec::new() };
         state["dial"] = if self.dial_shown() {

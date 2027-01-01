@@ -8,6 +8,7 @@
   import Choice from './Choice.svelte'
   import Sound from './Sound.svelte'
   import Icon from './Icon.svelte'
+  import { toolNames } from './tools'
   import { look } from './look.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
@@ -28,6 +29,8 @@
     devtoolsAt: string
     searches: [string, string][]
     editView: boolean
+    toolbar: [string, boolean][]
+    extra: string[]
     autofill: boolean
     modules: [string, string, boolean][]
     offerSave: boolean
@@ -37,6 +40,8 @@
     iconSet: string
     narrowMode: string
     touch: boolean
+    uiScale?: '100' | '115' | '125'
+    scale?: number
     panelWide: boolean
     tabsCompact: boolean
     parked?: boolean
@@ -53,7 +58,7 @@
     group: number
     theme: string
     overviewLayout: string
-    fx: { on: boolean; glass: number; sheen: number; speed: string }
+    fx: { on: boolean; glass: number; sheen: number; speed: string; blur?: number; sat?: number; rim?: number; shadow?: number }
     tabsAt: string
     frame: string
     blocked: number
@@ -74,15 +79,43 @@
   const styles = [['strict', 'Строгий'], ['soft', 'Мягкий'], ['arch', 'Собранный']] as const
   const iconSets = [['strict', 'Тонкие'], ['soft', 'Округлые'], ['arch', 'Чертёж']] as const
   const narrows = [['auto', 'Сам'], ['off', 'Обычный'], ['on', 'Узкий']] as const
+  const scales = [['100', '100%'], ['115', '115%'], ['125', '125%']] as const
   const speeds = [['fast', 'Быстро'], ['normal', 'Обычно'], ['smooth', 'Плавно']] as const
   const places = [['top', 'Сверху'], ['left', 'Слева'], ['right', 'Справа'], ['hidden', 'Скрытые']] as const
   const levels = [['off', 'Выключена'], ['basic', 'Базовая'], ['standard', 'Стандартная'], ['max', 'Максимальная']] as const
+
+  const FX_DEFAULTS = { glass: 65, blur: 16, sat: 145, sheen: 55, rim: 50, shadow: 40, speed: 'normal' } as const
+  type FxKey = 'glass' | 'blur' | 'sat' | 'sheen' | 'rim' | 'shadow'
+  const FX_VARS: Record<FxKey, [string, (v: number) => string]> = {
+    glass: ['--glass', (v) => `${v / 100}`],
+    blur: ['--blur-px', (v) => `${v}px`],
+    sat: ['--sat', (v) => `${v}%`],
+    sheen: ['--shine', (v) => `${v / 100}`],
+    rim: ['--rim', (v) => `${v / 100}`],
+    shadow: ['--shadow', (v) => `${v / 100}`],
+  }
 
   let s: State | null = $state(null)
   // Пока человек набирает правила, приходящее состояние их не затирает.
   let typed: string | null = $state(null)
   let filter = $state('')
   let log = $derived((s?.log ?? []).filter((e) => !filter || `${e[1]} ${e[2]} ${e[4]}`.toLowerCase().includes(filter.toLowerCase())))
+
+  // Пока ползунок тащат, меняется только вид; настройку сохраняем, когда отпустили.
+  let drag = $state<Partial<Record<FxKey, number>>>({})
+  const fxValue = (key: FxKey) => drag[key] ?? s?.fx[key] ?? FX_DEFAULTS[key]
+
+  function preview(key: FxKey, value: number) {
+    drag[key] = value
+    const [name, text] = FX_VARS[key]
+    document.documentElement.style.setProperty(name, text(value))
+  }
+
+  function resetGlass() {
+    drag = {}
+    for (const key of Object.keys(FX_VARS) as FxKey[]) set(key, String(FX_DEFAULTS[key]))
+    set('speed', FX_DEFAULTS.speed)
+  }
 
   // Список вкладок: поиск и выбор стрелками.
   let query = $state('')
@@ -203,6 +236,50 @@
     input.value = ''
   }
 
+  // Настройки по разделам. Всё нарисовано сразу, лишнее только спрятано: так поиск видит каждую.
+  const sections = [
+    ['view', 'Вид', 'стиль цвета значки тема стекло размытие насыщенность грань тень блики скорость крупные кнопки узкий'],
+    ['panels', 'Панели и вкладки', 'кнопки панели вкладки сверху слева скрытые поиск инструменты разработчика'],
+    ['memory', 'Память и видео', 'усыплять модули видео'],
+    ['guard', 'Защита и реклама', 'блокировка реклама фильтры правила разрешения камера микрофон cookies кэш'],
+    ['pass', 'Пароли', 'пароль подстановка'],
+    ['data', 'Мои данные', 'синхронизация диск копия загрузки'],
+    ['about', 'О программе', 'установить по умолчанию журнал печать'],
+  ] as const
+  let sec: string = $state('')
+  let finding = $state('')
+  let sought = $derived(finding.trim().toLowerCase())
+  let matched = $state(true)
+  function go(key: string) {
+    sec = key
+    finding = ''
+    document.querySelector('main')!.scrollTop = 0
+  }
+  $effect(() => {
+    if (s?.panel !== 'settings' || s.parked) sec = finding = ''
+  })
+  $effect(() => {
+    void s
+    const want = sought
+    let any = false
+    for (const e of document.querySelectorAll<HTMLElement>('#settings > [data-sec]:not([data-sec=home])')) {
+      const hit = !!want && e.textContent!.toLowerCase().includes(want)
+      e.classList.toggle('hit', hit)
+      any ||= hit
+    }
+    matched = any
+  })
+  // Что выбрано сейчас — видно, не заходя в раздел.
+  function now(key: string) {
+    const x = s!
+    if (key === 'view') return `${styles.find((o) => o[0] === x.style)?.[1]}, ${themes.find((o) => o[0] === x.theme)?.[1].toLowerCase()}`
+    if (key === 'panels') return `вкладки: ${places.find((o) => o[0] === x.tabsAt)?.[1].toLowerCase()}`
+    if (key === 'memory') return `усыплять: ${sleeps.find((o) => o[0] === x.sleepAfter)?.[1].toLowerCase()}`
+    if (key === 'guard') return `блокировка: ${levels.find((o) => o[0] === x.level)?.[1].toLowerCase()}`
+    if (key === 'pass') return x.autofill ? 'подставляются сами' : 'подставляются по просьбе'
+    if (key === 'data') return x.sync.dir ? 'синхронизация включена' : 'синхронизация выключена'
+    return x.update ? `версия ${x.update.current}` : ''
+  }
   let clearing = $state(false)
   // Выгрузка паролей — со второго нажатия.
   let exporting = $state(false)
@@ -232,6 +309,7 @@
     if (e.data.reply || e.data.renameGroup !== undefined) return
     if (!e.data.reveal) {
       s = e.data as State
+      drag = {}
       for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
       return
     }
@@ -361,7 +439,7 @@
       {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
       {#if here.length > 1}<p>Записей несколько: сами не подставляются, выберите нужную.</p>{/if}
       {#if !s.private}
-      <label><input type="checkbox" id="pw-lock" checked={s.passwords.siteLocked} onclick={(e) => (e.preventDefault(), send('pwProtect', { on: !s?.passwords?.siteLocked }))} />Только с мастер-паролем</label>
+      <label class="sw-row"><span>Только с мастер-паролем</span><input type="checkbox" class="toggle" id="pw-lock" checked={s.passwords.siteLocked} onclick={(e) => (e.preventDefault(), send('pwProtect', { on: !s?.passwords?.siteLocked }))} /></label>
       <label class="pick">Подставлять сам на этом сайте
         <select id="pw-autofill" value={s.passwords.siteAutofill} onchange={(e) => send('pwSite', { autofill: e.currentTarget.value })}>
           <option value="">Как в настройках</option>
@@ -369,7 +447,7 @@
           <option value="off">Нет</option>
         </select>
       </label>
-      <label><input type="checkbox" id="pw-nosave" checked={s.passwords.noSave} onchange={(e) => send('pwNoSave', { on: e.currentTarget.checked })} />Не предлагать сохранять здесь</label>
+      <label class="sw-row"><span>Не предлагать сохранять здесь</span><input type="checkbox" class="toggle" id="pw-nosave" checked={s.passwords.noSave} onchange={(e) => send('pwNoSave', { on: e.currentTarget.checked })} /></label>
       {/if}
     {/if}
     {#if logins.length > here.length}
@@ -389,9 +467,16 @@
       <button class="wide" id="pw-add">Сохранить</button>
     </form>
   {:else if s?.panel === 'settings'}
-    <h2>Настройки</h2>
+    <div id="settings" data-open={sec} class:searching={!!sought}>
+    {#if sec && !sought}
+      <div class="head"><button id="settings-back" onclick={() => go('')}><Icon name="back" size={18} /> Настройки</button></div>
+      <h2 class="sub">{sections.find((x) => x[0] === sec)?.[1]}</h2>
+    {:else}
+      <h2>Настройки</h2>
+      <input id="settings-find" type="search" placeholder="Найти настройку" bind:value={finding} spellcheck="false" />
+    {/if}
     {#snippet updates(u: NonNullable<State['update']>)}
-      <fieldset id="update">
+      <fieldset data-sec="home" id="update" class="card">
         <legend>Обновление</legend>
         <p>Стоит версия {u.current}.</p>
         {#if u.status}<p id="update-status">{u.status}</p>{/if}
@@ -407,17 +492,37 @@
     {/snippet}
     <!-- Всегда наверху: блок не должен перепрыгивать, когда после проверки нашлась новая версия. -->
     {#if s.update}{@render updates(s.update)}{/if}
-    <button class="wide" id="open-help" title="F1" onclick={() => send('panel', { kind: 'help' })}>Справка</button>
+    <nav data-sec="home">
+      {#each sections.filter((x) => x[0] !== 'pass' || !s!.off.includes('passwords')) as [key, title] (key)}
+        <button data-go={key} onclick={() => go(key)}><span>{title}<small>{now(key)}</small></span><span class="chev"><Icon name="right" size={18} /></span></button>
+      {/each}
+    </nav>
+    <button data-sec="home" class="wide" id="open-help" title="F1" onclick={() => send('panel', { kind: 'help' })}>Справка</button>
     <!-- Не fieldset: проверки считают наборы полей по порядку. -->
-    <div class="box" id="appearance">
+    <div data-sec="view" class="card" id="appearance">
       <h3>Оформление</h3>
       <Choice id="style" label="Стиль" options={styles} value={s.style} pick={(v) => set('style', v)} />
-      <span>Значки</span>
+      <span class="sublabel">Значки</span>
       <Choice id="icon-set" label="Значки" options={iconSets} value={s.iconSet} pick={(v) => set('icon_set', v)} />
-      <label><input type="checkbox" id="touch" checked={s.touch} onchange={(e) => set('touch', e.currentTarget.checked ? 'on' : 'off')} />Крупные кнопки (под палец)</label>
-      <span>Вид окна (узкий — как на телефоне; «Сам» — когда окно уже 600 точек)</span>
+      <label class="sw-row"><span>Крупные кнопки (под палец)</span><input type="checkbox" class="toggle" id="touch" checked={s.touch} onchange={(e) => set('touch', e.currentTarget.checked ? 'on' : 'off')} /></label>
+      <div class="scale-block" class:scale-locked={s.touch} aria-disabled={s.touch}>
+        <div class="scale-head">
+          <span class="sublabel">Масштаб интерфейса</span>
+          {#if s.touch}<span class="hint">Авто: {s.scale}%</span>{/if}
+        </div>
+        <div class="choice" id="ui-scale" role="group" aria-label="Масштаб интерфейса">
+          {#each scales as [key, text] (key)}
+            <button type="button" data-choice={key} disabled={s.touch} aria-pressed={String(s.scale ?? 100) === key} onclick={() => set('ui_scale', key)}>{text}</button>
+          {/each}
+        </div>
+        <p class="hint">
+          {#if s.touch}В режиме «под палец» выбор отключён: ставится 115% или 125% по ширине окна.
+          {:else}Мягко увеличивает текст, кнопки и значки (15–25%); сайты и рамки 1 px не меняются.{/if}
+        </p>
+      </div>
+      <span class="sublabel">Вид окна («Сам» — узкий, если окно уже 600 px)</span>
       <Choice id="narrow" label="Вид окна" options={narrows} value={s.narrowMode} pick={(v) => set('narrow', v)} />
-      <p>Цвета</p>
+      <p class="sublabel">Цвета</p>
       <select id="palette" aria-label="Цвета" value={s.palette} onchange={(e) => send('palette', { key: e.currentTarget.value })}>
         {#each [...new Set(s.palettes.map((p) => p[2]))] as group (group)}
           <optgroup label={group}>
@@ -426,113 +531,135 @@
         {/each}
       </select>
       <label class="file">Загрузить тему из файла<input type="file" id="theme-file" accept=".json" onchange={loadTheme} /></label>
-      {#if s.themeStatus}<p id="theme-status">{s.themeStatus}</p>{/if}
-      <label><input type="checkbox" id="effects" checked={s.fx.on} onchange={(e) => set('effects', e.currentTarget.checked ? 'on' : 'off')} />Стекло и анимации</label>
+      {#if s.themeStatus}<p id="theme-status" class="hint">{s.themeStatus}</p>{/if}
+      <div class="divider"></div>
+      <label class="sw-row"><span>Стекло и анимации</span><input type="checkbox" class="toggle" id="effects" checked={s.fx.on} onchange={(e) => set('effects', e.currentTarget.checked ? 'on' : 'off')} /></label>
       {#if s.fx.on}
-        <label class="range">Сила стекла <b>{s.fx.glass}%</b><input type="range" id="glass" min="0" max="100" step="5" value={s.fx.glass} onchange={(e) => set('glass', e.currentTarget.value)} /></label>
-        <label class="range">Яркость бликов <b>{s.fx.sheen}%</b><input type="range" id="sheen" min="0" max="100" step="5" value={s.fx.sheen} onchange={(e) => set('sheen', e.currentTarget.value)} /></label>
-        <p>Скорость переходов</p>
+        <label class="range"><span>Сила стекла</span><b>{fxValue('glass')}%</b><input type="range" id="glass" min="0" max="100" step="5" value={fxValue('glass')} oninput={(e) => preview('glass', Number(e.currentTarget.value))} onchange={(e) => set('glass', e.currentTarget.value)} /></label>
+        <label class="range"><span>Размытие фона</span><b>{fxValue('blur')} px</b><input type="range" id="glass-blur" min="0" max="28" step="1" value={fxValue('blur')} oninput={(e) => preview('blur', Number(e.currentTarget.value))} onchange={(e) => set('blur', e.currentTarget.value)} /></label>
+        <label class="range"><span>Насыщенность цвета</span><b>{fxValue('sat')}%</b><input type="range" id="glass-sat" min="100" max="200" step="5" value={fxValue('sat')} oninput={(e) => preview('sat', Number(e.currentTarget.value))} onchange={(e) => set('sat', e.currentTarget.value)} /></label>
+        <label class="range"><span>Яркость бликов</span><b>{fxValue('sheen')}%</b><input type="range" id="sheen" min="0" max="100" step="5" value={fxValue('sheen')} oninput={(e) => preview('sheen', Number(e.currentTarget.value))} onchange={(e) => set('sheen', e.currentTarget.value)} /></label>
+        <label class="range"><span>Грань стекла</span><b>{fxValue('rim')}%</b><input type="range" id="glass-rim" min="0" max="100" step="5" value={fxValue('rim')} oninput={(e) => preview('rim', Number(e.currentTarget.value))} onchange={(e) => set('rim', e.currentTarget.value)} /></label>
+        <label class="range"><span>Глубина тени</span><b>{fxValue('shadow')}%</b><input type="range" id="glass-shadow" min="0" max="100" step="5" value={fxValue('shadow')} oninput={(e) => preview('shadow', Number(e.currentTarget.value))} onchange={(e) => set('shadow', e.currentTarget.value)} /></label>
+        <p class="sublabel">Скорость переходов</p>
         <Choice id="speed" label="Скорость переходов" options={speeds} value={s.fx.speed} pick={(v) => set('speed', v)} />
-        <p>Стекло — только в окнах самого браузера: открытую страницу сайта размыть нельзя.</p>
+        <button type="button" class="wide" id="glass-reset" onclick={resetGlass}>Сбросить настройки стекла</button>
+        <p class="hint">Стекло — только в окнах самого браузера: открытую страницу сайта размыть нельзя.</p>
       {:else}
-        <p>Выключено: так браузер занимает меньше памяти.</p>
+        <p class="hint">Выключено: меньше памяти и быстрее отклик.</p>
       {/if}
     </div>
-    <div class="box" id="sleeping">
+    <div data-sec="memory" class="card" id="sleeping">
       <h3>Усыплять вкладки</h3>
       <Choice id="sleep-after" label="Через сколько усыплять вкладки" options={sleeps} value={s.sleepAfter} pick={(v) => set('sleep_after', v)} />
-      <p id="sleep-note">
-        {#if s.sleepAfter === 'auto'}Неактивная вкладка засыпает через {s.sleepUsual[0]} мин и выгружается из памяти через {s.sleepUsual[1]}.
-        {:else if s.sleepAfter === 'never'}Вкладки не засыпают и не выгружаются сами: памяти уходит больше всего.
-        {:else}Засыпает через {s.sleepAfter} мин, выгружается ещё через столько же. Памяти уходит больше, чем «Как сейчас».{/if}
+      <p id="sleep-note" class="hint">
+        {#if s.sleepAfter === 'auto'}Неактивная засыпает через {s.sleepUsual[0]} мин, выгружается через {s.sleepUsual[1]}.
+        {:else if s.sleepAfter === 'never'}Вкладки не усыпляются: памяти уходит больше всего.
+        {:else}Засыпает через {s.sleepAfter} мин, выгружается ещё через столько же.{/if}
       </p>
-      <p>Не усыпляются: закреплённые, со звуком и отмеченные «Не усыплять этот сайт». Ушли из группы — её вкладки выгружаются сразу.</p>
+      <p class="hint">Не спят: закреплённые, со звуком и отмеченные вручную.</p>
     </div>
-    <label><input type="checkbox" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} />Запоминать место в видео</label>
-    <p>Если вкладка выгружалась из памяти или браузер перезапускали, видео откроется на том же месте, на паузе.</p>
-    <fieldset>
+    <div data-sec="memory" class="card">
+      <label class="sw-row"><span>Запоминать место в видео</span><input type="checkbox" class="toggle" id="video-resume" checked={s.videoResume} onchange={(e) => set('video_resume', e.currentTarget.checked ? 'on' : 'off')} /></label>
+      <p class="hint">После выгрузки или перезапуска видео откроется на том же месте, на паузе.</p>
+    </div>
+    <fieldset data-sec="view" class="card">
       <legend>Тема</legend>
       {#each themes as [value, text] (value)}
-        <label><input type="radio" name="theme" checked={s.theme === value} onchange={() => set('theme', value)} />{text}</label>
+        <label class="radio-row"><input type="radio" name="theme" checked={s.theme === value} onchange={() => set('theme', value)} /><span>{text}</span></label>
       {/each}
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="panels" class="card">
       <legend>Вкладки</legend>
       {#each places as [value, text] (value)}
-        <label><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => set('tabs', value)} />{text}</label>
+        <label class="radio-row"><input type="radio" name="tabs" checked={s.tabsAt === value} onchange={() => set('tabs', value)} /><span>{text}</span></label>
       {/each}
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="panels" class="card">
       <legend>Вид</legend>
-      <label><input type="checkbox" id="bar-bottom" checked={s.bar === 'bottom'} onchange={(e) => set('bar', e.currentTarget.checked ? 'bottom' : 'top')} />Адресная панель снизу</label>
+      <label class="sw-row"><span>Адресная панель снизу</span><input type="checkbox" class="toggle" id="bar-bottom" checked={s.bar === 'bottom'} onchange={(e) => set('bar', e.currentTarget.checked ? 'bottom' : 'top')} /></label>
       <button class="wide" id="view-edit" onclick={() => send('viewEdit', { on: !s!.editView })}>{s.editView ? 'Закончить изменение' : 'Изменить вид…'}</button>
-      {#if s.editView}<p>Тащите кнопки мышью. Крестик прячет кнопку, плюс возвращает. Закрытие настроек заканчивает изменение.</p>{/if}
+      {#if s.editView}<p class="hint">Тащите кнопки мышью. Крестик прячет, плюс возвращает.</p>{/if}
       <button class="wide" id="view-all" onclick={() => send('toolbar', { order: '' })}>Показать все кнопки</button>
       <button class="wide" id="view-reset" onclick={() => send('lookReset')}>Вернуть как было</button>
     </fieldset>
-    <fieldset>
+    <details id="buttons" data-sec="panels" class="card" open>
+      <summary>Кнопки панели</summary>
+      <p class="hint">Редко нужные уберите под «⋯».</p>
+      {#each s.toolbar.filter(([id]) => id !== 'address' && id !== 'settings' && !s!.off.includes(id)) as [id, shown] (id)}
+        <label class="tool">
+          <Icon name={id} />
+          <span>{toolNames[id]}</span>
+          <select data-place={id} value={!shown ? 'hidden' : s.extra.includes(id) ? 'more' : 'bar'} onchange={(e) => send('toolPlace', { id, place: e.currentTarget.value })}>
+            <option value="bar">На панели</option>
+            <option value="more">Под «⋯»</option>
+            <option value="hidden">Скрыта</option>
+          </select>
+        </label>
+      {/each}
+    </details>
+    <fieldset data-sec="panels" class="card">
       <legend>Инструменты разработчика</legend>
       <select id="devtools-at" value={s.devtoolsAt} onchange={(e) => set('devtools', e.currentTarget.value)}>
         <option value="right">Справа от страницы</option>
         <option value="window">Отдельным окном</option>
       </select>
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="panels" class="card">
       <legend>Поиск из адресной строки</legend>
       <select id="search-engine" value={s.search} onchange={(e) => set('search', e.currentTarget.value)}>
         {#each s.searches as [key, name] (key)}<option value={key}>{name}</option>{/each}
       </select>
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="data" class="card">
       <legend>Папка загрузок</legend>
       <p class="path" id="download-dir">{s.downloadDir ?? ''}</p>
       <button class="wide" id="download-pick" onclick={() => send('pickDownloads')}>Выбрать папку…</button>
     </fieldset>
     {#if s.install}
-    <fieldset>
+    <fieldset data-sec="about" class="card">
       <legend>Программа на этом компьютере</legend>
       {#if !s.install.here}
-        <p>Появится в меню «Пуск», можно будет сделать браузером по умолчанию. Права администратора не нужны.</p>
+        <p class="hint">Появится в меню «Пуск». Права администратора не нужны.</p>
         <button class="wide" id="install" onclick={() => send('install')}>{s.install.present ? 'Заменить установленную этой' : 'Установить на этот компьютер'}</button>
       {/if}
       {#if s.install.present}
         <button class="wide" id="default-app" onclick={() => send('defaultApp')}>Сделать браузером по умолчанию…</button>
-        <p>Удалить можно в «Параметры Windows → Приложения». Избранное и пароли при этом останутся.</p>
+        <p class="hint">Удалить: «Параметры Windows → Приложения». Данные сохранятся.</p>
       {/if}
-      {#if s.install.status}<p id="install-status">{s.install.status}</p>{/if}
+      {#if s.install.status}<p id="install-status" class="hint">{s.install.status}</p>{/if}
     </fieldset>
     {/if}
-    <fieldset>
+    <fieldset data-sec="data" class="card">
       <legend>Синхронизация</legend>
-      <p>Переносятся избранное, быстрый доступ, настройки, пароли и история. Очистка истории убирает её и на других компьютерах.</p>
+      <p class="hint">Переносит избранное, настройки, пароли и историю.</p>
       {#if s.sync.dir}
         <p class="path">{s.sync.dir}</p>
         <button class="wide" id="sync-now" onclick={() => send('syncNow')}>Синхронизировать сейчас</button>
         {#if s.sync.key}
-          <p>Ключ для второго компьютера. Не кладите его в ту же папку Диска.</p>
+          <p class="hint">Ключ для второго компьютера. Не кладите его в ту же папку Диска.</p>
           <p class="code" id="sync-code">{s.sync.key}</p>
           <button class="wide" onclick={() => send('syncCopyKey')}>Копировать ключ</button>
         {:else}
           <button class="wide" id="sync-show" onclick={() => send('syncShowKey')}>Показать ключ</button>
         {/if}
         <button class="wide" id="sync-off" onclick={() => send('syncOff')}>Отключить</button>
-        {#if s.sync.locked}<p>Пароли под мастер-паролем ({s.sync.locked}) не переносятся.</p>{/if}
+        {#if s.sync.locked}<p class="hint">Пароли под мастер-паролем ({s.sync.locked}) не переносятся.</p>{/if}
       {:else}
-        <p>Избранное, настройки и пароли — через папку, например Google Диска.</p>
         <p class="path" id="sync-dir">{folder ? `Папка: ${folder}` : 'Папка не выбрана'}</p>
         {#each s.sync.folders.filter((d) => d !== folder) as dir (dir)}
           <button class="wide path" onclick={() => (syncDir = dir)}>Взять {dir}</button>
         {/each}
         <button class="wide" id="sync-pick" onclick={() => send('syncPick', { dir: folder })}>Выбрать папку…</button>
         <button class="wide" id="sync-create" onclick={() => send('syncCreate', { dir: folder })}>Первый компьютер: создать ключ</button>
-        <input id="sync-key" placeholder="Ключ с первого компьютера" bind:value={syncKey} autocomplete="off" spellcheck="false" />
+        <input id="sync-key" class="field-input" placeholder="Ключ с первого компьютера" bind:value={syncKey} autocomplete="off" spellcheck="false" />
         <button class="wide" id="sync-join" onclick={() => send('syncJoin', { dir: folder, key: syncKey })}>Второй компьютер: подключить</button>
       {/if}
-      {#if s.sync.status}<p id="sync-status">{s.sync.status}</p>{/if}
+      {#if s.sync.status}<p id="sync-status" class="hint">{s.sync.status}</p>{/if}
     </fieldset>
-    <fieldset id="permissions">
+    <fieldset data-sec="guard" id="permissions" class="card">
       <legend>Разрешения сайтов</legend>
-      {#if !s.permissions?.length}<p>Пока ничего не запоминали: когда сайт попросит камеру, микрофон, место или уведомления, вопрос появится сверху.</p>{/if}
+      {#if !s.permissions?.length}<p class="hint">Пока пусто: когда сайт спросит камеру, микрофон или место, вопрос появится сверху.</p>{/if}
       <ul>
         {#each s.permissions ?? [] as [kind, site, name, allowed] (`${kind} ${site}`)}
           <li>
@@ -542,60 +669,66 @@
         {/each}
       </ul>
     </fieldset>
-    <fieldset id="backup">
+    <fieldset data-sec="data" id="backup" class="card">
       <legend>Копия всех данных</legend>
-      <p>Избранное, настройки и пароли — в один файл под вашим паролем: на случай поломки или для другого компьютера.</p>
-      <input id="bk-pass" type="password" placeholder="Пароль копии (от 8 знаков)" bind:value={copy} autocomplete="new-password" />
-      <input id="bk-repeat" type="password" placeholder="Ещё раз, для новой копии" bind:value={again} autocomplete="new-password" />
+      <p class="hint">Избранное, настройки и пароли — в один файл под вашим паролем.</p>
+      <input id="bk-pass" class="field-input" type="password" placeholder="Пароль копии (от 8 знаков)" bind:value={copy} autocomplete="new-password" />
+      <input id="bk-repeat" class="field-input" type="password" placeholder="Ещё раз, для новой копии" bind:value={again} autocomplete="new-password" />
       <button class="wide" id="bk-save" onclick={saveCopy}>Сохранить копию в «Загрузки»</button>
       <label class="file">Восстановить из копии…<input type="file" id="bk-file" accept=".mwb" onchange={loadCopy} /></label>
-      <p>Для восстановления впишите пароль копии в первое поле и выберите файл. Своё при этом не удаляется. История в копию не входит.</p>
-      {#if differ || s.backup}<p id="bk-status">{differ || s.backup}</p>{/if}
+      <p class="hint">Чтобы восстановить, впишите пароль копии в первое поле и выберите файл. Своё не удаляется, история в копию не входит.</p>
+      {#if differ || s.backup}<p id="bk-status" class="hint">{differ || s.backup}</p>{/if}
     </fieldset>
-    <label><input type="checkbox" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} />Заголовок окна Windows</label>
-    <fieldset>
+    <div data-sec="view" class="card">
+      <label class="sw-row"><span>Заголовок окна Windows</span><input type="checkbox" class="toggle" id="frame" checked={s.frame === 'system'} onchange={(e) => set('frame', e.currentTarget.checked ? 'system' : 'tabs')} /></label>
+    </div>
+    <fieldset data-sec="guard" class="card">
       <legend>Блокировка на всех сайтах</legend>
+      <p class="hint">Насколько строго убирать рекламу и слежку.</p>
       <select id="level" value={s.level} onchange={(e) => set('level', e.currentTarget.value)}>
         {#each levels as [value, text] (value)}<option {value}>{text}</option>{/each}
       </select>
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="guard" class="card">
       <legend>Списки фильтров</legend>
       {#each s.lists as l (l.id)}
-        <label class="list">
-          <input type="checkbox" name={l.id} checked={l.on} onchange={(e) => set(l.id, e.currentTarget.checked ? 'on' : 'off')} />
+        <label class="sw-row list">
           <span>{l.title}<small>{day(l.date)}</small></span>
+          <input type="checkbox" class="toggle" name={l.id} checked={l.on} onchange={(e) => set(l.id, e.currentTarget.checked ? 'on' : 'off')} />
         </label>
       {/each}
-      <label><input type="checkbox" checked={s.autoUpdate} onchange={(e) => set('auto_update', e.currentTarget.checked ? 'on' : 'off')} />Обновлять самим</label>
+      <div class="divider"></div>
+      <label class="sw-row"><span>Обновлять самим</span><input type="checkbox" class="toggle" checked={s.autoUpdate} onchange={(e) => set('auto_update', e.currentTarget.checked ? 'on' : 'off')} /></label>
       <button class="wide" disabled={s.building} onclick={() => send('update')}>Обновить сейчас</button>
-      {#if s.status}<p>{s.status}</p>{/if}
+      {#if s.status}<p class="hint">{s.status}</p>{/if}
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="guard" class="card">
       <legend>Свои правила</legend>
       <textarea rows="5" spellcheck="false" placeholder={'||реклама.пример^\n@@||разрешить.пример^'} value={typed ?? s.rules} oninput={(e) => (typed = e.currentTarget.value)}></textarea>
       <button class="wide" id="save-rules" onclick={saveRules}>Сохранить</button>
     </fieldset>
-    <fieldset>
+    <fieldset data-sec="memory" class="card">
       <legend>Модули</legend>
       {#each s.modules as [id, title, on] (id)}
-        <label><input type="checkbox" id="mod-{id}" checked={on} onchange={(e) => set(`mod_${id}`, e.currentTarget.checked ? 'on' : 'off')} />{title}</label>
+        <label class="sw-row"><span>{title}</span><input type="checkbox" class="toggle" id="mod-{id}" checked={on} onchange={(e) => set(`mod_${id}`, e.currentTarget.checked ? 'on' : 'off')} /></label>
       {/each}
-      <p>Выключенный ничего не пишет и не занимает память. Сохранённое остаётся.</p>
+      <p class="hint">Выключенный не тратит память. Сохранённое остаётся.</p>
     </fieldset>
     {#if !s.off.includes('passwords')}
-    <fieldset>
+    <fieldset data-sec="pass" class="card">
       <legend>Пароли</legend>
-      <label><input type="checkbox" id="autofill" checked={s.autofill} onchange={(e) => set('autofill', e.currentTarget.checked ? 'on' : 'off')} />Подставлять самим, если пароль на сайте один</label>
-      <label><input type="checkbox" id="offer-save" checked={s.offerSave} onchange={(e) => set('offer_save', e.currentTarget.checked ? 'on' : 'off')} />Предлагать сохранить после входа</label>
+      <label class="sw-row"><span>Подставлять самим, если запись одна</span><input type="checkbox" class="toggle" id="autofill" checked={s.autofill} onchange={(e) => set('autofill', e.currentTarget.checked ? 'on' : 'off')} /></label>
+      <label class="sw-row"><span>Предлагать сохранить после входа</span><input type="checkbox" class="toggle" id="offer-save" checked={s.offerSave} onchange={(e) => set('offer_save', e.currentTarget.checked ? 'on' : 'off')} /></label>
     </fieldset>
-    <button class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}><Icon name="key" size={14} /> Пароли…</button>
+    <button data-sec="pass" class="wide" id="open-passwords" onclick={() => send('panel', { kind: 'passwords' })}><Icon name="key" size={14} /> Пароли…</button>
     {/if}
     {#if s.journal}
-      <button class="wide" id="journal" title="Что ломалось: без адресов и паролей" onclick={() => send('journal')}>Открыть журнал ошибок…</button>
+      <button data-sec="about" class="wide" id="journal" title="Что ломалось: без адресов и паролей" onclick={() => send('journal')}>Открыть журнал ошибок…</button>
     {/if}
-    <button class="wide" title="Ctrl+P" onclick={print}><Icon name="print" size={14} /> Печать…</button>
-    <button class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
+    <button data-sec="about" class="wide" title="Ctrl+P" onclick={print}><Icon name="print" size={14} /> Печать…</button>
+    <button data-sec="guard" class="wide" id="clear-data" onclick={() => (clearing ? send('clearData') : null, (clearing = !clearing))}>{clearing ? 'Да: выйти из всех сайтов и очистить' : 'Очистить cookies и кэш…'}</button>
+    {#if sought && !matched}<p id="settings-none">Ничего не нашлось.</p>{/if}
+    </div>
   {:else if s?.panel === 'blocker'}
     <h2>Блокировщик</h2>
     {#if s.site && s.private}
@@ -607,9 +740,9 @@
         <option value="">Как в настройках</option>
         {#each levels as [value, text] (value)}<option {value}>{text}</option>{/each}
       </select>
-      <label><input type="checkbox" id="pause" checked={s.paused} onchange={(e) => send('pause', { on: e.currentTarget.checked })} />Пауза до перезапуска</label>
+      <label class="sw-row"><span>Пауза до перезапуска</span><input type="checkbox" class="toggle" id="pause" checked={s.paused} onchange={(e) => send('pause', { on: e.currentTarget.checked })} /></label>
       <p>Заблокировано на странице: {s.blocked}</p>
-      <label><input type="checkbox" id="awake" checked={s.awake} onchange={(e) => send('awake', { on: e.currentTarget.checked })} />Не усыплять этот сайт (мессенджер, почта)</label>
+      <label class="sw-row"><span>Не усыплять этот сайт</span><input type="checkbox" class="toggle" id="awake" checked={s.awake} onchange={(e) => send('awake', { on: e.currentTarget.checked })} /></label>
     {:else}
       <p>Откройте сайт, чтобы настроить защиту для него.</p>
     {/if}
@@ -628,6 +761,19 @@
 </main>
 
 <style>
+  /* Верхняя строка панели с кнопками «шире» и «закрыть» стоит на месте, всё остальное уезжает под неё. */
+  main:not(.left):not(.help):not(.overview):not(.palette) :global(h2:not(.sub)),
+  .head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    height: 44px;
+    margin: 0 -12px 8px;
+    padding: 0 84px 0 12px;
+    background: var(--surface);
+  }
   .panelbar {
     position: fixed;
     top: 6px;
@@ -780,16 +926,22 @@
     flex: none;
     font-style: normal;
   }
+  /* Единый стиль полей ввода (в том числе #sync-key) */
+  .field-input,
+  #sync-key,
   #backup input[type='password'],
   form input,
   #pw-search {
     box-sizing: border-box;
     width: 100%;
-    margin-top: 4px;
-    background: var(--field);
+    min-height: 34px;
+    margin-top: 6px;
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 4px 6px;
+    border-radius: var(--radius);
+    padding: 6px 10px;
+    color: inherit;
+    font: inherit;
     user-select: text;
   }
   .pick {
@@ -811,16 +963,22 @@
   }
   /* Само поле выбора прячем: вся надпись работает кнопкой. */
   .file {
+    display: flex;
+    align-items: center;
     justify-content: center;
     box-sizing: border-box;
-    padding: 6px 8px;
+    width: 100%;
+    min-height: 34px;
+    margin-top: 6px;
+    padding: 6px 10px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    background: var(--surface);
     text-align: center;
     cursor: pointer;
   }
   .file:hover {
-    background: var(--field);
+    background: var(--hover);
   }
   .file input {
     position: absolute;
@@ -828,21 +986,237 @@
     height: 1px;
     opacity: 0;
   }
-  .box {
-    margin: 8px 0 12px;
-    padding: 0 8px 8px;
+  #buttons summary {
+    cursor: pointer;
+    padding: 2px 0 6px;
+    font-weight: 600;
+    font-size: 13px;
+    list-style: none;
+  }
+  #buttons summary::-webkit-details-marker {
+    display: none;
+  }
+  .tool {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+  }
+  .tool span {
+    flex: 1;
+    min-width: 0;
+  }
+  /* Список выбора — по своему тексту, иначе он забирает всю строку и названия не видно. */
+  .tool select {
+    flex: none;
+    width: auto;
+    margin: 0;
+  }
+  #settings:not(.searching)[data-open=''] > :global([data-sec]:not([data-sec='home'])),
+  #settings:not(.searching)[data-open='view'] > :global([data-sec]:not([data-sec='view'])),
+  #settings:not(.searching)[data-open='panels'] > :global([data-sec]:not([data-sec='panels'])),
+  #settings:not(.searching)[data-open='memory'] > :global([data-sec]:not([data-sec='memory'])),
+  #settings:not(.searching)[data-open='guard'] > :global([data-sec]:not([data-sec='guard'])),
+  #settings:not(.searching)[data-open='pass'] > :global([data-sec]:not([data-sec='pass'])),
+  #settings:not(.searching)[data-open='data'] > :global([data-sec]:not([data-sec='data'])),
+  #settings:not(.searching)[data-open='about'] > :global([data-sec]:not([data-sec='about'])),
+  #settings.searching > :global([data-sec]:not(.hit)) {
+    display: none;
+  }
+  #settings-back {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 14px 0 8px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
+    background: var(--field);
+    font-size: 14px;
+    font-weight: 600;
   }
-  .box h3 {
+  #settings-find {
+    box-sizing: border-box;
+    width: 100%;
+    height: 34px;
+    margin-bottom: 10px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--field);
+    color: inherit;
+    font: inherit;
+  }
+  nav button {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    padding: 9px 10px 9px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--field);
+    text-align: left;
+  }
+  nav button:hover {
+    background: var(--hover);
+  }
+  nav .chev {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    padding-left: 8px;
+    opacity: 0.7;
+  }
+  nav small {
+    opacity: 0.68;
+    margin-top: 2px;
+  }
+
+  /* Единая карточка для всех 8 экранов (заменяет разнобой fieldset / .box / details) */
+  .card,
+  fieldset.card,
+  details.card {
+    box-sizing: border-box;
+    margin: 0 0 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--field);
+    min-width: 0;
+  }
+  .card legend {
+    float: left;
+    width: 100%;
+    margin: 0 0 8px;
+    padding: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .card legend + :global(*) {
+    clear: both;
+  }
+  .card h3 {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .card p {
+    margin: 6px 0;
+  }
+  .sublabel {
+    display: block;
     margin: 8px 0 4px;
+    font-size: 12px;
+    opacity: 0.8;
   }
-  .box p {
-    margin: 6px 0 4px;
+  .hint {
+    font-size: 12px;
+    line-height: 1.35;
+    opacity: 0.72;
   }
+  .divider {
+    height: 1px;
+    margin: 8px 0;
+    background: var(--border);
+    opacity: 0.65;
+  }
+
+  /* Адаптивная сетка кнопок времени усыпления (2 колонки на 264 px, в ряд на 396 px) */
+  #sleeping {
+    container-type: inline-size;
+  }
+  @container (max-width: 310px) {
+    #sleeping :global(.choice) {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+    }
+    #sleeping :global(.choice button:last-child) {
+      grid-column: span 2;
+    }
+  }
+
+  /* Переключатели «вкл/выкл» вместо мелких галочек */
+  .sw-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 0;
+    cursor: pointer;
+  }
+  .sw-row > span {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.3;
+  }
+  input[type='checkbox'].toggle {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    flex: none;
+    width: 38px;
+    height: 22px;
+    margin: 0;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    cursor: pointer;
+  }
+  input[type='checkbox'].toggle::before {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.65;
+  }
+  input[type='checkbox'].toggle:checked {
+    background: var(--text);
+    border-color: var(--text);
+  }
+  input[type='checkbox'].toggle:checked::before {
+    transform: translateX(16px);
+    background: var(--surface);
+    opacity: 1;
+  }
+  :global(:root[data-style='arch']) input[type='checkbox'].toggle,
+  :global(:root[data-style='arch']) input[type='checkbox'].toggle::before {
+    border-radius: 2px;
+  }
+  :global(:root[data-effects='on']) input[type='checkbox'].toggle {
+    transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), border-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  :global(:root[data-effects='on']) input[type='checkbox'].toggle::before {
+    transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1), background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .radio-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    cursor: pointer;
+  }
+  .radio-row input[type='radio'] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    flex: none;
+  }
+
   .range {
+    display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 0;
   }
   .range input {
     width: 100%;
@@ -854,11 +1228,6 @@
   h3 {
     font-size: 13px;
   }
-  fieldset {
-    margin: 0 0 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
   label {
     display: flex;
     gap: 6px;
@@ -866,27 +1235,46 @@
   }
   small {
     display: block;
-    opacity: 0.6;
+    opacity: 0.65;
   }
   select,
   textarea,
   #filter {
     box-sizing: border-box;
     width: 100%;
-    background: var(--field);
+    min-height: 34px;
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 4px 6px;
+    border-radius: var(--radius);
+    padding: 6px 8px;
+    color: inherit;
+    font: inherit;
   }
   textarea {
     resize: vertical;
     user-select: text;
   }
+  /* Перенос длинных подписей внутри 264 px без обрезания */
   .wide {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    box-sizing: border-box;
     width: 100%;
-    height: 30px;
-    margin-top: 4px;
+    min-height: 34px;
+    height: auto;
+    margin-top: 6px;
+    padding: 6px 10px;
     border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+  }
+  .wide:hover {
+    background: var(--hover);
   }
   ul {
     margin: 6px 0;
@@ -897,7 +1285,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 0;
+    padding: 4px 0;
     border-bottom: 1px solid var(--border);
   }
   li span {
@@ -911,6 +1299,42 @@
   }
   li button.fill {
     width: auto;
+    padding: 0 8px;
     border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .scale-block {
+    margin: 4px 0 6px;
+  }
+  .scale-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .scale-block #ui-scale {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .scale-block #ui-scale button {
+    flex: 1 0 auto;
+    height: 28px;
+    padding: 0 4px;
+    border-radius: max(2px, calc(var(--radius) - 2px));
+    white-space: nowrap;
+  }
+  .scale-block #ui-scale button[aria-pressed='true'] {
+    background: var(--text);
+    color: var(--surface);
+  }
+  .scale-locked #ui-scale {
+    opacity: 0.5;
+  }
+  .scale-locked #ui-scale button {
+    cursor: not-allowed;
   }
 </style>

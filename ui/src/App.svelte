@@ -1,5 +1,6 @@
 <script lang="ts">
   import { windowDrag } from './windrag'
+  import { toolNames } from './tools'
   import { flip } from 'svelte/animate'
   import { host, send } from './host'
   import Dial from './Dial.svelte'
@@ -35,6 +36,7 @@
     bar: 'top' | 'bottom'
     toolbar: [string, boolean][]
     editView: boolean
+    extra: string[]
     pinned: boolean
     dialLayout: string
     dial: { url: string; title: string; icon: string }[] | null
@@ -45,11 +47,12 @@
     pip?: boolean
     narrow?: boolean
     touch?: boolean
+    scale?: number
     panelWidth?: number
     split: { stacked: boolean; panes: { id: number; x: number; y: number; w: number; h: number; loaded: boolean }[] } | null
   }
 
-  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, pinned: false, dialLayout: 'grid', dial: null, groups: [], group: 1, split: null })
+  let s: State = $state({ tabs: [], keys: 0, bookmarked: false, offer: null, ask: null, active: 0, back: false, forward: false, zoom: 100, blocked: 0, protected: null, notice: '', frame: 'tabs', maximized: false, tabsWidth: 44, tabsAt: 'top', theme: 'system', panel: null, off: [], bar: 'top', toolbar: [], editView: false, extra: [], pinned: false, dialLayout: 'grid', dial: null, groups: [], group: 1, split: null })
 
   let tab = $derived(s.tabs.find((t) => t.id === s.active))
   // На вопрос сайта отвечают не сразу: иначе второй щелчок двойного разрешил бы то, чего не прочли.
@@ -113,19 +116,17 @@
   })
   let shownTool = (id: string) => tools.some(([t]) => t === id)
 
-  // Узкое окно: не поместившиеся кнопки уходят на скрытые строки панели, «»» их показывает.
+  // Узкое окно: не поместившиеся кнопки уходят на скрытые строки панели, «⋯» перечисляет их списком.
   let spilled = $state(false)
-  let unfolded = $state(false)
   // Вопрос браузера или сообщение нельзя прятать: тогда панель раскрывается сама.
   let urgent = $state(false)
-  let open = $derived(spilled && (unfolded || urgent))
   let barWidth = $state(0)
   let bar: HTMLDivElement | undefined = $state()
 
   $effect(() => {
     void [s, barWidth]
     if (!bar) return
-    const below = (css: string) => [...bar!.querySelectorAll<HTMLElement>(css)].some((e) => !e.closest('.window') && e.offsetTop > 30)
+    const below = (css: string) => [...bar!.querySelectorAll<HTMLElement>(css)].some((e) => !e.closest('.window, .extras') && e.offsetTop > 30)
     spilled = below('button:not(.spill), form')
     urgent = below('.offer, .ask, .notice, .fresh')
   })
@@ -162,7 +163,7 @@
 
   // Панели могут сдвинуть место, не меняя его размера (вкладки слева и справа). Строка, а не само состояние:
   // оно приходит целиком, и отчёт на каждое замыкал бы круг с программой.
-  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar} ${narrow} ${s.touch} ${more} ${open}`)
+  let arranged = $derived(`${s.tabsAt} ${s.panel} ${s.bar} ${narrow} ${s.touch} ${s.scale} ${more} ${open}`)
   $effect(() => {
     void arranged
     report()
@@ -173,6 +174,13 @@
     send('navigate', { text: typed ?? tab?.url ?? '' })
     typed = null
     input.blur()
+  }
+
+  // Скрытые вкладки открываются мышью у левого края. Где край накрыт самой панелью, окно этого не видит.
+  function nearEdge(e: PointerEvent) {
+    if (s.tabsAt !== 'hidden' || narrow || e.buttons || e.clientX >= 3) return
+    const box = hole.getBoundingClientRect()
+    if (e.clientY >= box.top && e.clientY < box.bottom) send('edge')
   }
 
   function escape(e: KeyboardEvent) {
@@ -260,11 +268,67 @@
     send('tabMenu', { id })
   }
 
+  let open = $derived(dots && urgent)
+
+  // Что сейчас перечислено в списке «⋯»: выбранный там пункт — это нажатие на саму спрятанную кнопку.
+  let listed: HTMLButtonElement[] = []
+
+  // Значок кнопки — как он нарисован в панели, только непрозрачность точек: цвет программа берёт из темы.
+  async function mask(svg: SVGSVGElement | null, size: number): Promise<number[]> {
+    if (!svg) return []
+    const copy = svg.cloneNode(true) as SVGSVGElement
+    const from = [svg, ...svg.querySelectorAll('*')]
+    const to = [copy, ...copy.querySelectorAll('*')]
+    // Толщину и заливку значкам задают стили страницы: в отдельной картинке их нужно вписать в сам рисунок.
+    from.forEach((node, i) => {
+      const style = getComputedStyle(node)
+      for (const key of ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'opacity', 'fill-opacity', 'stroke-opacity']) (to[i] as SVGElement).style.setProperty(key, style.getPropertyValue(key))
+    })
+    copy.setAttribute('xmlns', 'http://www.w3.org/2000/svg')
+    copy.setAttribute('width', String(size))
+    copy.setAttribute('height', String(size))
+    const image = new Image()
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new XMLSerializer().serializeToString(copy))}`
+    try {
+      await image.decode()
+    } catch {
+      return []
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const paint = canvas.getContext('2d')!
+    paint.drawImage(image, 0, 0, size, size)
+    return [...paint.getImageData(0, 0, size, size).data].filter((_, i) => i % 4 === 3)
+  }
+
+  async function showMore(e: MouseEvent) {
+    const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    // Значок рисуется сразу нужного размера: растянутый получился бы мутным.
+    const size = Math.round((s.touch ? 20 : s.scale === 125 ? 19 : s.scale === 115 ? 18 : 16) * devicePixelRatio)
+    listed = [...bar!.querySelectorAll<HTMLButtonElement>('button:not(.spill)')].filter((b) => b.offsetTop > 30 && !b.closest('.window, .offer'))
+    const items = await Promise.all(listed.map(async (b) => {
+      const id = b.closest<HTMLElement>('[data-item]')?.dataset.item
+      const name = (id && toolNames[id]) || b.title.split(/[(:]/)[0].trim()
+      return { title: id === 'shield' ? `${name} (${b.textContent!.trim()})` : name, off: b.disabled, on: b.classList.contains('pressed'), icon: await mask(b.querySelector('svg'), size) }
+    }))
+    send('moreMenu', { items, size, x: box.right, y: box.bottom, w: box.width, h: box.height })
+  }
+
+  $effect(() => {
+    const pick = (e: Event) => listed[(e as CustomEvent).detail - 1]?.click()
+    addEventListener('morepick', pick)
+    return () => removeEventListener('morepick', pick)
+  })
+
   // «Изменить вид»: кнопки тащат мышью, щелчок прячет или возвращает.
-  const names: Record<string, string> = { back: 'Назад', forward: 'Вперёд', reload: 'Обновить', hard: 'Обновить начисто', address: 'Адресная строка', star: 'В избранное', pin: 'В быстрый доступ', shield: 'Блокировщик', search: 'Поиск везде', overview: 'Обзор вкладок', split: 'Параллельный просмотр', bookmarks: 'Избранное', history: 'История', downloads: 'Загрузки', devtools: 'Инструменты разработчика', settings: 'Настройки' }
   let moving: { id: string; x: number; moved: boolean; list: [string, boolean][] } | null = $state(null)
   // Кнопки выключенных модулей не показываются вовсе.
   let tools = $derived((moving?.list ?? s.toolbar).filter(([id, shown]) => (shown || s.editView) && !s.off.includes(id)))
+  // Редко нужные лежат под «⋯»; в «Изменить вид» и в узком виде они стоят вместе со всеми.
+  let extra = $derived(s.editView || narrow ? [] : tools.filter(([id]) => s.extra.includes(id)))
+  let main = $derived(extra.length ? tools.filter((t) => !extra.includes(t)) : tools)
+  // «⋯» нужна, когда что-то не поместилось или что-то убрано под неё.
+  let dots = $derived((spilled || extra.length > 0) && !s.editView)
   const write = (list: [string, boolean][]) => send('toolbar', { order: list.map(([id, shown]) => (shown ? id : `-${id}`)).join(',') })
 
   function lift(e: PointerEvent, id: string) {
@@ -302,7 +366,7 @@
   }
 </script>
 
-<svelte:window onkeydown={escape} onpointermove={shift} onpointerup={put} onpointercancel={put} />
+<svelte:window onkeydown={escape} onpointermove={(e) => (shift(e), nearEdge(e))} onpointerup={put} onpointercancel={put} />
 
 {#snippet windowButtons()}
   <!-- Пустое место тянет окно, двойной щелчок разворачивает. -->
@@ -444,18 +508,18 @@
 {/snippet}
 
 {#snippet toolbar()}
-<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView} class:open={open || s.editView} class:framed={s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'} class:spilled use:windowDrag bind:this={bar} bind:clientWidth={barWidth}>
+<div class="bar" class:bottom={s.bar === 'bottom'} class:editing={s.editView} class:open={open || s.editView} class:framed={s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'} class:spilled={dots} use:windowDrag bind:this={bar} bind:clientWidth={barWidth}>
   <!-- Кнопки групп — в самом начале: тогда их место не зависит от того, что правее. -->
   {#if s.tabsAt === 'hidden'}<Groups groups={s.groups} current={s.group} />{/if}
   <GroupName groups={s.groups} />
-  {#each tools as [id, shown] (id)}
-    <div class="item" class:wide={id === 'address'} class:hidden={!shown}>
+  {#each main as [id, shown] (id)}
+    <div class="item" data-item={id} class:wide={id === 'address'} class:hidden={!shown} class:extra={s.editView && s.extra.includes(id)}>
       {@render tool(id)}
       {#if s.editView}
         <!-- Накладка: в этом режиме кнопка не нажимается, а перетаскивается. -->
-        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${names[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
+        <div class="handle" data-tool={id} role="button" tabindex="-1" title={`${toolNames[id]}: перетащите на другое место`} onpointerdown={(e) => lift(e, id)} onpointermove={carry} onpointerup={release} onlostpointercapture={release}></div>
         {#if id !== 'address' && id !== 'settings'}
-          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${names[id]}`} onclick={() => toggleTool(id)}><Icon name={shown ? 'close' : 'plus'} size={10} /></button>
+          <button class="badge" data-badge={id} title={`${shown ? 'Спрятать' : 'Вернуть'}: ${toolNames[id]}`} onclick={() => toggleTool(id)}><Icon name={shown ? 'close' : 'plus'} size={10} /></button>
         {/if}
       {/if}
     </div>
@@ -465,9 +529,15 @@
     {@render newTabs()}
   {/if}
   {@render asides()}
-  {#if spilled && !s.editView}<button class="spill" title="Остальные кнопки" class:pressed={open} aria-expanded={open} onclick={() => (unfolded = !unfolded)}><Icon name="more" size={18} /></button>{/if}
+  {#if dots}<button class="spill" title="Дополнительные кнопки" aria-haspopup="menu" onclick={showMore}><Icon name="more" size={18} /></button>{/if}
   {#if s.editView}<span class="notice">Изменение вида</span><button class="done" onclick={() => send('viewEdit', { on: false })}>Готово</button>{/if}
   {#if s.frame === 'tabs' && s.tabsAt !== 'top' && s.bar === 'top'}{@render windowButtons()}{/if}
+  {#if extra.length}
+    <!-- Эти всегда спрятаны: по пункту списка «⋯» нажимается сама кнопка. -->
+    <div class="extras">
+      {#each extra as [id] (id)}<div class="item" data-item={id}>{@render tool(id)}</div>{/each}
+    </div>
+  {/if}
 </div>
 {/snippet}
 
@@ -939,6 +1009,18 @@
   }
   .item {
     display: contents;
+  }
+  .bar .extras {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+    visibility: hidden;
+  }
+  .editing .item.extra {
+    outline: 2px dotted var(--warning);
   }
   .editing .item {
     display: flex;

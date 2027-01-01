@@ -837,6 +837,7 @@ try {
   await sidePost({ cmd: 'pwAdd', url: 'https://sync.test', username: 'me', password: 'second-own-pw' })
   await sleep(500)
   await send('panel')
+  await until(async () => !(await side()))
   await openSettings()
   await join2('AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AA')
   await confirm()
@@ -2171,10 +2172,55 @@ try {
   await pull(40)
   await sleep(500)
   check('потянули за кнопку — она не сработала', await until(folded), await bar())
-  await inUi(`document.querySelector('.spill').click()`)
-  check('«»» показывает остальные', await until(async () => JSON.parse(await bar())[0] > 38), await bar())
-  await inUi(`document.querySelector('.spill').click()`)
-  check('и прячет обратно', await until(folded), await bar())
+  // Само меню Windows в скрытом окне не показать: смотрим, что в него уходит, и выбираем пункт за человека.
+  let menuIcons = false
+  const moreList = async () => {
+    const got = await inUi(`new Promise((ok) => { const w = chrome.webview, real = w.postMessage; const done = (v) => { w.postMessage = real; ok(v) }; w.postMessage = (m) => { if (m.cmd === 'moreMenu') done({ titles: m.items.map((i) => i.title), drawn: m.items.every((i) => i.icon.length === m.size * m.size && i.icon.some((a) => a > 200)) }) }; document.querySelector('.spill').click(); setTimeout(() => done({ titles: [], drawn: false }), 4000) })`)
+    menuIcons = got.drawn
+    return got.titles
+  }
+  const pick = async (title) => { const at = (await moreList()).indexOf(title); await inUi(`dispatchEvent(new CustomEvent('morepick', { detail: ${at + 1} }))`); return at >= 0 }
+  check('«⋯» перечисляет остальные списком', (await moreList()).includes('Настройки'), `${await moreList()}`)
+  check('у каждого пункта списка нарисован значок', menuIcons)
+  check('и панель не растёт', await until(folded), await bar())
+  check('пункт списка нажимает кнопку', (await pick('Настройки')) && (await until(async () => !!(await side()))), `${await moreList()}`)
+  await send('panel')
+  await until(async () => !(await side()))
+  // Редко нужные кнопки под «⋯»: выбираются в настройках, и в широком окне тоже.
+  resize(1100, 700)
+  const under = () => inUi(`(() => { const b = document.querySelector('.bar'), x = b.querySelector('.extras'); return JSON.stringify([b.offsetHeight, !!b.querySelector('.spill'), x ? x.querySelectorAll('button').length : 0, !!x && getComputedStyle(x).visibility === 'visible', [...b.querySelectorAll(':scope > .item .past')].length]) })()`)
+  const is = (want) => until(async () => (await under()) === JSON.stringify(want))
+  await send('toolPlace', { id: 'history', place: 'more' })
+  check('кнопка ушла под «⋯», панель той же высоты', await is([38, true, 1, false, 0]), await under())
+  check('в списке «⋯» — убранная', (await moreList()).join() === 'История', `${await moreList()}`)
+  await pick('История')
+  check('она работает, панель той же высоты', (await until(() => inSide(`document.querySelector('h2')?.textContent.includes('История')`).catch(() => false))) && (await is([38, true, 1, false, 0])), await under())
+  await send('panel', { kind: 'settings' })
+  check('в настройках видно, где кнопка', await until(() => inSide(`document.querySelector('[data-place=history]')?.value === 'more'`).catch(() => false)))
+  await inSide(`(() => { const s = document.querySelector('[data-place=history]'); s.value = 'bar'; s.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+  check('из настроек вернули на панель', await is([38, false, 0, false, 1]), await under())
+  // Разделы настроек: на первом экране список, внутри — только своё, поиск находит из любого.
+  const shownSettings = () => inSide(`['#appearance', '#backup', '#level', 'nav'].map((q) => +!!document.querySelector(q)?.closest('[data-sec]')?.offsetParent).join('')`)
+  check('на первом экране только список разделов', await until(async () => (await shownSettings()) === '0001'), await shownSettings())
+  await clickSide('[data-go=view]')
+  check('в разделе только его настройки', await until(async () => (await shownSettings()) === '1000'), await shownSettings())
+  const headTop = () => inSide(`(m => { m.scrollTop = 500; return [m.scrollTop > 0, Math.round(document.getElementById('settings-back').getBoundingClientRect().top)].join() })(document.querySelector('main'))`)
+  await clickSide('#settings-back')
+  await clickSide('[data-go=panels]')
+  check('кнопка «Настройки» не уезжает при прокрутке', await until(async () => /^true,\d$|^true,1\d$/.test(await headTop())), await headTop())
+  await clickSide('#settings-back')
+  await inSide(`(e => { e.value = 'реклам'; e.dispatchEvent(new Event('input', { bubbles: true })) })(document.getElementById('settings-find'))`)
+  check('поиск находит настройку из раздела', await until(async () => (await shownSettings()) === '0010'), await shownSettings())
+  await send('panel')
+  await until(async () => !(await side()))
+  // Край скрытых вкладок над самой панелью (новая вкладка, параллельный просмотр): панель сообщает о мыши сама.
+  await send('set', { key: 'tabs', value: 'hidden' })
+  await until(() => inUi(`!!document.querySelector('.page.edge')`))
+  // Панель во всё окно: на пустой вкладке.
+  await send('new')
+  await until(async () => (await inUi(`innerHeight`)) > 300)
+  const edged = (x) => inUi(`(() => { const sent = [], w = chrome.webview, real = w.postMessage; w.postMessage = (m) => sent.push(m.cmd); dispatchEvent(new PointerEvent('pointermove', { clientX: ${x}, clientY: innerHeight / 2 })); w.postMessage = real; return sent.join() })()`)
+  check('мышь у края панели замечается', (await edged(1)) === 'edge' && (await edged(40)) === '', `${await edged(1)}`)
   await quit()
 
   // Расширение панелей справа.
@@ -2206,6 +2252,11 @@ try {
   execFileSync('pwsh', ['-NoProfile', '-File', join(import.meta.dirname, 'resize.ps1'), String(proc.pid), '1100', '700'])
   await clickSide('#panel-wide')
   check('и обратно обычная', await until(async () => (await paneWidth()) === 264), `${await paneWidth()}`)
+  const barHeight = () => inUi(`document.querySelector('.bar').offsetHeight`)
+  await send('set', { key: 'ui_scale', value: '125' })
+  check('масштаб 125 %: панель и строка адреса крупнее', await until(async () => (await paneWidth()) === 312 && (await barHeight()) === 48), `${await paneWidth()} ${await barHeight()}`)
+  await send('set', { key: 'ui_scale', value: '100' })
+  check('масштаб 100 %: как было', await until(async () => (await paneWidth()) === 264 && (await barHeight()) === 38), `${await paneWidth()} ${await barHeight()}`)
   await clickSide('#panel-close')
   check('крестик закрывает панель', await until(async () => !(await side()) && (await pageWidth()) === Math.round(await inUi(`innerWidth`))))
   await quit()

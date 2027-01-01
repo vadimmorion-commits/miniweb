@@ -5,6 +5,7 @@ import './theme.css'
 import './effects.css'
 import './styles.css'
 import './touch.css'
+import './scale.css'
 import App from './App.svelte'
 import Side from './Side.svelte'
 
@@ -28,6 +29,9 @@ host.addEventListener('message', (e: MessageEvent) => {
   look.narrow = e.data.narrow
   root.toggleAttribute('data-narrow', !!e.data.narrow)
   root.toggleAttribute('data-touch', !!e.data.touch)
+  // Действующий масштаб считает программа: она знает ширину всего окна, а панель справа — только свою.
+  if (e.data.scale > 100) root.dataset.scale = String(e.data.scale)
+  else delete root.dataset.scale
   // «Строгий» — это вид без добавок, поэтому пометка есть только у двух других.
   if (e.data.style === 'strict') delete root.dataset.style
   else root.dataset.style = e.data.style
@@ -35,6 +39,10 @@ host.addEventListener('message', (e: MessageEvent) => {
     root.dataset.effects = 'on'
     root.style.setProperty('--glass', `${fx.glass / 100}`)
     root.style.setProperty('--shine', `${fx.sheen / 100}`)
+    root.style.setProperty('--blur-px', `${fx.blur}px`)
+    root.style.setProperty('--sat', `${fx.sat}%`)
+    root.style.setProperty('--rim', `${fx.rim / 100}`)
+    root.style.setProperty('--shadow', `${fx.shadow / 100}`)
     root.style.setProperty('--speed', fx.speed === 'fast' ? '0.6' : fx.speed === 'smooth' ? '1.45' : '1')
   } else {
     delete root.dataset.effects
