@@ -913,7 +913,8 @@
     align-content: flex-start;
     row-gap: 8px;
     overflow: hidden;
-    padding-block: 4px;
+    /* Поле сверху и снизу зависит от высоты панели: её меняют стиль, масштаб и режим «под палец». */
+    padding-block: var(--bar-pad, 4px);
   }
   .bar:not(.phone).open {
     height: auto;
@@ -943,11 +944,15 @@
     position: absolute;
     top: 0;
     right: 0;
-    height: 38px;
+    height: 100%;
+  }
+  /* Кнопки окна — во всю высоту панели, а не как остальные: иначе прилипают к верху. */
+  .bar.framed .window button {
+    height: auto;
   }
   .spill {
     position: absolute;
-    top: 4px;
+    top: var(--bar-pad, 4px);
     right: 6px;
   }
   .bar.framed .spill {

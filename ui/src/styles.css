@@ -1,6 +1,18 @@
 /* Стили «Мягкий» и «Собранный». «Строгий» — обычный вид, для него правил нет.
    Высоты ряда вкладок (34) и панели (38) не меняются: по ним программа ставит страницу. */
 
+/* Кнопки стоят посередине панели: поле равно половине того, что от высоты панели остаётся. */
+:root[data-style='soft']:not([data-scale], [data-touch]) {
+  --bar-pad: 1px;
+}
+:root[data-style='arch']:not([data-scale], [data-touch]) {
+  --bar-pad: 3px;
+}
+:root[data-scale],
+:root[data-touch] {
+  --bar-pad: 5px;
+}
+
 /* Мягкий: вкладки и панель — скруглённые островки. */
 :root[data-style='soft'] .tabs:not(.column) {
   height: 28px;
