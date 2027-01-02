@@ -6,9 +6,6 @@ use miniweb_core::settings::{Settings, Switch};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use windows::core::HSTRING;
-use windows::Win32::Networking::WinInet::DeleteUrlCacheEntryW;
-use windows::Win32::System::Com::Urlmon::URLDownloadToFileW;
 
 /// Списки, вшитые в exe: работают без интернета и до первого обновления.
 const BUNDLED: [&str; LISTS.len()] = [
@@ -106,14 +103,12 @@ pub fn load(data_dir: &Path, lists: &[usize]) -> Blocker {
     Blocker::cached(lists.iter().zip(&texts).map(|(&i, t)| (&LISTS[i], t.as_ref())), SCRIPTLETS, Some(&data_dir.join("cache")))
 }
 
-fn fetch(url: &str, tmp: &Path) -> Option<String> {
-    let url = HSTRING::from(url);
-    let downloaded = unsafe {
-        let _ = DeleteUrlCacheEntryW(&url);
-        URLDownloadToFileW(None, &url, &HSTRING::from(tmp.as_os_str()), 0, None)
-    };
-    let text = downloaded.ok().and_then(|()| std::fs::read_to_string(tmp).ok());
-    let _ = std::fs::remove_file(tmp);
+/// Самый большой список, который берём.
+const LIST_LIMIT: usize = 32 * 1024 * 1024;
+
+fn fetch(url: &str) -> Option<String> {
+    // Тем же запросом, что и обновление: у него есть срок ожидания, зависшая загрузка не держит сборку.
+    let text = crate::update::get(url, LIST_LIMIT).filter(|(code, _)| *code == 200).and_then(|(_, body)| String::from_utf8(body).ok());
     text.filter(|t| t.trim_start_matches('\u{feff}').starts_with(['!', '[']))
 }
 
@@ -121,7 +116,7 @@ fn fetch(url: &str, tmp: &Path) -> Option<String> {
 fn download(data_dir: &Path, i: usize) -> Result<(), &'static str> {
     let path = file(data_dir, i);
     let tmp = path.with_extension("tmp");
-    let parts: Option<Vec<String>> = LISTS[i].urls.iter().map(|url| fetch(url, &tmp)).collect();
+    let parts: Option<Vec<String>> = LISTS[i].urls.iter().map(|url| fetch(url)).collect();
     let text = parts.ok_or("не скачался")?.join("\n");
     if !valid_list(&text, &current(data_dir, i)) {
         return Err("получен не список");

@@ -26,6 +26,18 @@ pub fn resolve(input: &str, search: &str) -> Option<String> {
     Some(search.replace("{}", &encode(s)))
 }
 
+/// Страница перевода выделенного текста; язык исходного она определяет сама.
+pub fn translate_url(text: &str, to: &str) -> String {
+    let text: String = text.trim().chars().take(4000).collect();
+    format!("https://translate.google.com/?sl=auto&tl={to}&op=translate&text={}", encode(&text))
+}
+
+/// Поиск выделенного текста: даже похожее на адрес ищем, а не открываем.
+pub fn search_for(text: &str, search: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    search.replace("{}", &encode(&words.chars().take(500).collect::<String>()))
+}
+
 /// Адрес файла на диске или в сети.
 pub fn file_url(path: &str) -> String {
     let (start, rest) = match path.strip_prefix(r"\\") {

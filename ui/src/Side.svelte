@@ -28,6 +28,7 @@
     downloadDir: string | null
     sync: { dir: string | null; status: string; key: string | null; folders: string[]; picked: string; picks: number; locked: number }
     search: string
+    translate: string
     devtoolsAt: string
     searches: [string, string][]
     editView: boolean
@@ -159,6 +160,10 @@
   let shown: { id: number; password: string } | null = $state(null)
   let wanted = $state('')
   let doomed = $state(0)
+  // Запись, которую сейчас меняют. Пустой пароль — оставить прежний.
+  let edited: { id: number; username: string; password: string } | null = $state(null)
+  // Придуманный пароль показываем: его не набирали, иначе не узнать.
+  let madeUp = $state(false)
   let entry = $state({ url: '', username: '', password: '' })
   let logins = $derived(s?.passwords?.logins ?? [])
   let here = $derived(logins.filter((l) => l.here))
@@ -219,6 +224,7 @@
   let copy = $state('')
   let again = $state('')
   let differ = $state('')
+  let replace = $state(false)
   function saveCopy() {
     if (copy !== again) return void (differ = 'Пароли в двух полях разные')
     differ = ''
@@ -233,8 +239,9 @@
       differ = 'Сначала впишите пароль копии в первое поле'
     } else {
       differ = ''
-      send('bkLoad', { password: copy, text: file.size <= 20 * 1024 * 1024 ? await file.text() : '' })
+      send('bkLoad', { password: copy, replace, text: file.size <= 20 * 1024 * 1024 ? await file.text() : '' })
       copy = again = ''
+      replace = false
     }
     // Тот же файл можно выбрать ещё раз.
     input.value = ''
@@ -300,6 +307,29 @@
     if (entry.password) entry = { url: '', username: '', password: '' }
   }
 
+  // 16 знаков без похожих друг на друга, с буквами обоих видов, цифрой и знаком.
+  function invent() {
+    const sets = ['abcdefghijkmnpqrstuvwxyz', 'ABCDEFGHJKLMNPQRSTUVWXYZ', '23456789', '-_!@#%*+?']
+    const all = sets.join('')
+    const number = (below: number) => {
+      const one = new Uint32Array(1)
+      // Остаток от деления без отбраковки чаще давал бы первые знаки.
+      do crypto.getRandomValues(one)
+      while (one[0] >= 2 ** 32 - (2 ** 32 % below))
+      return one[0] % below
+    }
+    for (;;) {
+      const made = Array.from({ length: 16 }, () => all[number(all.length)]).join('')
+      if (sets.every((set) => [...set].some((c) => made.includes(c)))) return made
+    }
+  }
+
+  function saveEdit(e: SubmitEvent) {
+    e.preventDefault()
+    send('pwEdit', { ...edited })
+    edited = null
+  }
+
   function remove(id: number) {
     // Удаление со второго нажатия.
     if (doomed !== id) return void (doomed = id)
@@ -312,7 +342,8 @@
     // Ответы библиотеке разбирает она сама.
     if (e.data.reply || e.data.renameGroup !== undefined) return
     if (!e.data.reveal) {
-      s = e.data as State
+      // Спрятанному списку шлют только общее: остальное остаётся прежним до открытия.
+      s = (e.data.parked ? { ...s, ...e.data } : e.data) as State
       drag = {}
       for (const key in icon) if (!s.tabs.some((t) => t.icon === key)) delete icon[key]
       return
@@ -346,7 +377,8 @@
     if (!s?.parked) return
     query = master = repeat = copy = again = differ = wanted = ''
     picked = doomed = 0
-    shown = typed = null
+    shown = typed = edited = null
+    madeUp = replace = false
     entry = { url: '', username: '', password: '' }
   })
   // Список не создаётся заново, поэтому курсор в поиск возвращаем сами.
@@ -417,9 +449,20 @@
             <span>{#if l.locked}<b title="Под мастер-паролем"><Icon name="lock" size={14} /> </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
             {#if l.here || l.near}<button class="fill" title="Заполнить форму (Ctrl+Shift+L)" onclick={() => send('pwFill', { id: l.id })}>Заполнить</button>{/if}
             <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}><Icon name="eye" /></button>
+            <button class="edit" title="Изменить" onclick={() => ((madeUp = false), (edited = edited?.id === l.id ? null : { id: l.id, username: l.username, password: '' }))}><Icon name="edit" /></button>
             <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}><Icon name="copy" /></button>
             <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}><Icon name="close" size={12} /></button>
           </li>
+          {#if edited?.id === l.id}
+            <li>
+              <form class="change" onsubmit={saveEdit}>
+                <input class="field-input" id="pw-edit-user" placeholder="Имя или почта" spellcheck="false" bind:value={edited.username} />
+                <input class="field-input" id="pw-edit-pass" type={madeUp ? 'text' : 'password'} placeholder="Новый пароль (пусто — прежний)" autocomplete="new-password" spellcheck="false" bind:value={edited.password} />
+                <button class="wide" type="button" id="pw-edit-invent" onclick={() => edited && ((edited.password = invent()), (madeUp = true))}>Придумать пароль</button>
+                <button class="wide" id="pw-edit-save">Сохранить изменения</button>
+              </form>
+            </li>
+          {/if}
         {/each}
       </ul>
     {/snippet}
@@ -468,7 +511,8 @@
     <form onsubmit={add}>
       <input id="pw-url" placeholder="Сайт" spellcheck="false" bind:value={entry.url} />
       <input id="pw-user" placeholder="Имя или почта" spellcheck="false" bind:value={entry.username} />
-      <input id="pw-pass" type="password" placeholder="Пароль" bind:value={entry.password} />
+      <input id="pw-pass" type={madeUp && entry.password ? 'text' : 'password'} placeholder="Пароль" spellcheck="false" bind:value={entry.password} />
+      <button class="wide" type="button" id="pw-invent" onclick={() => ((entry.password = invent()), (madeUp = true))}>Придумать пароль</button>
       <button class="wide" id="pw-add">Сохранить</button>
     </form>
   {:else if s?.panel === 'subs' && s.subs}
@@ -617,6 +661,14 @@
       <select id="search-engine" value={s.search} onchange={(e) => set('search', e.currentTarget.value)}>
         {#each s.searches as [key, name] (key)}<option value={key}>{name}</option>{/each}
       </select>
+      <label class="pick">Перевод выделенного текста (правая кнопка мыши)
+        <select id="translate-to" value={s.translate} onchange={(e) => set('translate', e.currentTarget.value)}>
+          <option value="both">На русский и украинский</option>
+          <option value="ru">Только на русский</option>
+          <option value="uk">Только на украинский</option>
+          <option value="en">На английский</option>
+        </select>
+      </label>
     </fieldset>
     <fieldset data-sec="data" class="card">
       <legend>Папка загрузок</legend>
@@ -682,8 +734,10 @@
       <input id="bk-pass" class="field-input" type="password" placeholder="Пароль копии (от 8 знаков)" bind:value={copy} autocomplete="new-password" />
       <input id="bk-repeat" class="field-input" type="password" placeholder="Ещё раз, для новой копии" bind:value={again} autocomplete="new-password" />
       <button class="wide" id="bk-save" onclick={saveCopy}>Сохранить копию в «Загрузки»</button>
+      <label class="sw-row"><span>Заменить мои названия и настройки теми, что в копии</span><input type="checkbox" class="toggle" id="bk-replace" bind:checked={replace} /></label>
+      {#if replace}<p class="hint">Нынешние названия, папки, настройки и правила заменятся старыми, при синхронизации — и на других компьютерах.</p>{/if}
       <label class="file">Восстановить из копии…<input type="file" id="bk-file" accept=".mwb" onchange={loadCopy} /></label>
-      <p class="hint">Чтобы восстановить, впишите пароль копии в первое поле и выберите файл. Своё не удаляется, история в копию не входит.</p>
+      <p class="hint">Чтобы восстановить, впишите пароль копии в первое поле и выберите файл. Добавится только то, чего у вас нет. История в копию не входит.</p>
       {#if differ || s.backup}<p id="bk-status" class="hint">{differ || s.backup}</p>{/if}
     </fieldset>
     <div data-sec="view" class="card">
@@ -962,6 +1016,12 @@
     position: sticky;
     top: 0;
     background: var(--surface);
+  }
+  .change {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
   }
   .login code {
     display: block;

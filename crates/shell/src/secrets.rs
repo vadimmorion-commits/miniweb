@@ -32,6 +32,8 @@ const KEY_SALT: &str = "master_key_salt";
 pub enum After {
     Show(i64),
     Copy(i64),
+    /// Изменить запись: номер, имя, новый пароль (пусто — прежний).
+    Edit(i64, String, String),
     /// Все пароли в файл.
     Export,
     Fill(i64),
@@ -46,7 +48,7 @@ pub enum After {
     /// Копия всех данных под этим паролем.
     Backup(String),
     /// Восстановить копию, в которой есть пароли под мастер-паролем.
-    Restore(crate::backup::Contents),
+    Restore(crate::backup::Contents, bool),
     /// Загрузить пароли из CSV: без Windows Hello сначала заводим мастер-пароль.
     Import(String),
 }
@@ -587,10 +589,11 @@ impl App {
         match after {
             After::Export => self.export_passwords(),
             After::Backup(password) => self.backup_save(&password),
-            After::Restore(contents) => self.restore(contents),
+            After::Restore(contents, replace) => self.restore(contents, replace),
             After::Import(text) => self.import(&text),
             after @ (After::SyncKey | After::SyncSetup(..)) => self.sync_allowed(after),
             After::Fill(id) => self.fill(id),
+            After::Edit(id, username, password) => self.edit(id, username, password),
             After::Protect(site, on) => self.protect_site(&site, on),
             After::Save(site, usernames, password) => self.save_one(site, usernames, password),
             After::Show(id) => {
@@ -606,6 +609,40 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Новое имя или пароль у записи. Защита мастер-паролем остаётся той же.
+    fn edit(&mut self, id: i64, username: String, password: String) {
+        let Some(login) = self.secrets.logins.iter().find(|l| l.id == id).cloned() else { return };
+        let key = if login.locked {
+            match self.secrets.key() {
+                Some(key) => Some(key),
+                None => return self.require(After::Edit(id, username, password)),
+            }
+        } else {
+            None
+        };
+        let renamed = username != login.username;
+        if renamed && self.secrets.logins.iter().any(|l| l.origin == login.origin && l.username == username) {
+            self.secrets.status = "Запись с таким именем на этом сайте уже есть".into();
+            self.ui_changed = true;
+            return;
+        }
+        let secret = Some(password)
+            .filter(|p| !p.is_empty())
+            .or_else(|| self.password(id))
+            .and_then(|p| vault::protect(&p, key.as_ref()));
+        let saved = secret.is_some_and(|secret| {
+            self.storage.begin().is_ok() && {
+                let done = (!renamed || self.storage.delete_login(id).is_ok()) && self.storage.save_logins(&[(login.origin.clone(), username, secret)], login.locked).is_ok();
+                self.storage.commit().is_ok() && done
+            }
+        });
+        self.secrets.status = if saved { "Запись изменена".into() } else { "Не удалось изменить запись".into() };
+        self.reload_logins();
+        // Прежнее имя и старый пароль не должны ждать следующей сверки и лежать в журнале базы.
+        self.sync_note();
+        let _ = self.storage.scrub();
     }
 
     /// Кладёт секрет в буфер обмена и заводит его очистку.
@@ -666,6 +703,7 @@ impl App {
             "pwExport" => self.ask(After::Export, self.secrets.logins.iter().any(|l| l.locked)),
             "pwAdd" => self.add(word("url"), word("username"), word("password")),
             "pwFill" => self.fill(id),
+            "pwEdit" => self.edit(id, word("username").to_string(), word("password").to_string()),
             "pwSite" | "pwNoSave" => {
                 let Some(site) = origin(self.shown_url(self.tabs.active())) else { return };
                 if cmd == "pwSite" {

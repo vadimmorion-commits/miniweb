@@ -25,7 +25,7 @@ pub type Ledger = BTreeMap<String, Entry>;
 
 /// Настройки, общие для всех компьютеров.
 pub fn synced_setting(key: &str) -> bool {
-    const KEYS: [&str; 21] = ["dial_layout", "overview_layout", "style", "icon_set", "theme", "tabs", "tabs_width", "bar", "frame", "search", "level", "auto_update", "autofill", "offer_save", "toolbar", "toolbar_extra", "palette", "custom_theme", "custom_rules", "mod_passwords", "no_shorts"];
+    const KEYS: [&str; 22] = ["dial_layout", "overview_layout", "style", "icon_set", "theme", "tabs", "tabs_width", "bar", "frame", "search", "level", "auto_update", "autofill", "offer_save", "toolbar", "toolbar_extra", "palette", "custom_theme", "custom_rules", "mod_passwords", "no_shorts", "translate"];
     KEYS.contains(&key) || ["mod_history", "mod_downloads"].contains(&key) || LISTS.iter().any(|l| l.id == key) || ["awake:", "nosave:", "autofill:"].iter().any(|p| key.starts_with(p))
 }
 

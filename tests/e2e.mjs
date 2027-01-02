@@ -501,6 +501,23 @@ try {
   check('неверный мастер-пароль не открывает', await until(async () => (await status()).includes('Неверный')) && (await revealed()) === '')
   await unlock('master-1')
   check('верный открывает', await until(async () => (await revealed()) === SECRET))
+  // Изменение записи и придуманный пароль.
+  const change = async (username, password) => {
+    await inSide(`document.querySelector('.login .edit').click()`)
+    await until(() => has('#pw-edit-user'))
+    await type('#pw-edit-user', username)
+    if (password !== '') await type('#pw-edit-pass', password)
+    await inSide(`document.getElementById('pw-edit-save').click()`)
+  }
+  await inSide(`document.getElementById('pw-invent').click()`)
+  await sleep(200)
+  const invented = await inSide(`document.getElementById('pw-pass').value`)
+  check('пароль придумывается: 16 знаков разных видов', invented.length === 16 && [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].every((r) => r.test(invented)), invented)
+  await type('#pw-pass', '')
+  await change('renamed', '')
+  check('имя записи меняется', await until(async () => (await status()).includes('изменена') && (await inSide(`document.querySelector('.login').textContent`)).includes('renamed')), await status())
+  await change('me', '')
+  await until(async () => (await inSide(`document.querySelector('.login').textContent`)).includes('me'))
 
   // Тот же сервер под другим именем — другой сайт.
   const other = `http://localhost:${port}/login`
@@ -1193,6 +1210,11 @@ try {
   check('в поле ввода есть «вставить»', items.includes('paste'), items)
   items = await menu(185)
   check('на пустом месте есть «назад», «обновить», «печать»', ['back', 'reload', 'print'].every((n) => items.includes(n)), items)
+  await evaluate(await links(), `(() => { const p = document.createElement('p'); p.textContent = 'выделенный текст'; p.style.cssText = 'position:fixed;left:0;top:250px;margin:0;font-size:30px'
+    document.body.append(p); getSelection().selectAllChildren(p); window.__labels = null })()`)
+  await menu(265)
+  const labels = (await evaluate(await links(), 'window.__labels'))?.join() ?? ''
+  check('у выделенного текста есть поиск и перевод', ['Найти в Google', 'Перевести на русский', 'Перевести на украинский'].every((n) => labels.includes(n)), labels)
   await quit()
 
   // Разрешения сайтов: вопрос в нашей панели, ответ запоминается на сайт.
@@ -1425,6 +1447,7 @@ try {
   // Свой другой пароль той же записи: восстановление не должно его затереть.
   await passwordsPanel()
   await post({ cmd: 'pwAdd', url: 'https://copy.test', username: 'me', password: 'other-own-pw' })
+  await post({ cmd: 'libImport', text: '<DL><p><DT><A HREF="https://tagged.test/">Моё название</A></DL>' })
   await sleep(500)
   await send('panel')
   await settingsPanel()
@@ -1440,7 +1463,7 @@ try {
   await send('panel')
   await send('panel', { kind: 'bookmarks' })
   check('избранное из копии на месте', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('A'))`)), await logins())
-  check('и ссылка с меткой тоже', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('Помеченная') && m.textContent.includes('особая'))`)), await logins())
+  check('своё название копия не заменила', await until(() => inSide(`[...document.querySelectorAll('.mark')].some(m => m.textContent.includes('Моё название'))`)), await logins())
   await send('panel')
   await passwordsPanel()
   const all = async () => {

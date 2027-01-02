@@ -141,6 +141,8 @@ pub enum Msg {
     Permission(TabId, u32, String, COREWEBVIEW2_PERMISSION_KIND, Waiting),
     /// «Открыть в новой вкладке» из меню страницы.
     OpenLink(TabId, String),
+    /// Из меню выделенного текста: вкладка сразу на виду.
+    OpenFront(TabId, String),
     Permissions(Saved),
     PermissionsChanged,
     MasterChecked,
@@ -272,6 +274,8 @@ pub struct App {
     pub(crate) session_changed: bool,
     /// Сменились только названия и значки: страницы меняют их часто, пишем реже.
     titles_changed: bool,
+    /// Названия для истории: когда писали и что ещё ждёт записи.
+    pub(crate) titles: HashMap<String, (Instant, Option<String>)>,
     pub(crate) ui_changed: bool,
     shown_blocked: u32,
     /// Места частей, о которых панель уже знает (или вот-вот узнает).
@@ -389,6 +393,7 @@ impl App {
             hold,
             session_changed,
             titles_changed: false,
+            titles: HashMap::new(),
             ui_changed: false,
             shown_blocked: 0,
             split_sent: Value::Null,
@@ -438,7 +443,7 @@ impl App {
 
     pub fn handle(&mut self, msg: Msg) {
         // Из детского режима не выйти ни клавишами, ни ссылкой извне, ни тем, что осталось от обычного окна.
-        if self.kids.is_some() && matches!(msg, Msg::Command(_) | Msg::External(_) | Msg::FromUi(..) | Msg::EdgeHover | Msg::PageFocused(_) | Msg::NewWindow { .. } | Msg::OpenLink(..)) {
+        if self.kids.is_some() && matches!(msg, Msg::Command(_) | Msg::External(_) | Msg::FromUi(..) | Msg::EdgeHover | Msg::PageFocused(_) | Msg::NewWindow { .. } | Msg::OpenLink(..) | Msg::OpenFront(..)) {
             return;
         }
         match msg {
@@ -496,6 +501,7 @@ impl App {
                 }
             }
             Msg::OpenLink(opener, url) => self.open_link(opener, url),
+            Msg::OpenFront(opener, url) => self.open_front(opener, url),
             Msg::Permissions(saved) => self.permissions_read(saved),
             Msg::PermissionsChanged => self.permissions_changed(),
             Msg::MasterChecked => self.master_checked(),
@@ -878,10 +884,7 @@ impl App {
                 return;
             }
         }
-        if self.panel.take().is_some() {
-            self.destroy_side();
-            self.ui_changed = true;
-        }
+        self.dismiss_panel();
         let style = unsafe { GetWindowLongPtrW(self.main, GWL_STYLE) };
         self.fullscreen = Some((style, placement));
         self.apply_frame();
@@ -978,6 +981,7 @@ impl App {
                 }
             }
         }
+        self.repaint_side();
     }
 
     fn color_scheme(&self) -> COREWEBVIEW2_PREFERRED_COLOR_SCHEME {
@@ -1378,6 +1382,20 @@ impl App {
         self.seen.insert(id, Instant::now());
         self.create(id, None);
         (self.session_changed, self.ui_changed) = (true, true);
+    }
+
+    /// То же, но сразу переходим на новую вкладку: человек ждёт ответ.
+    fn open_front(&mut self, opener: TabId, url: String) {
+        if self.tabs.get(opener).is_none() {
+            return;
+        }
+        self.leave_active();
+        if self.tabs.is_private(opener) {
+            self.tabs.open_private(&url, Some(opener), true);
+        } else {
+            self.tabs.open(&url, Some(opener), true);
+        }
+        self.switched();
     }
 
     pub(crate) fn leave_active(&mut self) {
@@ -1909,6 +1927,7 @@ impl App {
             let mark = if self.tabs.is_private(active) { " (приватно)" } else { "" };
             let _ = SetWindowTextW(self.main, &HSTRING::from(title.map_or(format!("miniweb{mark}"), |t| format!("{t} — miniweb{mark}"))));
         }
+        crate::page::set_menu(self.settings.search, self.settings.translate);
         self.post_side(state);
     }
 
@@ -1929,10 +1948,14 @@ impl App {
     fn tick(&mut self) {
         self.ticks += 1;
         // Первая проверка каналов — когда браузер уже открылся и осмотрелся.
-        if self.ticks == 3 {
+        if self.ticks % 3600 == 3 {
             self.subs_daily();
         }
         self.subs_finish();
+        self.write_titles(false);
+        if self.ticks % 10 == 2 {
+            self.warm_side();
+        }
         self.settled_visits();
         if self.secrets.expire() {
             self.ui_changed = true;
@@ -2086,6 +2109,7 @@ impl App {
 
     pub fn save_on_exit(&mut self) {
         self.leave_fullscreen();
+        self.write_titles(true);
         let saved = self.storage.save_session(&self.tabs);
         // Отметку о чистом выходе ставим, только если сессия записана.
         if saved.is_ok() {

@@ -11,6 +11,7 @@ use miniweb_core::sorting;
 use miniweb_core::tabs::TabId;
 use serde_json::{json, Value};
 use std::io::Write;
+use std::time::{Duration, Instant};
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -131,10 +132,30 @@ impl App {
         }
     }
 
-    pub(crate) fn remember_title(&self, url: &str, title: &str) {
-        if let Some(url) = public(url).filter(|_| self.settings.enabled(Module::History)) {
-            let _ = self.storage.retitle(&url, title);
+    /// Мигающий заголовок мессенджера меняется раз в секунду: на диск пишем не чаще раза в пять.
+    pub(crate) fn remember_title(&mut self, url: &str, title: &str) {
+        let Some(url) = public(url).filter(|_| self.settings.enabled(Module::History)) else { return };
+        match self.titles.get_mut(url.as_str()) {
+            Some((_, waiting)) => *waiting = Some(title.to_string()),
+            None => {
+                let _ = self.storage.retitle(&url, title);
+                self.titles.insert(url.to_string(), (Instant::now(), None));
+            }
         }
+    }
+
+    /// Дописывает отложенные названия; `all` — не дожидаясь срока.
+    pub(crate) fn write_titles(&mut self, all: bool) {
+        let storage = &self.storage;
+        self.titles.retain(|url, (at, waiting)| {
+            if !all && at.elapsed() < Duration::from_secs(5) {
+                return true;
+            }
+            if let Some(title) = waiting.take() {
+                let _ = storage.retitle(url, &title);
+            }
+            false
+        });
     }
 
     pub(crate) fn is_bookmarked(&self, url: &str) -> bool {

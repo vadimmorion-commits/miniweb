@@ -4,7 +4,8 @@ use crate::app::{Msg, PageEvent, Pip};
 use miniweb_core::keys::shortcut;
 use crate::post;
 use crate::filtering::Filtering;
-use miniweb_core::address::host_of;
+use miniweb_core::address::{host_of, search_for, translate_url, SEARCH_ENGINES};
+use miniweb_core::settings::{Search, Translate};
 use miniweb_core::passwords::origin;
 use miniweb_core::tabs::TabId;
 use std::cell::{Cell, RefCell};
@@ -219,6 +220,30 @@ pub(crate) unsafe fn attach_blocker(core: &ICoreWebView2, env: &ICoreWebView2Env
     core.add_WebResourceRequested(&handler, &mut token)
 }
 
+thread_local! {
+    /// Поисковик и языки перевода для меню выделенного текста.
+    static MENU: Cell<(Search, Translate)> = Cell::new(Default::default());
+}
+
+pub(crate) fn set_menu(search: Search, translate: Translate) {
+    MENU.set((search, translate));
+}
+
+/// «Найти» и «Перевести» для выделенного текста: подпись и адрес, который откроется.
+fn for_selection(text: &str) -> Vec<(String, String)> {
+    let (search, translate) = MENU.get();
+    let (_, name, template) = SEARCH_ENGINES[search as usize];
+    let mut out = vec![(format!("Найти в {name}"), search_for(text, template))];
+    let languages: &[(&str, &str)] = match translate {
+        Translate::Both => &[("ru", "русский"), ("uk", "украинский")],
+        Translate::Ru => &[("ru", "русский")],
+        Translate::Uk => &[("uk", "украинский")],
+        Translate::En => &[("en", "английский")],
+    };
+    out.extend(languages.iter().map(|(code, word)| (format!("Перевести на {word}"), translate_url(text, code))));
+    out
+}
+
 /// Меню страницы остаётся от WebView2 (копировать, вставить, сохранить картинку, печать), но вместо
 /// «открыть в новом окне» — своё «в новой вкладке»: окон у нас нет.
 unsafe fn attach_menu(core: &ICoreWebView2, env: &ICoreWebView2Environment, id: TabId, shared: Rc<Shared>) -> Result<()> {
@@ -257,6 +282,31 @@ unsafe fn attach_menu(core: &ICoreWebView2, env: &ICoreWebView2Environment, id: 
             items.InsertValueAtIndex(0, &open)?;
             ours = Some(open);
         }
+        let selected = text(|p| target.SelectionText(p));
+        if !selected.trim().is_empty() {
+            // Сразу после «Копировать», а без него — первыми.
+            let mut at = 0;
+            items.Count(&mut count)?;
+            for i in 0..count {
+                if text(|p| items.GetValueAtIndex(i)?.Name(p)) == "copy" {
+                    at = i + 1;
+                    break;
+                }
+            }
+            for (label, address) in for_selection(&selected) {
+                let item = env.CreateContextMenuItem(&HSTRING::from(label), None, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND)?;
+                let mut token = 0;
+                item.add_CustomItemSelected(
+                    &CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                        post(Msg::OpenFront(id, address.clone()));
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                items.InsertValueAtIndex(at, &item)?;
+                at += 1;
+            }
+        }
         if shared.hidden.get() {
             args.SetHandled(true)?;
             items.Count(&mut count)?;
@@ -271,8 +321,13 @@ unsafe fn attach_menu(core: &ICoreWebView2, env: &ICoreWebView2Environment, id: 
                 open.CommandId(&mut command)?;
                 args.SetSelectedCommandId(command)?;
             }
+            let mut labels = Vec::new();
+            for i in 0..count {
+                let item = items.GetValueAtIndex(i)?;
+                labels.push(text(|p| item.Label(p)));
+            }
             if let Some(page) = page {
-                let script = format!("window.__menu = {}", serde_json::json!(names));
+                let script = format!("window.__labels = {}; window.__menu = {}", serde_json::json!(labels), serde_json::json!(names));
                 page.ExecuteScript(&HSTRING::from(script), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))))?;
             }
         }

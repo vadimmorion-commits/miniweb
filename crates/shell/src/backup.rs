@@ -6,7 +6,7 @@ use crate::secrets::After;
 use crate::vault;
 use base64::Engine as _;
 use miniweb_core::passwords::SECOND;
-use miniweb_core::settings::Module;
+use miniweb_core::settings::{Module, Settings};
 use miniweb_core::sync::{self as core, Entry, Ledger, Start};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -81,11 +81,12 @@ impl App {
                 }
             }
             "bkLoad" => {
+                let replace = v["replace"].as_bool().unwrap_or(false);
                 let file = word("text");
                 match open(password, if file.len() <= LIMIT { file } else { "" }) {
                     // Защищённые пароли лягут обратно только под мастер-пароль этого компьютера.
-                    Ok(contents) if !contents.locked.is_empty() && self.settings.enabled(Module::Passwords) => self.ask(After::Restore(contents), true),
-                    Ok(contents) => self.restore(contents),
+                    Ok(contents) if !contents.locked.is_empty() && self.settings.enabled(Module::Passwords) => self.ask(After::Restore(contents, replace), true),
+                    Ok(contents) => self.restore(contents, replace),
                     Err(why) => self.backup_status = why.into(),
                 }
             }
@@ -132,7 +133,8 @@ impl App {
         self.ui_changed = true;
     }
 
-    pub(crate) fn restore(&mut self, contents: Contents) {
+    /// `replace` — значения из копии заменяют и нынешние; иначе добавляется только то, чего нет.
+    pub(crate) fn restore(&mut self, contents: Contents, replace: bool) {
         if self.safe {
             return self.backup_status = "В безопасном запуске не восстанавливаем".into();
         }
@@ -141,6 +143,11 @@ impl App {
         let skipped = if passwords { 0 } else { contents.data.keys().filter(|k| k.starts_with("p\t")).count() + contents.locked.len() };
         let mut data = contents.data;
         keep_mine(&mut data, &local);
+        if !replace {
+            // Настройку, которую не меняли, считаем отсутствующей: на новом компьютере она придёт из копии.
+            let defaults = Settings::defaults();
+            data.retain(|key, _| local.get(key).is_none_or(|mine| key.strip_prefix("s\t").is_some_and(|n| defaults.iter().any(|(k, v)| k == n && v == mine))));
+        }
         let hidden = |key: &str| key.starts_with("p\t") && (!passwords || self.under_master(key, &locked));
         // Незащищённый пароль из копии на защищённый здесь сайт без мастер-пароля не пишем.
         let guarded = if passwords { data.keys().filter(|k| hidden(k) && !locked.contains(*k)).count() } else { 0 };
@@ -169,7 +176,8 @@ impl App {
             self.reload_logins();
             self.sync_forget_locked();
         }
-        let mut status = format!("Восстановлено. Добавлено или изменено записей: {done}. Своё не удалялось.");
+        let how = if replace { "Добавлено или заменено" } else { "Добавлено" };
+        let mut status = format!("Восстановлено. {how} записей: {done}. Своё не удалялось.");
         if lost > 0 {
             status += &format!(" Не записано: {lost}.");
         }

@@ -92,8 +92,9 @@ impl App {
         }
         if self.panel == Some(kind) {
             self.panel = None;
-            // Список вкладок открывают часто: заново создавать его долго и рвано.
-            if kind == PanelKind::Tabs {
+            // Список вкладок открывают часто: заново создавать его долго и рвано. Пока вкладки
+            // скрытые, любая закрытая панель снова становится этим списком.
+            if kind == PanelKind::Tabs || self.settings.tabs == TabsAt::Hidden {
                 self.park_side();
             } else {
                 self.destroy_side();
@@ -112,6 +113,27 @@ impl App {
         self.layout();
         if let Some(c) = self.side.as_ref().and_then(|s| s.ctrl.as_ref()).filter(|_| !self.panel_hover) {
             self.take_focus(c);
+        }
+    }
+
+    /// Заранее готовит спрятанный список, чтобы первое открытие у края не ждало новую страницу.
+    pub(crate) fn warm_side(&mut self) {
+        if self.settings.tabs == TabsAt::Hidden && self.side.is_none() && self.panel.is_none() && self.kids.is_none() {
+            self.panel_hover = true;
+            self.create_side();
+        }
+    }
+
+    /// Убирает открытую панель: при скрытых вкладках оставляет её готовым списком, иначе отдаёт память.
+    pub(crate) fn dismiss_panel(&mut self) {
+        if self.panel.take().is_none() {
+            return;
+        }
+        self.ui_changed = true;
+        if self.settings.tabs == TabsAt::Hidden {
+            self.park_side();
+        } else {
+            self.destroy_side();
         }
     }
 
@@ -160,8 +182,9 @@ impl App {
         let ready = ctrl.filter(|c| current && unsafe { self.setup_view(c, From::Side) }.is_ok());
         match ready {
             Some(ctrl) => {
-                // Открытое мышью не отнимает клавиатуру у страницы.
-                if !self.panel_hover {
+                self.side_background(&ctrl);
+                // Открытое мышью и приготовленное заранее не отнимает клавиатуру у страницы.
+                if !self.panel_hover && self.panel.is_some() {
                     self.take_focus(&ctrl);
                 }
                 if let Some(side) = &mut self.side {
@@ -170,12 +193,32 @@ impl App {
                 self.layout();
             }
             None if current => {
-                self.panel = None;
+                let asked = self.panel.take().is_some();
                 self.destroy_side();
+                if !asked {
+                    return;
+                }
                 self.notice = "Не удалось открыть панель".into();
                 self.ui_changed = true;
             }
             None => {}
+        }
+    }
+
+    /// Пока страница панели не нарисована, виден этот фон: без него — белая вспышка в тёмной теме.
+    fn side_background(&self, ctrl: &ICoreWebView2Controller) {
+        let colors = if self.dark() { &self.look.palette.dark } else { &self.look.palette.light };
+        let [r, g, b] = colors[miniweb_core::look::SURFACE];
+        if let Ok(ctrl) = ctrl.cast::<ICoreWebView2Controller2>() {
+            unsafe {
+                let _ = ctrl.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: r, G: g, B: b });
+            }
+        }
+    }
+
+    pub(crate) fn repaint_side(&self) {
+        if let Some(ctrl) = self.side.as_ref().and_then(|s| s.ctrl.as_ref()) {
+            self.side_background(ctrl);
         }
     }
 
@@ -245,7 +288,8 @@ impl App {
             _ if self.narrow => 0,
             _ => all.right - width,
         };
-        let x = if self.panel.is_none() { -width } else { x };
+        // За краем и пока страница не загрузилась: пустое окно поверх сайта не показываем.
+        let x = if self.panel.is_none() || !side.ready { -width } else { x };
         unsafe {
             if shown {
                 let _ = SetWindowPos(side.host, Some(HWND_TOP), x, page.top, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -271,6 +315,17 @@ impl App {
         let Some(core) = self.side.as_ref().filter(|s| s.ready).and_then(|s| s.ctrl.as_ref()).and_then(|c| unsafe { c.CoreWebView2() }.ok()) else {
             return;
         };
+        // Спрятанный список остаётся нарисованным и свежим, но настроек ему не нужно:
+        // их сбор читает диск и спрашивает WebView2 при каждой смене заголовка.
+        if self.panel.is_none() {
+            state["panel"] = json!("tabs");
+            state["parked"] = json!(true);
+            state["icons"] = crate::icons::fresh(self.tabs.visible().map(|t| t.icon.as_str()), &mut self.side_icons);
+            unsafe {
+                let _ = core.PostWebMessageAsJson(&HSTRING::from(state.to_string()));
+            }
+            return;
+        }
         let host = host_of(self.shown_url(self.tabs.active()));
         // До `borrow`: вызов WebView2 может впустить перехват запроса, а ему нужен тот же список.
         let download_dir = self.download_dir();
@@ -285,11 +340,6 @@ impl App {
             .enumerate()
             .map(|(i, l)| json!({ "id": l.id, "title": l.title, "on": self.settings.lists[i] == Switch::On, "date": filtering::updated_at(&self.data_dir, i) }))
             .collect();
-        // Спрятанному списку шлём всё как открытому: он остаётся нарисованным и свежим.
-        if self.panel.is_none() {
-            state["panel"] = json!("tabs");
-            state["parked"] = json!(true);
-        }
         state["level"] = json!(self.settings.level.name());
         state["autoUpdate"] = json!(self.settings.auto_update == Switch::On);
         state["autofill"] = json!(self.settings.autofill.name() == "on");
@@ -309,6 +359,7 @@ impl App {
         state["sync"] = self.sync_state();
         state["downloadDir"] = json!(download_dir);
         state["search"] = json!(self.settings.search.name());
+        state["translate"] = json!(self.settings.translate.name());
         state["devtoolsAt"] = json!(self.settings.devtools.name());
         state["searches"] = json!(miniweb_core::address::SEARCH_ENGINES.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>());
         state["modules"] = json!(MODULES.iter().map(|m| json!([m.1, m.2, self.settings.enabled(m.0)])).collect::<Vec<_>>());
@@ -528,6 +579,7 @@ impl App {
                 }
                 self.side_icons.clear();
                 self.ui_changed = true;
+                self.layout();
             }
             "activate" => self.activate(id),
             "mute" => self.toggle_sound(id),
