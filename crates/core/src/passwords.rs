@@ -28,6 +28,23 @@ pub fn fits(saved: &str, page: &str) -> bool {
     saved == page || saved.strip_prefix("http://").is_some_and(|rest| page.strip_prefix("https://") == Some(rest))
 }
 
+/// Соседний адрес того же сайта: `login.olx.ua` и `www.olx.ua`. Такой пароль только предлагается
+/// и заполняется по нажатию, сам не подставляется. Только https и тот же порт; что считать одним
+/// сайтом, решает список публичных зон (`a.github.io` и `b.github.io` — разные).
+pub fn related(saved: &str, page: &str) -> bool {
+    let site = |origin: &str, http: bool| {
+        let rest = origin.strip_prefix("https://").or_else(|| origin.strip_prefix("http://").filter(|_| http))?;
+        let host = crate::address::host_of(origin)?;
+        // Вход Google нужен только на своём адресе, а на `sites.google.com` страницы пишут посторонние.
+        if host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok() || ["accounts.google.com", "sites.google.com"].contains(&host.as_str()) {
+            return None;
+        }
+        let port = rest.get(host.len()..)?.to_string();
+        Some((psl::domain_str(&host)?.to_string(), port))
+    };
+    !fits(saved, page) && site(page, false).is_some_and(|p| site(saved, true) == Some(p))
+}
+
 /// Можно ли подставить пароль без нажатия: по http чужой Wi-Fi подделает страницу,
 /// поэтому без шифрования — только свой компьютер и домашняя сеть.
 pub fn safe_without_click(origin: &str) -> bool {
@@ -187,6 +204,26 @@ mod tests {
             assert!(!fits("https://bank.test", page), "{page}");
         }
         assert!(!fits("https://www.bank.test", "https://bank.test"));
+    }
+
+    #[test]
+    fn neighbour_addresses_of_one_site() {
+        assert!(related("https://www.olx.ua", "https://login.olx.ua"));
+        assert!(related("http://olx.ua", "https://www.olx.ua"));
+        assert!(related("https://a.shop.com.ua", "https://shop.com.ua"));
+        for (saved, page) in [
+            ("https://www.olx.ua", "https://www.olx.ua"),
+            ("https://ua.login.olx.com", "https://login.olx.ua"),
+            ("https://www.olx.ua", "http://login.olx.ua"),
+            ("https://a.github.io", "https://b.github.io"),
+            ("https://accounts.google.com", "https://sites.google.com"),
+            ("https://accounts.google.com", "https://www.google.com"),
+            ("https://one.com.ua", "https://two.com.ua"),
+            ("https://192.168.1.1", "https://10.0.1.1"),
+            ("https://www.bank.test:8443", "https://bank.test"),
+        ] {
+            assert!(!related(saved, page), "{saved} {page}");
+        }
     }
 
     #[test]

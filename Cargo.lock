@@ -361,6 +361,7 @@ dependencies = [
  "adblock",
  "base64 0.22.1",
  "idna",
+ "psl",
  "rusqlite",
  "serde",
  "serde_json",

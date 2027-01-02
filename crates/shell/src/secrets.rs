@@ -3,7 +3,7 @@ use crate::app::{App, Msg};
 use crate::panel::PanelKind;
 use crate::vault::{self, Key};
 use crate::{post, WM_MASTER, WM_VERIFIED};
-use miniweb_core::passwords::{account_name, export_csv, fits, origin, parse_csv, safe_without_click, same_account};
+use miniweb_core::passwords::{account_name, export_csv, fits, origin, parse_csv, related, safe_without_click, same_account};
 use miniweb_core::settings::{Autofill, Module, Switch};
 use miniweb_core::storage::Login;
 use miniweb_core::tabs::TabId;
@@ -131,6 +131,15 @@ impl App {
         self.secrets.logins.iter().filter(|l| fits(&l.origin, &page)).count()
     }
 
+    /// Число на кнопке с ключом: записи этого сайта, а если их нет — соседних адресов.
+    pub(crate) fn keys_offered(&self, url: &str) -> usize {
+        let Some(page) = origin(url) else { return 0 };
+        match self.keys_for(url) {
+            0 => self.secrets.logins.iter().filter(|l| related(&l.origin, &page)).count(),
+            n => n,
+        }
+    }
+
     /// Состояние панели паролей: только сайты и имена.
     pub(crate) fn password_state(&self) -> Value {
         let page = origin(self.shown_url(self.tabs.active()));
@@ -138,7 +147,7 @@ impl App {
             .secrets
             .logins
             .iter()
-            .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "locked": l.locked, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)) }))
+            .map(|l| json!({ "id": l.id, "origin": l.origin, "username": l.username, "locked": l.locked, "here": page.as_deref().is_some_and(|p| fits(&l.origin, p)), "near": page.as_deref().is_some_and(|p| related(&l.origin, p)) }))
             .collect();
         let need = self.secrets.pending.as_ref().map(|_| if self.has_master() { "enter" } else { "new" });
         let site = page.as_deref().map(|p| self.stored(&format!("autofill:{p}"))).unwrap_or_default();
@@ -236,6 +245,14 @@ impl App {
         });
         if !mine.is_empty() && outdated.is_none() {
             return;
+        }
+        // Тот же пароль уже лежит на соседнем адресе — вторая запись не нужна. Про запись под
+        // мастер-паролем не спрашиваем вовсе: копия легла бы здесь без него.
+        if mine.is_empty() {
+            let near = |l: &&Login| related(&l.origin, &site) && (username.is_empty() || account_name(&l.username) == username);
+            if self.secrets.logins.iter().filter(near).any(|l| l.locked || self.password(l.id).is_some_and(|p| p == password)) {
+                return;
+            }
         }
         let known = outdated;
         self.secrets.offer = Some(Offer {
@@ -380,11 +397,11 @@ impl App {
         vault::unprotect(&self.storage.secret(id).ok()??, key.as_ref())
     }
 
-    /// Заполняет форму на открытой странице, только если запись принадлежит именно этому сайту.
+    /// Заполняет форму на открытой странице записью этого сайта или соседнего его адреса.
     pub(crate) fn fill(&mut self, id: i64) {
         self.ui_changed = true;
         let Some(login) = self.secrets.logins.iter().find(|l| l.id == id).cloned() else { return };
-        let Some(page) = self.page_origin().filter(|p| fits(&login.origin, p)) else {
+        let Some(page) = self.page_origin().filter(|p| fits(&login.origin, p) || related(&login.origin, p)) else {
             self.flash("Этот пароль от другого сайта");
             return;
         };

@@ -13,7 +13,7 @@
   import { look } from './look.svelte'
 
   type List = { id: string; title: string; on: boolean; date: number | null }
-  type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean }
+  type Login = { id: number; origin: string; username: string; locked: boolean; here: boolean; near: boolean }
   type State = {
     panel: 'settings' | 'blocker' | 'tabs' | 'passwords' | 'search' | 'bookmarks' | 'history' | 'downloads' | 'subs' | 'overview' | 'help'
     subs?: any
@@ -162,7 +162,8 @@
   let entry = $state({ url: '', username: '', password: '' })
   let logins = $derived(s?.passwords?.logins ?? [])
   let here = $derived(logins.filter((l) => l.here))
-  let others = $derived(logins.filter((l) => !l.here && `${l.origin} ${l.username}`.toLowerCase().includes(wanted.toLowerCase())))
+  let near = $derived(logins.filter((l) => l.near))
+  let others = $derived(logins.filter((l) => !l.here && !l.near && `${l.origin} ${l.username}`.toLowerCase().includes(wanted.toLowerCase())))
   const site = (origin: string) => origin.replace('https://', '')
   let hide: ReturnType<typeof setTimeout>
 
@@ -414,7 +415,7 @@
         {#each list as l (l.id)}
           <li class="login">
             <span>{#if l.locked}<b title="Под мастер-паролем"><Icon name="lock" size={14} /> </b>{/if}{l.username || '(без имени)'}<small>{site(l.origin)}</small>{#if shown?.id === l.id}<code>{shown.password}</code>{/if}</span>
-            {#if l.here}<button class="fill" title="Заполнить форму (Ctrl+Shift+L)" onclick={() => send('pwFill', { id: l.id })}>Заполнить</button>{/if}
+            {#if l.here || l.near}<button class="fill" title="Заполнить форму (Ctrl+Shift+L)" onclick={() => send('pwFill', { id: l.id })}>Заполнить</button>{/if}
             <button class="show" title="Показать" onclick={() => (shown?.id === l.id ? (shown = null) : send('pwShow', { id: l.id }))}><Icon name="eye" /></button>
             <button class="copy" title="Копировать пароль" onclick={() => send('pwCopy', { id: l.id })}><Icon name="copy" /></button>
             <button class="del" class:sure={doomed === l.id} title={doomed === l.id ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить'} onclick={() => remove(l.id)}><Icon name="close" size={12} /></button>
@@ -439,7 +440,8 @@
     </div>
     {#if s.passwords?.pageOrigin}
       <h3>Для {site(s.passwords.pageOrigin)}</h3>
-      {#if here.length}{@render rows(here)}{:else}<p>Сохранённых нет.</p>{/if}
+      {#if here.length}{@render rows(here)}{:else if !near.length}<p>Сохранённых нет.</p>{/if}
+      {#if near.length}<p>С других адресов этого сайта — только по кнопке «Заполнить»:</p>{@render rows(near)}{/if}
       {#if here.length > 1}<p>Записей несколько: сами не подставляются, выберите нужную.</p>{/if}
       {#if !s.private}
       <label class="sw-row"><span>Только с мастер-паролем</span><input type="checkbox" class="toggle" id="pw-lock" checked={s.passwords.siteLocked} onclick={(e) => (e.preventDefault(), send('pwProtect', { on: !s?.passwords?.siteLocked }))} /></label>
@@ -453,7 +455,7 @@
       <label class="sw-row"><span>Не предлагать сохранять здесь</span><input type="checkbox" class="toggle" id="pw-nosave" checked={s.passwords.noSave} onchange={(e) => send('pwNoSave', { on: e.currentTarget.checked })} /></label>
       {/if}
     {/if}
-    {#if logins.length > here.length}
+    {#if logins.length > here.length + near.length}
       <h3>Остальные</h3>
       <input id="pw-search" placeholder="Поиск по сайту и имени" spellcheck="false" bind:value={wanted} />
       {@render rows(others.slice(0, 100))}

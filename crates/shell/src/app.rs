@@ -1870,7 +1870,7 @@ impl App {
             "frame": self.settings.frame.name(),
             "maximized": self.maximized,
             "tabsWidth": self.settings.tabs_width.0,
-            "keys": self.keys_for(url),
+            "keys": self.keys_offered(url),
             "offer": self.offer_state(),
             "ask": self.permission_state(),
             "update": self.update_state(),
